@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-FILES = ["backline-practice.exe", "backline-setup.msi", "backline-practice-mac.tar.gz", "backline-phone.apk"]
+FILES = ["backline-practice.exe", "backline-setup.msi", "backline-practice-mac.tar.gz", "backline-phone.apk", "backline-iphone.ipa"]
 
 # The stem tool's runtime: ONNX Runtime 1.22 (the version the app's `ort` crate wants), one library per system, by
 # the names Microsoft's NuGet package gives them (runtimes/<system>/native/<library>). Microsoft's GitHub releases,
@@ -95,6 +95,19 @@ def page(latest):
 </ol>
 <p class="small">Search YouTube or paste a link, then loop it, slow it down and play along.</p>
 </section>""" if apk else ""
+    # the same app on an iPhone: Apple lets apps outside the App Store in only through a sideloading app, which signs it
+    # with your own Apple ID (free; it refreshes the app every 7 days)
+    ipa = link("backline-iphone.ipa", "Download for iPhone", "big")
+    iphone = f"""<section>
+<h2>iPhone</h2>
+{ipa}
+<ol>
+<li>Apple lets in apps from outside the App Store only through a sideloading app. Set up <a href="https://sidestore.io">SideStore</a> once (it needs a computer that one time), signing in with your own Apple ID.</li>
+<li>Download Backline{size("backline-iphone.ipa")}, open SideStore, tap <b>+</b> and choose the file.</li>
+<li>Apps installed this way last 7 days; SideStore renews them by itself. To update, install the new file the same way. Your songs, loops and notes stay.</li>
+</ol>
+<p class="small">Your own music goes in the Files app, in <b>On My iPhone &gt; Backline</b>.</p>
+</section>""" if ipa else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -140,6 +153,7 @@ b {{ font-weight: 650; }}
 </ol>
 </section>
 {android}
+{iphone}
 <p class="small">Just want the music player? In Backline, open Preferences and turn on <b>Hide the Practice Tools</b>.</p>
 </main></body></html>
 """

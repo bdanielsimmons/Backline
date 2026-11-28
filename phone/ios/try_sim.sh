@@ -42,8 +42,11 @@ shot 2-files 6 SIMCTL_CHILD_PHONE_VIEW=mine SIMCTL_CHILD_PHONE_MINE=2
 shot 3-folder 6 SIMCTL_CHILD_PHONE_VIEW=mine SIMCTL_CHILD_PHONE_MINE=2 SIMCTL_CHILD_PHONE_FOLDER=Standards
 shot 4-settings 6 SIMCTL_CHILD_PHONE_VIEW=settings
 shot 5-search 14 SIMCTL_CHILD_PHONE_VIEW=songs "SIMCTL_CHILD_PHONE_QUERY=juju wayne shorter"
-shot 6-youtube 45 SIMCTL_CHILD_PHONE_VIEW=practice SIMCTL_CHILD_PHONE_SONG=soJvqZHSHxk SIMCTL_CHILD_PHONE_PLAY=1
+shot 6-youtube 150 SIMCTL_CHILD_PHONE_VIEW=practice SIMCTL_CHILD_PHONE_SONG=soJvqZHSHxk SIMCTL_CHILD_PHONE_PLAY=1
 shot 7-metronome 8 SIMCTL_CHILD_PHONE_METRO=on
+# (the fonts an iPhone has, for names in other scripts)
+find /Library/Developer/CoreSimulator -path "*RuntimeRoot/System/Library/Fonts*" \( -name "*.ttc" -o -name "*.ttf" -o -name "*.otf" \) 2>/dev/null | sed 's#.*RuntimeRoot##' | sort -u > "$SH/fonts.txt"
+ls -laR "$OWN/yt-dlp" "$OWN/yt" >> "$SH/files.txt" 2>&1
 cp "$OWN/log.txt" "$SH/log.txt" 2>/dev/null || echo "(no log)" > "$SH/log.txt"
 ls -la "$DATA/Documents" "$OWN" > "$SH/files.txt" 2>&1
 cp ~/Library/Logs/DiagnosticReports/*ackline* "$SH/" 2>/dev/null || true

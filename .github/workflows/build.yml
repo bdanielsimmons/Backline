@@ -132,7 +132,7 @@ jobs:
           # the phone app (phone/) isn't built here: it's built on the PC when it changes (phone/build_apk.sh arm) and
           # kept on the "phone" release, and every release takes that copy (the site keeps its build number while it's
           # the same file)
-          gh release download phone --repo "${{ github.repository }}" --pattern backline-phone.apk --dir dist || echo "no phone app yet"
+          gh release download phone --repo "${{ github.repository }}" --pattern backline-phone.apk --pattern backline-iphone.ipa --dir dist || echo "no phone apps yet"
           tag="v9.${{ github.run_number }}"
           prev=$(git tag --list 'v9.*' --sort=-v:refname | head -1)
           python3 .github/release_notes.py "$tag" "$prev" "$RUNNER_TEMP/notes.md"

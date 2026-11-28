@@ -3,7 +3,7 @@
 //! into the app's library folder, the one place an app may run programs from. Python's own files (its standard
 //! library, OpenSSL...) come zipped as libpython.zip.so and are unpacked into the app's storage the first time.
 //! yt-dlp is copied out beside them so it can update itself (`-U`, once a day). On the PC copy, the desktop's
-//! yt-dlp.exe does the same jobs.
+//! yt-dlp.exe does the same jobs. An iPhone runs no programs: there yt-dlp runs in Python inside the app (`pyrun`).
 
 use crate::api;
 use crate::yt::{channel_name, tidy, Song};
@@ -140,9 +140,36 @@ fn command() -> Result<Command, String> {
 /// A yt-dlp run to the end: its output, each line also handed to `line` as it comes (progress). An error gives the
 /// last thing yt-dlp said.
 fn run(args: &[&str], mut line: impl FnMut(&str)) -> Result<String, String> {
+    let t0 = std::time::Instant::now();
+    let (code, out, err) = exec(args, &mut line)?;
+    api::log(&format!("yt-dlp {} -> {} in {:.1} s", args.first().copied().unwrap_or(""), code, t0.elapsed().as_secs_f32()));
+    if code == 0 {
+        return Ok(out);
+    }
+    for l in err.lines().rev().take(6) {
+        api::log(&format!("  {}", l));
+    }
+    // the last error line, without yt-dlp's prefixes
+    let last = err.lines().rev().find(|l| l.contains("ERROR")).or_else(|| err.lines().rev().find(|l| !l.trim().is_empty())).unwrap_or("yt-dlp failed");
+    let last = last.trim().trim_start_matches("ERROR:").trim();
+    let last = last.split_once("] ").filter(|(a, _)| a.starts_with('[')).map(|(_, b)| b.trim()).unwrap_or(last);
+    Err(last.chars().take(160).collect())
+}
+
+/// yt-dlp in Python inside the app (an iPhone): its exit code, output and errors.
+#[cfg(target_os = "ios")]
+fn exec(args: &[&str], line: &mut dyn FnMut(&str)) -> Result<(i32, String, String), String> {
+    let cache = ytdlp_dir().join("cache").to_string_lossy().to_string();
+    let mut a: Vec<&str> = vec!["--cache-dir", &cache];
+    a.extend_from_slice(args);
+    crate::pyrun::run(&a, line)
+}
+
+/// yt-dlp as a program: its exit code, output and errors.
+#[cfg(not(target_os = "ios"))]
+fn exec(args: &[&str], line: &mut dyn FnMut(&str)) -> Result<(i32, String, String), String> {
     let mut c = command()?;
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let t0 = std::time::Instant::now();
     let mut child = c.spawn().map_err(|e| format!("yt-dlp didn't start: {}", e))?;
     let err = child.stderr.take();
     let err_thread = std::thread::spawn(move || {
@@ -162,18 +189,7 @@ fn run(args: &[&str], mut line: impl FnMut(&str)) -> Result<String, String> {
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let err = err_thread.join().unwrap_or_default();
-    api::log(&format!("yt-dlp {} -> {} in {:.1} s", args.first().copied().unwrap_or(""), status.code().unwrap_or(-1), t0.elapsed().as_secs_f32()));
-    if status.success() {
-        return Ok(out);
-    }
-    for l in err.lines().rev().take(6) {
-        api::log(&format!("  {}", l));
-    }
-    // the last error line, without yt-dlp's prefixes
-    let last = err.lines().rev().find(|l| l.contains("ERROR")).or_else(|| err.lines().rev().find(|l| !l.trim().is_empty())).unwrap_or("yt-dlp failed");
-    let last = last.trim().trim_start_matches("ERROR:").trim();
-    let last = last.split_once("] ").filter(|(a, _)| a.starts_with('[')).map(|(_, b)| b.trim()).unwrap_or(last);
-    Err(last.chars().take(160).collect())
+    Ok((if status.success() { 0 } else { status.code().unwrap_or(-1).max(1) }, out, err))
 }
 
 /// The song's name and who made it, as the desktop takes them from yt-dlp: YouTube Music's own fields when the video
@@ -247,7 +263,10 @@ pub(crate) fn version() -> Result<String, String> {
 
 /// yt-dlp brought up to date from its GitHub releases (what it said).
 pub(crate) fn update() -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    return crate::pyrun::update();
     // (the PC copy borrows the desktop's yt-dlp: the desktop keeps that one up to date)
+    #[allow(unreachable_code)]
     if cfg!(not(target_os = "android")) {
         return Ok("The PC copy uses the desktop's yt-dlp".to_string());
     }

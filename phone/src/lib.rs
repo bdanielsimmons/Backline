@@ -49,6 +49,8 @@ mod loops;
 mod metronome;
 mod mine;
 mod practice;
+#[cfg(target_os = "ios")]
+mod pyrun;
 mod settings;
 mod songs;
 mod takes;
@@ -519,7 +521,7 @@ impl App {
         }
         #[cfg(not(target_os = "android"))]
         app.pc_hooks();
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         app.ytdlp_start();
         app
     }
