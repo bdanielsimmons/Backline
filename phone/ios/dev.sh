@@ -9,6 +9,6 @@ shot() {  # shot <name> <seconds> [VAR=value ...]: the app started with these se
   xcrun simctl io "$DEV" screenshot "$SH/$name.png" > /dev/null 2>&1 || echo "no picture of $name"
 }
 # now: YouTube's challenge script timed in the iPhone's JavaScriptCore
-[ -f "$OWN/jstest.js" ] || python3 "$P/ios/jstest.py" "$OWN/jstest.js" "$APP/python/yt-dlp.zip"
+python3 "$P/ios/jstest.py" "$OWN/jstest.js" "$APP/python/yt-dlp.zip"
 shot jstest 25 "SIMCTL_CHILD_PHONE_JSTEST=$OWN/jstest.js"
 grep "JS test" "$OWN/log.txt" | cut -c1-1500
