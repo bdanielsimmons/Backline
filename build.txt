@@ -10,7 +10,7 @@
     [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
 
 [1m[33mwarning[0m: `backline-phone` (lib) generated 1 warning (run `cargo fix --lib -p backline-phone` to apply 1 suggestion)
-[1m[92m    Finished[0m `release` profile [optimized] target(s) in 1m 00s
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 52.12s
 [1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
 [1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
 Python 3.14 ( 14M of files, 54 frameworks), yt-dlp 2026.11.23

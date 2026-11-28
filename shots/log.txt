@@ -1,5 +1,5 @@
+audio: default output device opened
 JS test (2775404 chars of script): JavaScriptCore 0.4 s, error: SyntaxError: Unexpected EOF
 JS test (2775404 chars of script): QuickJS 0.0 s, error: unexpected end of string
-audio: default output device opened
-Python started in 0.6 s
-yt-dlp --version -> 0 in 3.4 s
+Python started in 0.5 s
+yt-dlp --version -> 0 in 3.1 s
