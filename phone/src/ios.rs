@@ -501,7 +501,12 @@ pub(crate) fn js_eval(src: &str) -> Result<String, String> {
         if ctx.is_null() {
             return Err("the iPhone's JavaScript engine didn't start".to_string());
         }
-        let r = run(ctx, SHIM).and_then(|_| run(ctx, src)).and_then(|_| run(ctx, "__bl.join('\n')")).map(|v| text(ctx, v));
+        let r = run(ctx, SHIM).and_then(|_| run(ctx, src)).and_then(|_| run(ctx, "__bl.join(String.fromCharCode(10))")).map(|v| text(ctx, v));
+        // (a failure says what the script had printed by then, too)
+        let r = r.map_err(|e| match run(ctx, "__bl.join(String.fromCharCode(10))").map(|v| text(ctx, v)) {
+            Ok(said) if !said.is_empty() => format!("{} (it printed: {})", e, said),
+            _ => e,
+        });
         JSGlobalContextRelease(ctx);
         r.map(|s| if s.is_empty() { s } else { s + "\n" })
     }
