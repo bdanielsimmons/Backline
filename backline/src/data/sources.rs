@@ -581,11 +581,16 @@ pub fn is_playlist_file(p: &Path) -> bool {
 /// The songs a playlist file lists, in order (paths beside it work as well as full ones), and its name.
 pub fn read_playlist_file(p: &Path) -> Option<(String, Vec<PathBuf>)> {
     let bytes = std::fs::read(p).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
+    // (not UTF-8: an older app's own letters, read byte for byte)
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(t) => t.to_string(),
+        Err(_) => bytes.iter().map(|&b| b as char).collect(),
+    };
     let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
     let pls = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pls"));
     let mut out = Vec::new();
-    for line in text.lines() {
+    // (lines end in CR alone in the playlists Apple's Music app saves on a Mac)
+    for line in text.split(['\r', '\n']) {
         let line = line.trim().trim_start_matches('\u{feff}');
         let entry = if pls {
             match line.split_once('=') {
@@ -597,13 +602,26 @@ pub fn read_playlist_file(p: &Path) -> Option<(String, Vec<PathBuf>)> {
         } else {
             line
         };
-        let entry = entry.strip_prefix("file:///").or_else(|| entry.strip_prefix("file://")).unwrap_or(entry);
-        let entry = entry.replace("%20", " ");
-        let path = PathBuf::from(&entry);
-        let path = if path.is_absolute() { path } else { dir.join(path) };
-        if path.exists() && is_audio(&path) {
-            out.push(path);
-        }
+        // a file link: file:///Users/me/a.mp3 is /Users/me/a.mp3, file:///C:/Music/a.mp3 is C:/Music/a.mp3
+        let entry = match entry.strip_prefix("file://") {
+            Some(u) => {
+                let u = u.strip_prefix("localhost").unwrap_or(u);
+                let b = u.as_bytes();
+                if b.len() > 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+                    &u[1..]
+                } else {
+                    u
+                }
+            }
+            None => entry,
+        };
+        // as written, else with its %20s and other escapes undone (a name can hold a real %)
+        let found = [entry.to_string(), crate::chart::percent_decode(entry)].into_iter().find_map(|e| {
+            let path = PathBuf::from(e);
+            let path = if path.is_absolute() { path } else { dir.join(path) };
+            (path.exists() && is_audio(&path)).then_some(path)
+        });
+        out.extend(found);
     }
     let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Playlist").to_string();
     Some((name, out))
@@ -1587,6 +1605,33 @@ NumberOfEntries=1
         let (name, songs) = read_playlist_file(&dir.join("gig.pls")).unwrap();
         assert_eq!((name.as_str(), songs.len()), ("gig", 1));
         assert!(is_playlist_file(Path::new("a.M3U8")) && !is_playlist_file(Path::new("a.mp3")));
+    }
+
+    /// A playlist as Apple's Music app saves it on a Mac (File > Library > Export Playlist): lines ending in CR alone,
+    /// full paths; and file links with escapes, a real % in a name.
+    #[test]
+    fn reads_mac_music_playlists() {
+        let dir = std::env::temp_dir().join("backline_pl_mac");
+        let _ = std::fs::create_dir_all(&dir);
+        for f in ["Só Danço Samba.m4a", "100% Blues.mp3", "Night Train.mp3"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let full = |f: &str| dir.join(f).to_string_lossy().replace('\\', "/");
+        let link = |f: &str| {
+            let p = full(f).replace(' ', "%20");
+            if p.starts_with('/') { format!("file://{}", p) } else { format!("file:///{}", p) }
+        };
+        let text = format!(
+            "#EXTM3U\r#EXTINF:211,Só Danço Samba - Stan Getz\r{}\r#EXTINF:180,100% Blues - Someone\r{}\r{}\r",
+            full("Só Danço Samba.m4a"),
+            full("100% Blues.mp3"),
+            link("Night Train.mp3")
+        );
+        std::fs::write(dir.join("Bossa.m3u"), text).unwrap();
+        let (name, songs) = read_playlist_file(&dir.join("Bossa.m3u")).unwrap();
+        assert_eq!(name, "Bossa");
+        assert_eq!(songs.len(), 3, "{:?}", songs);
+        assert!(songs[0].ends_with("Só Danço Samba.m4a") && songs[1].ends_with("100% Blues.mp3") && songs[2].ends_with("Night Train.mp3"));
     }
 }
 
