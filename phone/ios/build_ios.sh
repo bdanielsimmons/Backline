@@ -37,10 +37,12 @@ xcrun actool "$A" --compile "$APP" --platform $SDK --minimum-deployment-target 1
 # Python, for yt-dlp (an iPhone runs no programs, so it runs inside the app: src/pyrun.rs), from the iPhone build
 # Python's makers publish
 PYV=3.14; PYB=b14
-PY="$OUT/py-$PYV-$PYB"
-if [ ! -d "$PY/Python.xcframework" ]; then
-  mkdir -p "$PY"
+# (kept outside target/, which the build cache trims; whole only once .done is written)
+PY="$HOME/.cache/backline-ios/py-$PYV-$PYB"
+if [ ! -f "$PY/.done" ]; then
+  rm -rf "$PY"; mkdir -p "$PY"
   curl -sfL "https://github.com/beeware/Python-Apple-support/releases/download/$PYV-$PYB/Python-$PYV-iOS-support.$PYB.tar.gz" | tar xz -C "$PY"
+  touch "$PY/.done"
 fi
 X="$PY/Python.xcframework"
 if [ $SIM = 1 ]; then SLICE=ios-arm64_x86_64-simulator; else SLICE=ios-arm64; fi
