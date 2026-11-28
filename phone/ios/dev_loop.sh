@@ -38,7 +38,8 @@ while [ "$(date +%s)" -lt "$END" ]; do
       DATA=$(xcrun simctl get_app_container "$DEV" $ID data); export DATA
       OWN="$DATA/Library/Application Support/Backline"; mkdir -p "$OWN"; touch "$OWN/MUTE"; export OWN
       : > "$OWN/log.txt"
-      timeout 900 bash ios/dev.sh > "$OUT/dev.txt" 2>&1
+      # (at most 15 minutes: macOS has no `timeout`, perl's alarm does it)
+      perl -e 'alarm shift; exec @ARGV' 900 bash ios/dev.sh > "$OUT/dev.txt" 2>&1
       cp "$OWN/log.txt" "$SH/log.txt" 2>/dev/null
     else
       built=no

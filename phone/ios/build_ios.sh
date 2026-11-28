@@ -6,6 +6,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SIM=0; [ "${1:-}" = sim ] && SIM=1
 OUT="$PWD/target/ios"; mkdir -p "$OUT"
+# (an always-on Mac started before dev_loop.sh used perl calls `timeout`, which macOS lacks: a stand-in for it)
+if [ -n "${GITHUB_ACTIONS:-}" ] && ! command -v timeout > /dev/null; then
+  printf '#!/bin/bash
+t=$1; shift; exec perl -e "alarm shift; exec @ARGV" "$t" "$@"
+' > "$(brew --prefix)/bin/timeout" && chmod +x "$(brew --prefix)/bin/timeout"
+fi
 BUILD="${BACKLINE_BUILD:-0}"
 if [ $SIM = 1 ]; then
   T=aarch64-apple-ios-sim; SDK=iphonesimulator; PLAT=iPhoneSimulator; APP="$OUT/Backline-sim.app"; CT=arm64-apple-ios15.0-simulator
