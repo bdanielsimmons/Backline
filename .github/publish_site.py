@@ -9,7 +9,8 @@ Pages swaps the whole site in on each deploy, so the folder holds everything the
   latest.json  the newest build of each file, with its path, SHA-256 and size. The app reads this to update, and
                checks the download against the SHA-256.
   notes.json   the latest 30 releases' notes, newest first (the app's WHAT'S NEW).
-  index.html   a plain page with the downloads, for anyone given the link.
+  index.html   the download page (.github/site: the classic mini player, songs to try, a key per device with its
+               install steps, the practice panel, the screens), with its script, pictures and songs beside it.
   robots.txt   asks search engines to leave the site out (it's for people given the link).
   tools/onnxruntime-<version>/<system>/<library>   the stem tool's runtime, which the app downloads from here (see
                runtime() below), with its license.
@@ -28,7 +29,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-FILES = ["backline-practice.exe", "backline-setup.msi", "backline-practice-mac.tar.gz", "backline-phone.apk"]
+FILES = ["backline-practice.exe", "backline-setup.msi", "backline-practice-mac.tar.gz", "backline-phone.apk", "backline-iphone.ipa"]
 
 # The stem tool's runtime: ONNX Runtime 1.22 (the version the app's `ort` crate wants), one library per system, by
 # the names Microsoft's NuGet package gives them (runtimes/<system>/native/<library>). Microsoft's GitHub releases,
@@ -68,81 +69,24 @@ def mb(n):
     return f"{n / 1048576:.0f} MB"
 
 
-def page(latest):
-    f = latest["files"]
-
-    def link(name, label, cls):
-        if name not in f:
-            return ""
-        e = f[name]
-        return f'<a class="{cls}" href="{html.escape(e["path"])}">{label}</a>'
-
-    def size(name):
-        return f' <span class="size">({mb(f[name]["size"])})</span>' if name in f else ""
-
-    # Plain steps for people who don't download apps often. The SHA-256s stay in latest.json (the app checks them).
-    win = link("backline-setup.msi", "Download for Windows", "big")
-    mac = link("backline-practice-mac.tar.gz", "Download for Mac", "big")
-    apk = link("backline-phone.apk", "Download for Android", "big")
-    # the phone app: YouTube songs into the practice tools (it doesn't update itself: download it again)
-    android = f"""<section>
-<h2>Android</h2>
-{apk}
-<ol>
-<li>Open the file you downloaded{size("backline-phone.apk")}. If your phone asks, let your browser install apps: tap <b>Settings</b>, turn on <b>Allow from this source</b>, then go back.</li>
-<li>Tap <b>Install</b>. If Play Protect warns you, tap <b>More details</b>, then <b>Install anyway</b>.</li>
-<li>To update it, download it again and install it over the old one. Your songs, loops and notes stay.</li>
-</ol>
-<p class="small">Search YouTube or paste a link, then loop it, slow it down and play along.</p>
-</section>""" if apk else ""
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Get Backline</title>
-<style>
-:root {{ color-scheme: light dark; --bg: #f4f3f0; --fg: #1d1d1f; --dim: #5f5f66; --line: #d8d6d0; --btn: #8a5a00; --btn-fg: #fff; --card: #fff; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --bg: #141416; --fg: #e8e6e3; --dim: #a3a3aa; --line: #2c2c30; --btn: #e0b25c; --btn-fg: #141416; --card: #1d1d20; }} }}
-body {{ background: var(--bg); color: var(--fg); font: 18px/1.55 system-ui, sans-serif; margin: 0; padding: 40px 16px; }}
-main {{ max-width: 560px; margin: 0 auto; }}
-h1 {{ font-size: 34px; margin: 0 0 4px; }}
-.lead {{ color: var(--dim); margin: 0 0 28px; }}
-section {{ background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; margin: 0 0 18px; }}
-h2 {{ font-size: 22px; margin: 0 0 14px; }}
-a.big {{ display: block; text-align: center; background: var(--btn); color: var(--btn-fg); font-weight: 700; font-size: 20px;
-  text-decoration: none; border-radius: 10px; padding: 16px; }}
-.size {{ color: var(--dim); font-size: 15px; }}
-ol {{ margin: 16px 0 0; padding-left: 22px; }}
-li {{ margin: 0 0 8px; }}
-b {{ font-weight: 650; }}
-.small {{ color: var(--dim); font-size: 15px; margin: 14px 0 0; }}
-.small a {{ color: inherit; }}
-</style></head>
-<body><main>
-<h1>Backline</h1>
-<p class="lead">A music player made for practicing. Install it once and it keeps itself up to date.</p>
-<section>
-<h2>Windows</h2>
-{win}
-<ol>
-<li>Open the file you downloaded{size("backline-setup.msi")}. If your browser asks, choose <b>Keep</b>.</li>
-<li>If Windows says <b>"Windows protected your PC"</b>, click <b>More info</b>, then <b>Run anyway</b>.</li>
-<li>Click through the installer. Backline is then on your desktop and in the Start menu.</li>
-</ol>
-<p class="small">No installing allowed on your computer? {link("backline-practice.exe", "Get the app on its own", "")} and just double-click it.</p>
-</section>
-<section>
-<h2>Mac</h2>
-{mac}
-<ol>
-<li>Open the file you downloaded{size("backline-practice-mac.tar.gz")}. It turns into a file called <b>backline</b>.</li>
-<li>Double-click <b>backline</b>. The first time, your Mac says it can't check it: click <b>Done</b>.</li>
-<li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>. Scroll down and click <b>Open Anyway</b>.</li>
-</ol>
-</section>
-{android}
-<p class="small">Just want the music player? In Backline, open Preferences and turn on <b>Hide the Practice Tools</b>.</p>
-</main></body></html>
-"""
+def page(latest, out):
+    """index.html from .github/site/index.html (the classic mini player page: songs to try, a key per device with its
+    install steps, the practice panel, the screens), with this release's files put in where it says /*SITE*/, and the
+    page's script, pictures and songs copied beside it."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "site")
+    files = {name: {"path": e["path"], "size": e["size"]} for name, e in latest["files"].items()}
+    tpl = open(os.path.join(here, "index.html"), encoding="utf-8").read()
+    data = json.dumps({"files": files}).replace("<", "\\u003c")
+    text = re.sub(r"/\*SITE\*/.*?/\*END\*/", lambda _: data, tpl, count=1, flags=re.S)
+    for name in os.listdir(here):
+        src = os.path.join(here, name)
+        if name == "index.html":
+            continue
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(out, name), dirs_exist_ok=True)
+        else:
+            shutil.copy(src, os.path.join(out, name))
+    return text
 
 
 def runtime(site, out):
@@ -280,7 +224,7 @@ def main():
     retro(site, out, tools)
     write(out, "notes.json", json.dumps(notes, indent=1))
     write(out, "latest.json", json.dumps(latest, indent=1))
-    write(out, "index.html", page(latest))
+    write(out, "index.html", page(latest, out))
     write(out, "robots.txt", "User-agent: *\nDisallow: /\n")
     print(f"site for build {n} made in {out}, for {site}/")
 
