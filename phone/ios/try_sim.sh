@@ -55,7 +55,7 @@ core = z.read("yt_dlp_ejs/yt/solver/core.min.js").decode()
 ua = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"}
 get = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=60).read().decode()
 pid = re.search(r"player\\?/([0-9a-fA-F]{8})\\?/", get("https://www.youtube.com/iframe_api")).group(1)
-player = get(f"https://www.youtube.com/s/player/{pid}/player_ias.vflset/en_US/base.js")
+player = get(f"https://www.youtube.com/s/player/{pid}/tv-player-ias.vflset/tv-player-ias.js")
 data = {"type": "player", "player": player, "requests": [{"type": "n", "challenges": ["BdE-E7PXFI2Yxu1YI"]}, {"type": "sig", "challenges": ["".join(chr(i) for i in range(100))]}], "output_preprocessed": False}
 nl = chr(10)
 open(out, "w", encoding="utf-8").write(lib + nl + "Object.assign(globalThis, lib);" + nl + core + nl + "console.log(JSON.stringify(jsc(" + json.dumps(data) + ")));" + nl)
