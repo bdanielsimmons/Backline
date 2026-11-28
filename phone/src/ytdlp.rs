@@ -156,9 +156,22 @@ fn run(args: &[&str], mut line: impl FnMut(&str)) -> Result<String, String> {
     Err(last.chars().take(160).collect())
 }
 
-/// yt-dlp in Python inside the app (an iPhone): its exit code, output and errors.
-#[cfg(target_os = "ios")]
+/// yt-dlp run: in Python inside the app on an iPhone (and on the PC copy with PHONE_PYRUN=1, to try that way here),
+/// else as a program.
 fn exec(args: &[&str], line: &mut dyn FnMut(&str)) -> Result<(i32, String, String), String> {
+    #[cfg(any(target_os = "ios", windows))]
+    if cfg!(target_os = "ios") || std::env::var_os("PHONE_PYRUN").is_some() {
+        return in_app(args, line);
+    }
+    #[cfg(not(target_os = "ios"))]
+    return exec_program(args, line);
+    #[allow(unreachable_code)]
+    Err("no way to run yt-dlp here".to_string())
+}
+
+/// yt-dlp in Python inside the app: its exit code, output and errors.
+#[cfg(any(target_os = "ios", windows))]
+fn in_app(args: &[&str], line: &mut dyn FnMut(&str)) -> Result<(i32, String, String), String> {
     let cache = ytdlp_dir().join("cache").to_string_lossy().to_string();
     let mut a: Vec<&str> = vec!["--cache-dir", &cache];
     a.extend_from_slice(args);
@@ -167,7 +180,7 @@ fn exec(args: &[&str], line: &mut dyn FnMut(&str)) -> Result<(i32, String, Strin
 
 /// yt-dlp as a program: its exit code, output and errors.
 #[cfg(not(target_os = "ios"))]
-fn exec(args: &[&str], line: &mut dyn FnMut(&str)) -> Result<(i32, String, String), String> {
+fn exec_program(args: &[&str], line: &mut dyn FnMut(&str)) -> Result<(i32, String, String), String> {
     let mut c = command()?;
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("yt-dlp didn't start: {}", e))?;

@@ -49,7 +49,7 @@ mod loops;
 mod metronome;
 mod mine;
 mod practice;
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", windows))]
 mod pyrun;
 #[cfg(any(target_os = "ios", windows))]
 pub mod qjs;
@@ -1483,6 +1483,38 @@ pub(crate) fn divider(ui: &mut egui::Ui) {
 /// A copy on the PC in a phone-sized window, for trying it out and for pictures (`cargo run --example pc`).
 /// PHONE_VIEW=songs|practice, PHONE_TAB=0-3, PHONE_SONG=<video id> (loaded), PHONE_PLAY=1, PHONE_LOOP=<a>-<b>,
 /// PHONE_QUERY=<words> (searched), PHONE_SHOT=<file.png> after PHONE_SHOT_AT seconds (then it closes).
+/// The iPhone's way of running yt-dlp (Python inside the app, `pyrun`) tried on the PC (`cargo run --example pycheck`):
+/// its version, a search, and a download (a plain audio file link, as YouTube's need the iPhone's JavaScript engine).
+#[cfg(windows)]
+pub fn pyrun_check() {
+    std::env::set_var("PHONE_PYRUN", "1");
+    let t = Instant::now();
+    println!("version: {:?} ({:.1} s)", ytdlp::version(), t.elapsed().as_secs_f32());
+    let t = Instant::now();
+    match ytdlp::search("bossa antigua kevin macleod") {
+        Ok(v) => println!("search: {} results, first {:?} ({:.1} s)", v.len(), v.first().map(|s| (&s.title, &s.channel, s.secs)), t.elapsed().as_secs_f32()),
+        Err(e) => println!("search failed: {}", e),
+    }
+    let out = api::config_dir().join("check.mp3");
+    let _ = std::fs::remove_file(&out);
+    let o = out.to_string_lossy().to_string();
+    let t = Instant::now();
+    let mut seen = 0;
+    let mut last = String::new();
+    let r = pyrun::run(&["--no-part", "--newline", "-o", &o, "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hot%20Swing.mp3"], &mut |l: &str| {
+        if l.starts_with("[download]") {
+            seen += 1;
+            last = l.to_string();
+        }
+    });
+    println!("download: {:?}, {} progress lines (last {:?}), file {} bytes ({:.1} s)", r.as_ref().map(|x| x.0), seen, last, std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0), t.elapsed().as_secs_f32());
+    if let Ok((_, _, err)) = &r {
+        for l in err.lines().rev().take(4) {
+            println!("  {}", l);
+        }
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 pub fn run_pc() {
     // (pictures are taken in silence)
