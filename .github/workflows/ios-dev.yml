@@ -1,0 +1,33 @@
+name: iphone-dev
+# A Mac kept on for working on the iPhone app from the PC (there's no Mac here). Started by a push to the branch
+# iphone-dev; it builds the simulator app, boots a simulator and then watches the branch iphone: each new commit
+# there is pulled, built (only what changed), put in the simulator and run with phone/ios/dev.sh. What that shows
+# (pictures, the app's log, build errors) is pushed to the branch iphone-out a minute or two later. Stays on for
+# `hours` (a file named STOP pushed in phone/ios/ ends it sooner).
+on:
+  push:
+    branches: [iphone-dev]
+permissions:
+  contents: write
+jobs:
+  dev:
+    runs-on: macos-15
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: iphone
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - name: Remember compiled dependencies between builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "phone -> target"
+          cache-on-failure: true
+      - name: Work loop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOURS: "4"
+        run: bash phone/ios/dev_loop.sh

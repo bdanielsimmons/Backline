@@ -43,10 +43,16 @@ mod winamp_ui;
 mod bridge;
 mod deck;
 mod device;
+#[cfg(target_os = "ios")]
+mod ios;
 mod loops;
 mod metronome;
 mod mine;
 mod practice;
+#[cfg(any(target_os = "ios", windows))]
+mod pyrun;
+#[cfg(any(target_os = "ios", windows))]
+pub mod qjs;
 mod settings;
 mod songs;
 mod takes;
@@ -517,7 +523,7 @@ impl App {
         }
         #[cfg(not(target_os = "android"))]
         app.pc_hooks();
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         app.ytdlp_start();
         app
     }
@@ -1266,7 +1272,7 @@ impl App {
     /// A YouTube link on the clipboard (copied with Share > Copy link): offered on the Songs screen as you come back
     /// to the app.
     fn check_clipboard(&mut self) {
-        let Some(text) = clipboard() else { return };
+        let Some(text) = yt::clipboard_quiet() else { return };
         let Some(vid) = video_id(&text) else { return };
         if vid == self.clip_seen {
             return;
@@ -1353,17 +1359,45 @@ impl eframe::App for App {
             // (a song saving: how far it is, on its SAVE key)
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        // (room for the phone's status bar on top and its buttons along the bottom; an iPhone's notch or island and
+        // home bar, as it says)
+        #[allow(unused_mut)]
+        let (mut top, mut bottom) = (34.0, 30.0);
+        #[cfg(target_os = "ios")]
+        if let Some((w, _, t, b)) = ios::screen() {
+            let k = ctx.screen_rect().width() / w.max(1.0);
+            top = t * k + 6.0;
+            bottom = (b * k).max(8.0) + 2.0;
+        }
         egui::CentralPanel::default().frame(egui::Frame::none().fill(studio::BODY)).show(ctx, |ui| {
-            // (room for the phone's status bar on top and its buttons along the bottom)
             let full = ui.max_rect();
-            let r = Rect::from_min_max(Pos2::new(full.min.x + 10.0, full.min.y + 34.0), Pos2::new(full.max.x - 10.0, full.max.y - 30.0));
+            let r = Rect::from_min_max(Pos2::new(full.min.x + 10.0, full.min.y + top), Pos2::new(full.max.x - 10.0, full.max.y - bottom));
             font::with_scale(UI_SCALE, || self.screens(ui, r));
         });
     }
 
+    #[cfg(not(target_os = "ios"))]
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_settings();
         self.save_kept();
+    }
+
+    #[cfg(target_os = "ios")]
+    fn on_exit(&mut self) {
+        self.save_settings();
+        self.save_kept();
+    }
+
+    /// (an iPhone: the window library gives egui only the part of the screen clear of the notch and the home bar,
+    /// yet draws on all of it from the top; egui is given the whole screen, and the room on top and along the bottom
+    /// is kept clear below)
+    #[cfg(target_os = "ios")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some((w, h, _, _)) = ios::screen() {
+            let native = raw.viewports.get(&raw.viewport_id).and_then(|v| v.native_pixels_per_point).unwrap_or_else(ios::scale);
+            let k = ios::scale() / (native * ctx.zoom_factor()).max(0.1);
+            raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w * k, h * k)));
+        }
     }
 }
 
@@ -1449,6 +1483,38 @@ pub(crate) fn divider(ui: &mut egui::Ui) {
 /// A copy on the PC in a phone-sized window, for trying it out and for pictures (`cargo run --example pc`).
 /// PHONE_VIEW=songs|practice, PHONE_TAB=0-3, PHONE_SONG=<video id> (loaded), PHONE_PLAY=1, PHONE_LOOP=<a>-<b>,
 /// PHONE_QUERY=<words> (searched), PHONE_SHOT=<file.png> after PHONE_SHOT_AT seconds (then it closes).
+/// The iPhone's way of running yt-dlp (Python inside the app, `pyrun`) tried on the PC (`cargo run --example pycheck`):
+/// its version, a search, and a download (a plain audio file link, as YouTube's need the iPhone's JavaScript engine).
+#[cfg(windows)]
+pub fn pyrun_check() {
+    std::env::set_var("PHONE_PYRUN", "1");
+    let t = Instant::now();
+    println!("version: {:?} ({:.1} s)", ytdlp::version(), t.elapsed().as_secs_f32());
+    let t = Instant::now();
+    match ytdlp::search("bossa antigua kevin macleod") {
+        Ok(v) => println!("search: {} results, first {:?} ({:.1} s)", v.len(), v.first().map(|s| (&s.title, &s.channel, s.secs)), t.elapsed().as_secs_f32()),
+        Err(e) => println!("search failed: {}", e),
+    }
+    let out = api::config_dir().join("check.mp3");
+    let _ = std::fs::remove_file(&out);
+    let o = out.to_string_lossy().to_string();
+    let t = Instant::now();
+    let mut seen = 0;
+    let mut last = String::new();
+    let r = pyrun::run(&["--no-part", "--newline", "-o", &o, "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hot%20Swing.mp3"], &mut |l: &str| {
+        if l.starts_with("[download]") {
+            seen += 1;
+            last = l.to_string();
+        }
+    });
+    println!("download: {:?}, {} progress lines (last {:?}), file {} bytes ({:.1} s)", r.as_ref().map(|x| x.0), seen, last, std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0), t.elapsed().as_secs_f32());
+    if let Ok((_, _, err)) = &r {
+        for l in err.lines().rev().take(4) {
+            println!("  {}", l);
+        }
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 pub fn run_pc() {
     // (pictures are taken in silence)
@@ -1510,6 +1576,25 @@ impl App {
         if let Some(n) = env("PHONE_NOTE") {
             self.note = n;
         }
+        // (an iPhone test copy, PHONE_JSTEST=<file.js>: yt-dlp's challenge script timed in the iPhone's JavaScriptCore,
+        // then in the app's QuickJS, written to log.txt)
+        #[cfg(target_os = "ios")]
+        if let Some(f) = env("PHONE_JSTEST") {
+            let _ = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
+                let src = std::fs::read_to_string(&f).unwrap_or_default();
+                let say = |what: &str, t: Instant, r: Result<String, String>| {
+                    let r = match r {
+                        Ok(s) => format!("{} chars: {}", s.len(), s.chars().take(200).collect::<String>()),
+                        Err(e) => format!("error: {}", e.chars().take(200).collect::<String>()),
+                    };
+                    api::log(&format!("JS test ({} chars of script): {} {:.1} s, {}", src.len(), what, t.elapsed().as_secs_f32(), r));
+                };
+                let t = Instant::now();
+                say("JavaScriptCore", t, ios::js_eval(&src));
+                let t = Instant::now();
+                say("QuickJS", t, qjs::eval(&src));
+            });
+        }
     }
 
     fn pc_shot(&mut self, ctx: &egui::Context) {
@@ -1539,12 +1624,24 @@ impl App {
     }
 }
 
+/// The iPhone app (examples/ios.rs): Studio drawn with Metal, the phone's sound session set up first.
+#[cfg(target_os = "ios")]
+pub fn run_ios() {
+    ios::setup();
+    let options = eframe::NativeOptions::default();
+    if let Err(e) = eframe::run_native("Backline", options, Box::new(|cc| Ok(Box::new(App::new(cc))))) {
+        api::log(&format!("couldn't start: {}", e));
+    }
+}
+
 #[cfg(target_os = "android")]
 static ANDROID: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
 
 /// The screen kept on (a screen wake lock from Android's power service: callable from any thread, unlike the
 /// window's keep-on flag, which went through a lock the app's main thread also waits on, and froze it).
 fn keep_awake(on: bool) {
+    #[cfg(target_os = "ios")]
+    ios::keep_awake(on);
     #[cfg(target_os = "android")]
     {
         use jni::objects::{GlobalRef, JObject, JValue};
