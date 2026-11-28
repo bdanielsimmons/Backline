@@ -493,8 +493,10 @@ impl App {
                 if self.practice {
                     let room = foot - y;
                     let list_on = if st == STYLE_STREAMING { true } else { !self.queue_hidden };
-                    // (the panel most of the room, the playlist keeping a few songs above it)
-                    let h = if list_on { (room * 0.68).max(430.0).min(room) } else { room };
+                    // (the panel most of the room, the playlist keeping its title and a few songs above it while
+                    // PL is on: it used to be squeezed out on most window heights; PL off, the panel has it all)
+                    let keep = 200.0_f32.min(room * 0.45);
+                    let h = if list_on { (room * 0.68).max(430.0).min(room - keep).max(room.min(220.0)) } else { room };
                     let outer = Rect::from_min_max(Pos2::new(x0, foot - h), Pos2::new(x1, foot));
                     panel_named(ui.painter(), outer, "Practice");
                     // (the panel's own page inside the room a frame keeps, so its title strip and controls sit as ever)
