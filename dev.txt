@@ -1,2 +1,2 @@
-JS test (2775404 chars of script): JavaScriptCore 0.4 s, error: SyntaxError: Unexpected EOF
-JS test (2775404 chars of script): QuickJS 0.0 s, error: unexpected end of string
+challenge script: b485e332 2561504 chars of player
+JS test (2775424 chars of script): JavaScriptCore 3.1 s, 611 chars: {"type":"result","responses":[{"type":"result","data":{"BdE-E7PXFI2Yxu1YI":"NQZ1Mk2uoz2V5Q"}},{"type":"result","data":{"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u00
