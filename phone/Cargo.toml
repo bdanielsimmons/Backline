@@ -46,6 +46,8 @@ rquickjs = { version = "0.9", features = ["bindgen"] }
 
 # (a copy on the PC, for trying it out and pictures: the player's Windows parts)
 [target.'cfg(windows)'.dependencies]
+# (examples/qjs.rs: the iPhone's QuickJS as a program, to try with yt-dlp here)
+rquickjs = "0.9"
 windows = { version = "0.44", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery"] }
 
 # the clipboard (PASTE) through Android's own API

@@ -447,3 +447,62 @@ pub(crate) fn local_offset() -> i64 {
         }
     }
 }
+
+#[link(name = "JavaScriptCore", kind = "framework")]
+extern "C" {
+    fn JSGlobalContextCreate(class: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn JSGlobalContextRelease(ctx: *mut std::ffi::c_void);
+    fn JSStringCreateWithUTF8CString(s: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    fn JSStringRelease(s: *mut std::ffi::c_void);
+    fn JSEvaluateScript(
+        ctx: *mut std::ffi::c_void,
+        script: *mut std::ffi::c_void,
+        this: *mut std::ffi::c_void,
+        url: *mut std::ffi::c_void,
+        line: std::ffi::c_int,
+        exc: *mut *const std::ffi::c_void,
+    ) -> *const std::ffi::c_void;
+    fn JSValueToStringCopy(ctx: *mut std::ffi::c_void, v: *const std::ffi::c_void, exc: *mut *const std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn JSStringGetMaximumUTF8CStringSize(s: *mut std::ffi::c_void) -> usize;
+    fn JSStringGetUTF8CString(s: *mut std::ffi::c_void, buf: *mut std::ffi::c_char, size: usize) -> usize;
+}
+
+/// JavaScript run by the iPhone's own engine (JavaScriptCore, Safari's): yt-dlp's YouTube challenges, much quicker
+/// than the QuickJS the app carries. What the script printed with console.log comes back, a line each.
+pub(crate) fn js_eval(src: &str) -> Result<String, String> {
+    use std::ffi::{c_char, c_void, CString};
+    unsafe fn text(ctx: *mut c_void, v: *const c_void) -> String {
+        let s = JSValueToStringCopy(ctx, v, std::ptr::null_mut());
+        if s.is_null() {
+            return String::new();
+        }
+        let n = JSStringGetMaximumUTF8CStringSize(s);
+        let mut buf = vec![0u8; n.max(1)];
+        let got = JSStringGetUTF8CString(s, buf.as_mut_ptr() as *mut c_char, n);
+        JSStringRelease(s);
+        buf.truncate(got.saturating_sub(1));
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+    unsafe fn run(ctx: *mut c_void, code: &str) -> Result<*const c_void, String> {
+        let c = CString::new(code.replace('\0', "")).map_err(|e| e.to_string())?;
+        let js = JSStringCreateWithUTF8CString(c.as_ptr());
+        let mut exc: *const c_void = std::ptr::null();
+        let v = JSEvaluateScript(ctx, js, std::ptr::null_mut(), std::ptr::null_mut(), 1, &mut exc);
+        JSStringRelease(js);
+        if !exc.is_null() {
+            return Err(text(ctx, exc));
+        }
+        Ok(v)
+    }
+    // (console.log collected in the script itself: no calls back into Rust)
+    const SHIM: &str = "var __bl=[];var console={log:function(){__bl.push(Array.prototype.map.call(arguments,String).join(' '))}};console.info=console.log;console.error=console.warn=console.debug=function(){};var print=console.log;";
+    unsafe {
+        let ctx = JSGlobalContextCreate(std::ptr::null());
+        if ctx.is_null() {
+            return Err("the iPhone's JavaScript engine didn't start".to_string());
+        }
+        let r = run(ctx, SHIM).and_then(|_| run(ctx, src)).and_then(|_| run(ctx, "__bl.join('\n')")).map(|v| text(ctx, v));
+        JSGlobalContextRelease(ctx);
+        r.map(|s| if s.is_empty() { s } else { s + "\n" })
+    }
+}

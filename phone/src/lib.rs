@@ -51,6 +51,8 @@ mod mine;
 mod practice;
 #[cfg(target_os = "ios")]
 mod pyrun;
+#[cfg(any(target_os = "ios", windows))]
+pub mod qjs;
 mod settings;
 mod songs;
 mod takes;
@@ -1541,6 +1543,25 @@ impl App {
         }
         if let Some(n) = env("PHONE_NOTE") {
             self.note = n;
+        }
+        // (an iPhone test copy, PHONE_JSTEST=<file.js>: yt-dlp's challenge script timed in the iPhone's JavaScriptCore,
+        // then in the app's QuickJS, written to log.txt)
+        #[cfg(target_os = "ios")]
+        if let Some(f) = env("PHONE_JSTEST") {
+            let _ = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
+                let src = std::fs::read_to_string(&f).unwrap_or_default();
+                let say = |what: &str, t: Instant, r: Result<String, String>| {
+                    let r = match r {
+                        Ok(s) => format!("{} chars: {}", s.len(), s.chars().take(200).collect::<String>()),
+                        Err(e) => format!("error: {}", e.chars().take(200).collect::<String>()),
+                    };
+                    api::log(&format!("JS test ({} chars of script): {} {:.1} s, {}", src.len(), what, t.elapsed().as_secs_f32(), r));
+                };
+                let t = Instant::now();
+                say("JavaScriptCore", t, ios::js_eval(&src));
+                let t = Instant::now();
+                say("QuickJS", t, qjs::eval(&src));
+            });
         }
     }
 

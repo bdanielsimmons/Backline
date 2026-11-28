@@ -145,7 +145,7 @@ Superimpose. Plain text everywhere (`font::set_modern(true)`); the pixel font on
 
 ## The small phone app (phone/)
 
-`phone/` is a separate, small Android app for a friend with no computer: YouTube songs into the practice tools. It wears
+`phone/` is a separate, small Android (and iPhone) app for a friend with no computer: YouTube songs into the practice tools. It wears
 Studio and draws with the desktop's own code (`#[path]`: `audio/beats.rs` (the beat finder, which `band.rs` passes on;
 the phone finds a song's beat with it once it's in, `Msg::Beats`, for the count-off and the metronome's lock),
 `audio/metro.rs` (the metronome's settings and sound, which `band.rs` passes on), `audio/decode.rs`, `audio/player.rs`, `ui/font.rs`, `ui/icons.rs`,
@@ -178,6 +178,23 @@ seek go straight to the player (`Player::sender`) and the rest waits for the nex
 is registered from Rust (RegisterNatives), compiled by build_apk.sh (javac, d8), which packages the APK itself with
 aapt from cargo-apk's manifest (hasCode on, the service added). On the PC:
 `cargo run --example pc` opens it in a phone-sized window (PHONE_* test hooks, PHONE_SHOT pictures, `run_pc`).
+
+The same app builds for iPhones (`examples/ios.rs`, `run_ios`), on GitHub's Mac only (`.github/workflows/ios.yml`
+runs `phone/ios/build_ios.sh` for the simulator and for iPhones, and `phone/ios/try_sim.sh` takes pictures of the
+screens in the simulator with the PHONE_* hooks passed as SIMCTL_CHILD_*; the run's "iphone" download has them, the
+log and an unsigned `backline-iphone.ipa`, which a sideloading app (SideStore, AltStore) signs as it installs it).
+There eframe draws with Metal (wgpu; Cargo.toml picks glow or wgpu per platform), and `ios.rs` does through
+Objective-C what Android's Java does: the sound session (mixing with other apps until you play, `focus`), the lock
+screen and Control Center (`now_playing`, the remote commands, all through `bridge::from_phone`), calls and other
+apps (`interruption`: the iPhone stops the app's output, so it's opened again, `Cmd::Revive` in player.rs, carrying on
+where the song was), headphones out (pause), the screen's notch and home bar (`screen`; `raw_input_hook` gives egui
+the whole screen, the window library gives it only the safe part), the clipboard (a copied link read only when new),
+the mic, the screen kept on. Files is Backline's folder in the Files app (`ios::documents`, On My iPhone > Backline;
+Info.plist shares it). yt-dlp runs in Python inside the app (`pyrun.rs`: the iPhone Python from BeeWare's
+Python-Apple-support, its binary modules turned into frameworks by build_ios.sh, loaded with dlopen; yt-dlp's own
+main with its printing sent back line by line, and its "quickjs" runtime answered by the app's QuickJS, rquickjs);
+yt-dlp comes with the app and updates into the app's storage. `patches/num_threads` builds where the newer libc has no
+`mach_task_self` on iPhones.
 
 ## Adding things
 

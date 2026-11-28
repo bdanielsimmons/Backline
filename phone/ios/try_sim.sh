@@ -42,8 +42,26 @@ shot 2-files 6 SIMCTL_CHILD_PHONE_VIEW=mine SIMCTL_CHILD_PHONE_MINE=2
 shot 3-folder 6 SIMCTL_CHILD_PHONE_VIEW=mine SIMCTL_CHILD_PHONE_MINE=2 SIMCTL_CHILD_PHONE_FOLDER=Standards
 shot 4-settings 6 SIMCTL_CHILD_PHONE_VIEW=settings
 shot 5-search 14 SIMCTL_CHILD_PHONE_VIEW=songs "SIMCTL_CHILD_PHONE_QUERY=juju wayne shorter"
-shot 6-youtube 150 SIMCTL_CHILD_PHONE_VIEW=practice SIMCTL_CHILD_PHONE_SONG=soJvqZHSHxk SIMCTL_CHILD_PHONE_PLAY=1
+shot 6-youtube 45 SIMCTL_CHILD_PHONE_VIEW=practice SIMCTL_CHILD_PHONE_SONG=soJvqZHSHxk SIMCTL_CHILD_PHONE_PLAY=1
 shot 7-metronome 8 SIMCTL_CHILD_PHONE_METRO=on
+# (YouTube's challenge script made here from the yt-dlp the app carries and YouTube's current player, then timed in
+# the app: GitHub's machines get YouTube's "not a bot" page, so a real download can't be tried from here)
+python3 - "$OWN/jstest.js" "$APP/python/yt-dlp.zip" <<'PY' || echo "(no challenge script)"
+import json, re, sys, urllib.request, zipfile
+out, zp = sys.argv[1], sys.argv[2]
+z = zipfile.ZipFile(zp)
+lib = z.read("yt_dlp_ejs/yt/solver/lib.min.js").decode()
+core = z.read("yt_dlp_ejs/yt/solver/core.min.js").decode()
+ua = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"}
+get = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=60).read().decode()
+pid = re.search(r"player\\?/([0-9a-fA-F]{8})\\?/", get("https://www.youtube.com/iframe_api")).group(1)
+player = get(f"https://www.youtube.com/s/player/{pid}/player_ias.vflset/en_US/base.js")
+data = {"type": "player", "player": player, "requests": [{"type": "n", "challenges": ["BdE-E7PXFI2Yxu1YI"]}, {"type": "sig", "challenges": ["".join(chr(i) for i in range(100))]}], "output_preprocessed": False}
+nl = chr(10)
+open(out, "w", encoding="utf-8").write(lib + nl + "Object.assign(globalThis, lib);" + nl + core + nl + "console.log(JSON.stringify(jsc(" + json.dumps(data) + ")));" + nl)
+print("challenge script:", pid, len(player), "chars of player")
+PY
+shot 8-jstest 150 "SIMCTL_CHILD_PHONE_JSTEST=$OWN/jstest.js"
 # (the fonts an iPhone has, for names in other scripts)
 find /Library/Developer/CoreSimulator -path "*RuntimeRoot/System/Library/Fonts*" \( -name "*.ttc" -o -name "*.ttf" -o -name "*.otf" \) 2>/dev/null | sed 's#.*RuntimeRoot##' | sort -u > "$SH/fonts.txt"
 ls -laR "$OWN/yt-dlp" "$OWN/yt" >> "$SH/files.txt" 2>&1

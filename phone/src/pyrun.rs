@@ -1,8 +1,9 @@
 //! yt-dlp on an iPhone. An iPhone runs no programs but the app itself, so Python (the iPhone build its makers
 //! publish, packed into the app by phone/ios/build_ios.sh) runs inside Backline, with yt-dlp in it; what yt-dlp prints
 //! comes back line by line, as from the program Android runs, so `ytdlp` reads it the same way. YouTube's player code
-//! (yt-dlp's challenges) is worked out by QuickJS inside the app too, the engine RustyPipe already brings, standing in
-//! for the qjs program Android gives yt-dlp. yt-dlp itself comes with the app and is brought up to date from its GitHub
+//! (yt-dlp's challenges) is worked out by the iPhone's own JavaScript engine (JavaScriptCore), standing in for the qjs
+//! program Android gives yt-dlp (the QuickJS the app carries was far too slow at it). yt-dlp itself comes with the app
+//! and is brought up to date from its GitHub
 //! releases into the app's storage.
 
 use crate::api;
@@ -182,12 +183,12 @@ extern "C" fn line_cb(stream: c_int, text: *const c_char) {
 /// The last answer `js_cb` gave (kept until Python has read it).
 static JS_OUT: Mutex<Option<CString>> = Mutex::new(None);
 
-/// yt-dlp's challenge script run by QuickJS: what it printed (one line of JSON), or an error marked as one.
+/// yt-dlp's challenge script run by JavaScriptCore: what it printed (one line of JSON), or an error marked as one.
 extern "C" fn js_cb(code: *const c_char) -> *const c_char {
     let src = if code.is_null() { String::new() } else { unsafe { CStr::from_ptr(code) }.to_string_lossy().into_owned() };
     let t0 = std::time::Instant::now();
     // (on a thread of its own with room to go deep: YouTube's player code is big)
-    let got = std::thread::Builder::new().stack_size(64 << 20).spawn(move || js_eval(&src)).ok().and_then(|h| h.join().ok()).unwrap_or_else(|| Err("the JavaScript engine stopped".to_string()));
+    let got = std::thread::Builder::new().stack_size(64 << 20).spawn(move || crate::ios::js_eval(&src)).ok().and_then(|h| h.join().ok()).unwrap_or_else(|| Err("the JavaScript engine stopped".to_string()));
     api::log(&format!("YouTube's challenges worked out in {:.1} s{}", t0.elapsed().as_secs_f32(), if got.is_err() { " (failed)" } else { "" }));
     let text = match got {
         Ok(s) => s,
@@ -197,44 +198,6 @@ extern "C" fn js_cb(code: *const c_char) -> *const c_char {
     let mut slot = JS_OUT.lock().unwrap_or_else(|e| e.into_inner());
     *slot = Some(c);
     slot.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null())
-}
-
-fn js_eval(src: &str) -> Result<String, String> {
-    use rquickjs::prelude::{Coerced, Rest};
-    use rquickjs::{Context, Function, Object, Runtime};
-    let rt = Runtime::new().map_err(|e| e.to_string())?;
-    rt.set_max_stack_size(48 << 20);
-    let ctx = Context::full(&rt).map_err(|e| e.to_string())?;
-    let out = std::rc::Rc::new(RefCell::new(String::new()));
-    let o2 = out.clone();
-    ctx.with(|ctx| -> Result<(), String> {
-        let e = |e: rquickjs::Error| e.to_string();
-        let console = Object::new(ctx.clone()).map_err(e)?;
-        let log = Function::new(ctx.clone(), move |args: Rest<Coerced<String>>| {
-            let mut o = o2.borrow_mut();
-            o.push_str(&args.0.iter().map(|a| a.0.as_str()).collect::<Vec<_>>().join(" "));
-            o.push('\n');
-        })
-        .map_err(e)?;
-        let quiet = Function::new(ctx.clone(), |_args: Rest<Coerced<String>>| {}).map_err(e)?;
-        console.set("log", log.clone()).map_err(e)?;
-        console.set("info", log.clone()).map_err(e)?;
-        console.set("error", quiet.clone()).map_err(e)?;
-        console.set("warn", quiet.clone()).map_err(e)?;
-        console.set("debug", quiet).map_err(e)?;
-        ctx.globals().set("console", console).map_err(e)?;
-        ctx.globals().set("print", log).map_err(e)?;
-        match ctx.eval::<(), _>(src) {
-            Ok(()) => Ok(()),
-            Err(rquickjs::Error::Exception) => {
-                let v = ctx.catch();
-                Err(v.as_exception().and_then(|x| x.message()).unwrap_or_else(|| format!("{:?}", v)))
-            }
-            Err(x) => Err(x.to_string()),
-        }
-    })?;
-    let s = out.borrow().clone();
-    Ok(s)
 }
 
 /// yt-dlp brought up to date from its GitHub releases (what happened). The new copy is read from the next run on.
@@ -269,7 +232,7 @@ pub(crate) fn update() -> Result<String, String> {
 }
 
 /// Python's side: `go` runs yt-dlp's own main with its printing sent back to the app, and the QuickJS that yt-dlp
-/// knows (its "quickjs" runtime) answered by the app's QuickJS, not a program.
+/// knows (its "quickjs" runtime) answered by the iPhone's JavaScriptCore, not a program.
 const BOOT: &str = r#"
 import sys, types
 # (the app itself: Python finds its binary modules beside it, in Frameworks/)
