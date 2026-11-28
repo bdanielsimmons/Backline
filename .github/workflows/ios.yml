@@ -8,7 +8,6 @@ on:
   # always-on Mac in ios-dev.yml is quicker)
   push:
     branches: [iphone-full]
-    paths: ['phone/**', 'backline/src/**', '.github/workflows/ios.yml']
   workflow_dispatch:
     inputs:
       publish:
