@@ -1,1 +1,3 @@
-phone/ios/dev_loop.sh: line 41: timeout: command not found
+challenge script: b485e332 2561504 chars of player
+JS test (2775404 chars of script): JavaScriptCore 0.4 s, error: SyntaxError: Unexpected EOF
+JS test (2775404 chars of script): QuickJS 0.0 s, error: unexpected end of string
