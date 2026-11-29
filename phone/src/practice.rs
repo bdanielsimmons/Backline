@@ -23,7 +23,7 @@ impl App {
         }
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
         // (the waveform takes the room the tools leave: the Loop tab's rows want about 330 points)
-        let wave_h = (ui.available_height() - 370.0).clamp(120.0, 240.0);
+        let wave_h = (ui.available_height() - 400.0).clamp(120.0, 240.0);
         self.waveform(ui, wave_h);
         self.zoom_keys(ui);
         ui.add_space(8.0);
@@ -74,20 +74,81 @@ impl App {
         });
     }
 
-    /// Under the wave: closer, further, or the whole song (two fingers pinch it too).
+    /// Under the wave: the whole song as a strip (where the view is, the loop, where the song is; tap to go there),
+    /// then the keys: further, closer, the whole song, FOLLOW (two fingers pinch and slide it too).
     fn zoom_keys(&mut self, ui: &mut egui::Ui) {
-        let zoom = self.wv_zoom.clamp(1.0, 64.0);
-        match word_keys(ui, "wv_zoom", &[("ZOOM OUT", false), ("ZOOM IN", false), ("WHOLE SONG", zoom <= 1.0)]) {
+        self.song_strip(ui);
+        let dur = self.dur.max(0.001);
+        let zoom = self.wv_zoom.clamp(1.0, 400.0);
+        let keys = [("ZOOM -", false), ("ZOOM +", false), ("WHOLE SONG", zoom <= 1.0), ("FOLLOW", self.wv_follow && zoom > 1.0)];
+        match word_keys(ui, "wv_zoom", &keys) {
             Some(0) => self.wv_zoom = (zoom / 2.0).max(1.0),
             Some(1) => {
-                self.wv_zoom = (zoom * 2.0).min(64.0);
-                self.wv_start = self.pos() - self.dur.max(0.001) / self.wv_zoom * 0.3;
+                self.wv_zoom = (zoom * 2.0).min(400.0);
+                self.wv_start = self.pos() - dur / self.wv_zoom * 0.3;
             }
-            Some(_) => {
+            Some(2) => {
                 self.wv_zoom = 1.0;
                 self.wv_start = 0.0;
             }
+            Some(_) => {
+                // (on: about 20 seconds in view if it showed the whole song; off: the view stays put, for setting a loop)
+                self.wv_follow = !(self.wv_follow && zoom > 1.0);
+                if self.wv_follow {
+                    self.wv_free_until = 0.0;
+                    if zoom <= 1.0 && dur > 30.0 {
+                        self.wv_zoom = dur / 20.0;
+                    }
+                }
+                self.set_note(if self.wv_follow { "Following the song" } else { "The view stays put: drag across it to set a loop" });
+                self.save_settings();
+            }
             None => {}
+        }
+    }
+
+    /// The whole song as a thin strip: its shape, the part in view boxed, the loop, where the song is. A tap or a drag
+    /// goes there (zoomed in, the view goes with it).
+    fn song_strip(&mut self, ui: &mut egui::Ui) {
+        if self.wave.is_empty() {
+            return;
+        }
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click_and_drag());
+        let p = ui.painter().clone();
+        inset(&p, r, pal().display);
+        let inn = r.shrink2(Vec2::new(3.0, 3.0));
+        let dur = self.dur.max(0.001);
+        let x_of = |t: f32| inn.min.x + inn.width() * (t / dur).clamp(0.0, 1.0);
+        let (pk, _) = self.wave.split_at(self.wave.len() / 2);
+        let n = pk.len().max(1);
+        let cols = (inn.width() / 2.0).max(1.0) as usize;
+        let (mid, half) = (inn.center().y, inn.height() * 0.5);
+        for c in 0..cols {
+            let a = (c * n / cols).min(n - 1);
+            let b = ((c + 1) * n / cols).max(a + 1).min(n);
+            let m = pk[a..b].iter().copied().max().unwrap_or(0) as f32 / 255.0;
+            let x = inn.min.x + c as f32 * 2.0;
+            fill_rect(&p, Rect::from_min_max(Pos2::new(x, mid - m * half), Pos2::new(x + 1.5, mid + m * half)), pal().ink2.gamma_multiply(0.5));
+        }
+        if let (Some(a), Some(b)) = (self.loop_a, self.loop_b) {
+            fill_rect(&p, Rect::from_min_max(Pos2::new(x_of(a), inn.min.y), Pos2::new(x_of(b).max(x_of(a) + 2.0), inn.max.y)), crate::skin::loop_col().gamma_multiply(0.35));
+        }
+        let zoom = self.wv_zoom.clamp(1.0, 400.0);
+        if zoom > 1.0 {
+            let span = dur / zoom;
+            let vr = Rect::from_min_max(Pos2::new(x_of(self.wv_start), r.min.y + 1.0), Pos2::new(x_of(self.wv_start + span).max(x_of(self.wv_start) + 3.0), r.max.y - 1.0));
+            p.rect_filled(vr, 0.0, pal().ink.gamma_multiply(0.12));
+            p.rect_stroke(vr, 0.0, Stroke::new(1.5_f32, pal().ink));
+        }
+        let x = x_of(self.pos());
+        fill_rect(&p, Rect::from_min_max(Pos2::new(x - 1.0, r.min.y + 1.0), Pos2::new(x + 1.0, r.max.y - 1.0)), pal().ink);
+        if resp.clicked() || resp.dragged() {
+            if let Some(pp) = resp.interact_pointer_pos() {
+                let t = ((pp.x - inn.min.x) / inn.width()).clamp(0.0, 1.0) * dur;
+                self.seek(t);
+                self.wv_start = t - dur / zoom / 3.0;
+                self.wv_free_until = 0.0;
+            }
         }
     }
 
@@ -111,11 +172,11 @@ impl App {
                 self.loop_a = (a0 >= 0.0).then_some(a0);
                 self.loop_b = (b0 >= 0.0).then_some(b0);
             }
-            let z0 = self.wv_zoom.clamp(1.0, 64.0);
+            let z0 = self.wv_zoom.clamp(1.0, 400.0);
             let span0 = dur / z0;
             let frac = ((mt.start_pos.x - inn.min.x) / inn.width()).clamp(0.0, 1.0);
             let under = self.wv_start + frac * span0;
-            let z1 = (z0 * mt.zoom_delta).clamp(1.0, 64.0);
+            let z1 = (z0 * mt.zoom_delta).clamp(1.0, 400.0);
             let span1 = dur / z1;
             let slide = ui.input(|i| i.multi_touch().map_or(0.0, |m| m.translation_delta.x));
             self.wv_zoom = z1;
@@ -124,20 +185,33 @@ impl App {
             ui.ctx().request_repaint();
         }
         let pinching = now - self.pinch_at < 0.35;
+        // (two fingers looked elsewhere: the view stays there a few seconds before it follows the song again)
+        if pinching {
+            self.wv_free_until = now + 4.0;
+        }
+        let free = now < self.wv_free_until;
         // ---- the part in view: zoomed, it follows the song (the loop kept in view while it loops)
-        let zoom = self.wv_zoom.clamp(1.0, 64.0);
+        let zoom = self.wv_zoom.clamp(1.0, 400.0);
         let span = dur / zoom;
         let mut start = self.wv_start;
-        if zoom > 1.0 && self.wv_drag.is_none() && !pinching {
+        if zoom > 1.0 && self.wv_drag.is_none() && !pinching && !free {
             match (self.loop_a, self.loop_b) {
+                // looping a part that fits: the whole loop stays in view
                 (Some(a), Some(b)) if self.loop_on && b - a <= span * 0.95 => {
                     if a < start || b > start + span {
                         start = a - (span - (b - a)) / 2.0;
                     }
                 }
+                // FOLLOW (the desktop's): the song slides under the playhead, a third of the way across
+                _ if self.wv_follow => start = shown - span / 3.0,
+                // or a page at a time
                 _ if shown < start || shown > start + span => start = shown - span * 0.05,
                 _ => {}
             }
+        }
+        // (sliding smoothly while it plays)
+        if zoom > 1.0 && self.wv_follow && active && !self.paused && !self.stopped {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
         let start = start.clamp(0.0, (dur - span).max(0.0));
         self.wv_start = start;
@@ -180,20 +254,30 @@ impl App {
             }
             return;
         }
-        // ---- the song's shape: the part heard brighter
+        // ---- the song's shape: each moment's peaks faint, its loudness solid inside them (the body of the sound);
+        // the part heard darker. Room is left along the top for the times and along the foot for saved loops.
         let pitch = 2.0;
         let cols = (inn.width() / pitch).max(1.0) as usize;
-        let (mid, half) = (inn.center().y, inn.height() * 0.5);
-        let n = self.wave.len();
+        let mid = inn.center().y;
+        let half = inn.height() * 0.5 - 4.0;
+        let (pk, lo) = self.wave.split_at(self.wave.len() / 2);
+        let n = pk.len().max(1);
+        let ph = at(shown);
         for c in 0..cols {
             let (t0, t1) = (start + span * c as f32 / cols as f32, start + span * (c + 1) as f32 / cols as f32);
             let a = ((t0 / dur * n as f32) as usize).min(n - 1);
             let b = ((t1 / dur * n as f32) as usize).max(a + 1).min(n);
-            let m = self.wave[a..b].iter().copied().max().unwrap_or(0) as f32 / 255.0;
+            let peak = pk.get(a..b).and_then(|s| s.iter().copied().max()).unwrap_or(0) as f32 / 255.0;
+            let body = lo.get(a..b).map_or(0.0, |s| s.iter().map(|v| *v as f32).sum::<f32>() / s.len().max(1) as f32) / 255.0;
+            let body = body.min(peak);
             let x = inn.min.x + c as f32 * pitch;
-            let col = if x < at(shown) { col_heard } else { col_ahead };
-            fill_rect(&p, Rect::from_min_max(Pos2::new(x, (mid - m * half).min(mid - 0.5)), Pos2::new(x + 1.5, (mid + m * half).max(mid + 0.5))), col);
+            let heard = x < ph;
+            let (cp, cb) = if heard { (col_heard.gamma_multiply(0.55), ink.gamma_multiply(0.92)) } else { (col_ahead.gamma_multiply(0.7), col_heard) };
+            fill_rect(&p, Rect::from_min_max(Pos2::new(x, (mid - peak * half).min(mid - 0.5)), Pos2::new(x + 1.7, (mid + peak * half).max(mid + 0.5))), cp);
+            fill_rect(&p, Rect::from_min_max(Pos2::new(x, (mid - body * half).min(mid - 0.5)), Pos2::new(x + 1.7, (mid + body * half).max(mid + 0.5))), cb);
         }
+        // (the middle line, faint)
+        fill_rect(&p, Rect::from_min_max(Pos2::new(inn.min.x, mid - 0.5), Pos2::new(inn.max.x, mid + 0.5)), ink.gamma_multiply(0.25));
         let roomy = inn.height() >= 120.0;
         let glass = pal().display;
         let lc = crate::skin::loop_col();
@@ -782,17 +866,17 @@ impl App {
         child.visuals_mut().extreme_bg_color = pal().display;
         child.visuals_mut().selection.bg_fill = pal().row_sel;
         child.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, pal().ink);
-        let changed = child
-            .add(
-                egui::TextEdit::multiline(&mut notes)
-                    .id_salt("song_notes")
-                    .frame(false)
-                    .hint_text(egui::RichText::new("Notes on this song: what to work on, fingerings, where you got to").color(pal().dim))
-                    .desired_width(r.width() - 12.0)
-                    .desired_rows(3)
-                    .font(egui::FontId::proportional(15.0)),
-            )
-            .changed();
+        let nr = child.add(
+            egui::TextEdit::multiline(&mut notes)
+                .id_salt("song_notes")
+                .frame(false)
+                .hint_text(egui::RichText::new("Notes on this song: what to work on, fingerings, where you got to").color(pal().dim))
+                .desired_width(r.width() - 12.0)
+                .desired_rows(3)
+                .font(egui::FontId::proportional(15.0)),
+        );
+        crate::note_typing(ui, &nr);
+        let changed = nr.changed();
         if changed {
             if let Some(k) = self.kept_mut() {
                 k.notes = notes;
@@ -800,61 +884,79 @@ impl App {
             self.save_kept();
         }
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let bw = 10.0 + 18.0 + 8.0 + text_w("BOOKMARK", 2.0) + 10.0;
-            let w = (ui.available_width() - bw - 8.0).max(120.0);
-            let r = crate::songs::text_box(ui, &mut self.mark_name, w, "Name this spot (solo, chorus 2...)", "mark_name");
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ibtn(ui, &IC_BOOK, "BOOKMARK", false).clicked() || enter {
-                if self.wave.is_empty() {
-                    self.set_note("Wait for the song to come in first");
-                } else {
-                    let name = self.mark_name.trim().to_string();
-                    if let Some(k) = self.kept_mut() {
-                        k.marks.push(Mark { t: pos, name });
-                        k.marks.sort_by(|a, b| a.t.total_cmp(&b.t));
-                    }
-                    self.mark_name.clear();
-                    self.save_kept();
-                    self.set_note(&format!("Bookmarked {}", fmt_t(pos)));
+        // ---- a bookmark where the song is now: added at once, its name box ready for a name (or left without one)
+        let add = format!("BOOKMARK THIS SPOT  {}", fmt_t(pos));
+        if word_keys(ui, "mark_add", &[(add.as_str(), false)]).is_some() {
+            if self.wave.is_empty() {
+                self.set_note("Wait for the song to come in first");
+            } else {
+                let mut at = 0;
+                if let Some(k) = self.kept_mut() {
+                    k.marks.push(Mark { t: pos, name: String::new() });
+                    k.marks.sort_by(|a, b| a.t.total_cmp(&b.t));
+                    at = k.marks.iter().position(|m| m.t == pos).unwrap_or(0);
                 }
+                self.mark_focus = Some(at);
+                self.mark_del = None;
+                self.save_kept();
+                self.set_note(&format!("Bookmarked {}. Type a name for it, or leave it", fmt_t(pos)));
             }
-        });
+        }
         let k = self.kept_now();
         if k.marks.is_empty() {
-            label(ui, "BOOKMARKS OF THIS SONG SHOW UP HERE", 0.0);
+            crate::mine::hint(ui, "Tap BOOKMARK THIS SPOT as it plays to mark a place. Then tap its time to jump back there.");
             return;
         }
-        let mut go = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-            for (i, m) in k.marks.iter().enumerate() {
-                let t = if m.name.is_empty() { format!("{}  {}", i + 1, fmt_t(m.t)) } else { format!("{}  {}", i + 1, m.name) };
-                let w = (text_w(&t, 2.0) + 20.0).clamp(60.0, 200.0);
-                if retro_btn_w(ui, &t, w, self.mark_del == Some(i)).clicked() {
+        // ---- each bookmark a row, as the desktop's: its time (tap to jump there), its name (type to rename it), X to
+        // remove it (asked first)
+        let mut names: Vec<String> = k.marks.iter().map(|m| m.name.clone()).collect();
+        let (mut go, mut renamed, mut drop) = (None, None, None);
+        for i in 0..names.len() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if retro_btn_w(ui, &format!("{}  {}", i + 1, fmt_t(k.marks[i].t)), 96.0, false).clicked() {
                     go = Some(i);
                 }
-            }
-        });
-        if let Some(i) = go {
-            self.mark_del = Some(i);
-            self.seek(k.marks[i].t);
-        }
-        if let Some(i) = self.mark_del.filter(|i| *i < k.marks.len()) {
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                let m = &k.marks[i];
-                dim_line_w(ui, &format!("{}  {}", if m.name.is_empty() { format!("BOOKMARK {}", i + 1) } else { m.name.to_uppercase() }, fmt_t(m.t)));
-                if retro_btn(ui, "DELETE", false).clicked() {
-                    if let Some(kp) = self.kept_mut() {
-                        if i < kp.marks.len() {
-                            kp.marks.remove(i);
-                        }
+                let asked = self.mark_del == Some(i);
+                let xw = if asked { 86.0 } else { 36.0 };
+                let w = (ui.available_width() - xw - 8.0).max(80.0);
+                let r = crate::songs::text_box(ui, &mut names[i], w, "Name it (solo, chorus 2...)", &format!("mark_name_{}", i));
+                if self.mark_focus == Some(i) {
+                    r.request_focus();
+                }
+                if r.changed() {
+                    renamed = Some(i);
+                }
+                if retro_btn_w(ui, if asked { "REMOVE" } else { "X" }, xw, asked).clicked() {
+                    if asked {
+                        drop = Some(i);
+                    } else {
+                        self.mark_del = Some(i);
                     }
-                    self.mark_del = None;
-                    self.save_kept();
                 }
             });
+        }
+        self.mark_focus = None;
+        if let Some(i) = go {
+            self.mark_del = None;
+            self.seek(k.marks[i].t);
+        }
+        if let Some(i) = renamed {
+            if let Some(kp) = self.kept_mut() {
+                if let Some(m) = kp.marks.get_mut(i) {
+                    m.name = names[i].clone();
+                }
+            }
+            self.save_kept();
+        }
+        if let Some(i) = drop {
+            if let Some(kp) = self.kept_mut() {
+                if i < kp.marks.len() {
+                    kp.marks.remove(i);
+                }
+            }
+            self.mark_del = None;
+            self.save_kept();
         }
     }
 }

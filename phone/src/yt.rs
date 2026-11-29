@@ -379,44 +379,39 @@ pub(crate) fn yt_thumb(vid: &str) -> Option<eframe::egui::ColorImage> {
     Some(eframe::egui::ColorImage::from_rgba_unmultiplied([160, 160], sq.as_raw()))
 }
 
-/// A song's length and a 400-peak waveform (0-255), from its encoded bytes.
+/// A song's length and its waveform from its encoded bytes: 50 peaks a second (0-255), then as many loudness values.
 pub(crate) fn wave(bytes: &[u8]) -> (f32, Vec<u8>) {
     use rodio::Source;
     let Ok(src) = decode::SymSource::new(bytes.to_vec()) else { return (0.0, Vec::new()) };
     let (ch, rate) = (src.channels().max(1) as usize, src.sample_rate().max(1) as f32);
-    let n = 800;
-    let mut peaks_raw: Vec<u16> = Vec::new();
-    let mut cur: u16 = 0;
-    let mut count = 0usize;
-    // (one pass, keeping a running peak per 1/20 s: no copy of the whole song's samples)
-    let per = (rate as usize / 20).max(1) * ch;
-    let mut total = 0u64;
+    // (one pass, 50 to a second: each fiftieth's peak, and its loudness (the root of its mean square); the peaks first,
+    // then the loudness, half the list each - fine enough to zoom into a few seconds)
+    let per = (rate as usize / 50).max(1) * ch;
+    let (mut peaks, mut loud): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    let (mut cur, mut sq, mut count, mut total) = (0u16, 0f64, 0usize, 0u64);
+    let peak_of = |v: u16| (v as u32 * 255 / 32768).min(255) as u8;
+    // (loudness a little lifted, so the body of the sound reads inside its peaks)
+    let loud_of = |ms: f64| ((ms.sqrt() / 32768.0) * 255.0 * 1.5).min(255.0) as u8;
     for v in src {
         cur = cur.max(v.unsigned_abs());
+        sq += v as f64 * v as f64;
         count += 1;
         total += 1;
         if count == per {
-            peaks_raw.push(cur);
-            cur = 0;
-            count = 0;
+            peaks.push(peak_of(cur));
+            loud.push(loud_of(sq / count as f64));
+            (cur, sq, count) = (0, 0.0, 0);
         }
     }
     if count > 0 {
-        peaks_raw.push(cur);
+        peaks.push(peak_of(cur));
+        loud.push(loud_of(sq / count as f64));
     }
     let dur = total as f32 / ch as f32 / rate;
-    if peaks_raw.is_empty() {
+    if peaks.is_empty() {
         return (0.0, Vec::new());
     }
-    let m = peaks_raw.len();
-    let peaks = (0..n)
-        .map(|k| {
-            let s = k * m / n;
-            let e = ((k + 1) * m / n).max(s + 1).min(m);
-            let v = peaks_raw[s.min(m - 1)..e].iter().copied().max().unwrap_or(0);
-            (v as u32 * 255 / 32768).min(255) as u8
-        })
-        .collect();
+    peaks.extend(loud);
     (dur.max(0.0), peaks)
 }
 

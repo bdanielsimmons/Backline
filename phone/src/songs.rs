@@ -24,6 +24,7 @@ pub(crate) fn text_box(ui: &mut egui::Ui, text: &mut String, w: f32, hint: &str,
     if resp.clicked() {
         crate::show_keyboard(true);
     }
+    crate::note_typing(ui, &resp);
     resp
 }
 

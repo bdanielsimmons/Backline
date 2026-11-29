@@ -198,11 +198,13 @@ pub(crate) struct Settings {
     pub text_size: u8,
     /// the welcome seen (GOT IT)
     pub welcomed: bool,
+    /// the practice waveform following the song (FOLLOW)
+    pub wv_follow: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0, text_size: 0, welcomed: false }
+        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0, text_size: 0, welcomed: false, wv_follow: true }
     }
 }
 
@@ -330,8 +332,14 @@ pub(crate) struct App {
     pub mark_name: String,
     pub sec_del: Option<usize>,
     pub mark_del: Option<usize>,
+    /// the bookmark just added: its name box takes the keyboard
+    pub mark_focus: Option<usize>,
     pub wv_zoom: f32,
     pub wv_start: f32,
+    /// FOLLOW: zoomed in, the song slides under the playhead (off: the view stays put, for setting a loop); a look
+    /// elsewhere (two fingers) holds it until then
+    pub wv_follow: bool,
+    pub wv_free_until: f64,
     /// a drag on the waveform: what it moves (0 a new loop, 1 A, 2 B, 3 the loop), where it began, A and B then
     pub wv_drag: Option<(u8, f32, f32, f32)>,
     /// when two fingers last pinched the waveform (taps and drags just after are the pinch's, not a jump or a loop)
@@ -340,6 +348,10 @@ pub(crate) struct App {
     pub note: String,
     pub note_at: Option<(String, Instant)>,
     pub keyboard: bool,
+    /// how far the screens are lifted while the keyboard is up (so the box typed in shows above it), and where the
+    /// keyboard's top is (points; asked of Android now and then)
+    pub lift: f32,
+    pub kb_top: Option<(f32, f64)>,
     /// how wide the screen is drawn (points; TEXT SIZE), and what the zoom was set for
     pub text_size: u8,
     pub zoom_for: f32,
@@ -500,13 +512,18 @@ impl App {
             mark_name: String::new(),
             sec_del: None,
             mark_del: None,
+            mark_focus: None,
             wv_zoom: 1.0,
+            wv_follow: st.wv_follow,
+            wv_free_until: 0.0,
             wv_start: 0.0,
             wv_drag: None,
             pinch_at: -10.0,
             note: String::new(),
             note_at: None,
             keyboard: false,
+            lift: 0.0,
+            kb_top: None,
             text_size: st.text_size.min(2),
             zoom_for: 0.0,
             bands: vec![0.0; 32],
@@ -589,6 +606,7 @@ impl App {
                 repeat: self.repeat,
                 text_size: self.text_size,
                 welcomed: self.welcomed,
+                wv_follow: self.wv_follow,
             },
         );
     }
@@ -944,6 +962,10 @@ impl App {
                                 }
                             }
                             self.wave = w;
+                            // (FOLLOW: about 20 seconds in view, the song sliding under the playhead; off, or a short
+                            // song: all of it)
+                            self.wv_zoom = if self.wv_follow && self.dur > 30.0 { self.dur / 20.0 } else { 1.0 };
+                            self.wv_start = 0.0;
                             self.audio = Some(std::sync::Arc::new(b));
                             self.stopped = true;
                             if self.want_play {
@@ -1377,6 +1399,8 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.wants_keyboard_input() && !self.back() {
             leave_app();
         }
+        // the box being typed in (as it was last drawn, before any lift) kept above the keyboard
+        self.lift_for_keyboard(ctx);
         // the phone's keyboard comes up while a text box is being typed in
         let want = ctx.wants_keyboard_input();
         if want != self.keyboard {
@@ -1418,6 +1442,8 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(studio::BODY)).show(ctx, |ui| {
             let full = ui.max_rect();
             let r = Rect::from_min_max(Pos2::new(full.min.x + 10.0, full.min.y + top), Pos2::new(full.max.x - 10.0, full.max.y - bottom));
+            // (the keyboard up over a box low on the screen: everything lifted till the box shows above it)
+            let r = r.translate(Vec2::new(0.0, -self.lift));
             font::with_scale(UI_SCALE, || self.screens(ui, r));
         });
     }
@@ -1687,6 +1713,67 @@ pub(crate) fn word_keys(ui: &mut egui::Ui, id: &str, items: &[(&str, bool)]) -> 
         }
     }
     hit
+}
+
+/// A text box being typed in tells where it is, so the screens can be lifted above the keyboard (`lift_for_keyboard`).
+pub(crate) fn note_typing(ui: &egui::Ui, resp: &egui::Response) {
+    if resp.has_focus() {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("typing_in"), resp.rect));
+    }
+}
+
+impl App {
+    /// While the keyboard is up: the screens lifted so the box being typed in shows just above it (Android says where
+    /// the keyboard's top is; an iPhone's is taken as a little over half the screen down). Down again once it's away.
+    fn lift_for_keyboard(&mut self, ctx: &egui::Context) {
+        let boxed: Option<Rect> = ctx.data_mut(|d| {
+            let b = d.get_temp::<Rect>(egui::Id::new("typing_in"));
+            d.remove::<Rect>(egui::Id::new("typing_in"));
+            b
+        });
+        let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+        let (Some(b), true, true) = (boxed, self.keyboard, mobile) else {
+            self.lift = 0.0;
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        let screen = ctx.screen_rect();
+        if self.kb_top.map_or(true, |(_, at)| now - at > 0.3) {
+            #[allow(unused_mut)]
+            let mut top = screen.max.y * 0.58;
+            #[cfg(target_os = "android")]
+            if let Some(px) = keyboard_top_px() {
+                let pt = px as f32 / ctx.pixels_per_point();
+                if pt > screen.max.y * 0.2 && pt <= screen.max.y {
+                    top = pt;
+                }
+            }
+            self.kb_top = Some((top, now));
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
+        let top = self.kb_top.map_or(screen.max.y * 0.58, |k| k.0);
+        // (where the box would be with nothing lifted)
+        let bottom = b.max.y + self.lift;
+        let lift = (bottom + 14.0 - top).max(0.0);
+        if (lift - self.lift).abs() > 0.5 {
+            self.lift = lift;
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// Where the keyboard's top is on the screen (pixels), from Android: the part of the window it leaves showing.
+#[cfg(target_os = "android")]
+fn keyboard_top_px() -> Option<i32> {
+    device::with_env(|env, _| {
+        let act = ANDROID.get()?.activity_as_ptr();
+        let activity = unsafe { jni::objects::JObject::from_raw(act.cast()) };
+        let window = env.call_method(&activity, "getWindow", "()Landroid/view/Window;", &[]).ok()?.l().ok()?;
+        let decor = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[]).ok()?.l().ok()?;
+        let rect = env.new_object("android/graphics/Rect", "()V", &[]).ok()?;
+        env.call_method(&decor, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", &[(&rect).into()]).ok()?;
+        env.get_field(&rect, "bottom", "I").ok()?.i().ok()
+    })
 }
 
 /// A row of controls centred across the window (the desktop's `centered_row`). Too wide for the room, it wraps.
