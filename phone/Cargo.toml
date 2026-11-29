@@ -52,6 +52,10 @@ rquickjs = { version = "0.9", features = ["bindgen"] }
 rquickjs = "0.9"
 windows = { version = "0.44", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery"] }
 
+# (the room left on the phone, before playlists are copied over)
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+libc = "0.2"
+
 # the clipboard (PASTE) through Android's own API
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

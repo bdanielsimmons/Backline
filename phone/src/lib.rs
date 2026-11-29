@@ -1837,6 +1837,7 @@ impl App {
             self.mine_tab = 4;
             self.pick.link(&code);
             self.pick.auto_copy = env("PHONE_PICKUP_COPY").is_some();
+            self.pick.auto_pick = env("PHONE_PICK_ALL").is_some();
         }
         if let Some(n) = env("PHONE_LIST").and_then(|n| n.parse().ok()) {
             self.view = 3;

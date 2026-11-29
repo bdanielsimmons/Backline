@@ -47,7 +47,9 @@ impl App {
             self.pick.look();
         }
         if self.pick.auto_copy && pr.there.is_some() && !pr.busy {
+            // (a test copy: every playlist picked)
             self.pick.auto_copy = false;
+            self.pick.chosen = pr.there.as_ref().map(|t| t.iter().map(|l| l.name.clone()).collect());
             self.pick.copy();
         }
         if !self.pick.comp.linked() {
@@ -68,34 +70,89 @@ impl App {
             match &pr.there {
                 Some(there) if there.is_empty() => crate::mine::hint(ui, "No playlists in Backline on your computer yet."),
                 Some(there) => {
-                    // each of the computer's playlists, picked to copy or not
+                    // (the first look: nothing picked but the playlists already here from this computer, so COPY
+                    // brings their new songs; a phone fills up fast, so the rest wait to be picked)
+                    if self.pick.chosen.is_none() {
+                        let from = self.pick.comp.name.clone();
+                        let here: std::collections::BTreeSet<String> =
+                            self.pick.lists.iter().filter(|l| l.from == from && there.iter().any(|t| t.name == l.name)).map(|l| l.name.clone()).collect();
+                        self.pick.chosen = Some(here);
+                        if self.pick.auto_pick {
+                            self.pick.chosen = Some(there.iter().map(|l| l.name.clone()).collect());
+                        }
+                    }
+                    let chosen = self.pick.chosen.clone().unwrap_or_default();
+                    crate::mine::hint(ui, "Pick the playlists to put on this phone. Nothing is copied until you press COPY TO PHONE.");
+                    // each of the computer's playlists: how many songs, and how much room its files take
                     let mut flip = None;
                     for l in there.iter() {
-                        let on = !self.pick.skip.contains(&l.name);
-                        let label = format!("{} · {}", l.name, l.songs.len());
-                        if check_box(ui, &label, on).clicked() {
+                        let n = l.songs.len();
+                        let size = self.pick.new_bytes(std::iter::once(l));
+                        let room = if size > 0 { format!(" · {}", fmt_size(size)) } else { String::new() };
+                        let label = format!("{} · {} {}{}", l.name, n, if n == 1 { "song" } else { "songs" }, room);
+                        if check_box(ui, &label, chosen.contains(&l.name)).clicked() {
                             flip = Some(l.name.clone());
                         }
                     }
-                    if let Some(n) = flip {
-                        if !self.pick.skip.remove(&n) {
-                            self.pick.skip.insert(n);
+                    if let (Some(n), Some(c)) = (flip, self.pick.chosen.as_mut()) {
+                        if !c.remove(&n) {
+                            c.insert(n);
                         }
                     }
-                    // how much is new to copy
-                    let mut seen = std::collections::BTreeSet::new();
-                    let bytes: u64 = there
-                        .iter()
-                        .filter(|l| !self.pick.skip.contains(&l.name))
-                        .flat_map(|l| l.songs.iter())
-                        .filter(|s| s.kind == "file" && !self.pick.comp.copied.contains_key(&s.src) && seen.insert(s.src.clone()))
-                        .map(|s| s.size)
-                        .sum();
-                    let picked = there.iter().any(|l| !self.pick.skip.contains(&l.name));
+                    let chosen = self.pick.chosen.clone().unwrap_or_default();
+                    // the songs that are files on the computer: copied (they play with no connection) or found on
+                    // YouTube by name (almost no room)
+                    ui.add_space(4.0);
+                    label(ui, "SONG FILES ON THE COMPUTER", 0.0);
+                    if let Some(i) = segments(ui, &["Copy Them", "Use YouTube"], self.pick.comp.youtube_only as usize) {
+                        self.pick.comp.youtube_only = i == 1;
+                        save_json("computer.json", &self.pick.comp);
+                    }
+                    crate::mine::hint(
+                        ui,
+                        if self.pick.comp.youtube_only {
+                            "Each song is found on YouTube by its name: almost no room on the phone, but it needs a connection to play."
+                        } else {
+                            "The files are copied to the phone: they play with no connection, and take room."
+                        },
+                    );
+                    // what's picked, how much it takes, and the room the phone has (too much: COPY waits)
+                    let picked: Vec<&crate::pickup::PhoneList> = there.iter().filter(|l| chosen.contains(&l.name)).collect();
+                    let bytes = self.pick.new_bytes(picked.iter().copied());
+                    let songs: usize = picked.iter().map(|l| l.songs.len()).sum();
+                    let free = crate::pickup::free_space();
+                    let too_big = free.is_some_and(|f| bytes > f.saturating_sub(500_000_000));
+                    let mut line = String::new();
+                    if !picked.is_empty() {
+                        line = format!(
+                            "Picked: {} {}, {} {}",
+                            picked.len(),
+                            if picked.len() == 1 { "playlist" } else { "playlists" },
+                            songs,
+                            if songs == 1 { "song" } else { "songs" }
+                        );
+                        if bytes > 0 {
+                            line += &format!(", {} to copy", fmt_size(bytes));
+                        }
+                        line.push_str(". ");
+                    }
+                    if let Some(f) = free {
+                        line += &format!("This phone has {} free.", fmt_size(f));
+                    }
+                    if !line.is_empty() {
+                        crate::mine::hint(ui, line.trim());
+                    }
+                    if too_big {
+                        para(ui, "That's more than this phone has room for. Pick fewer playlists, or Use YouTube.", pal().red);
+                    }
+                    let ready = !picked.is_empty() && !too_big;
                     ui.horizontal_wrapped(|ui| {
                         let label = if bytes > 0 { format!("COPY TO PHONE ({})", fmt_size(bytes)) } else { "COPY TO PHONE".to_string() };
-                        if retro_btn(ui, &label, false).clicked() && picked && !pr.busy {
+                        if retro_btn(ui, &label, ready).clicked() && ready && !pr.busy {
                             self.pick.copy();
+                        }
+                        if !chosen.is_empty() && retro_btn(ui, "PICK NONE", false).clicked() {
+                            self.pick.chosen = Some(Default::default());
                         }
                         if retro_btn(ui, "LOOK AGAIN", false).clicked() && !pr.busy {
                             self.pick.look();

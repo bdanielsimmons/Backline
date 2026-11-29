@@ -37,6 +37,8 @@ pub(crate) struct Computer {
     pub addr: String,
     /// each file copied: where it is on the computer, and its copy here
     pub copied: BTreeMap<String, String>,
+    /// the songs that are files there found on YouTube instead of copied (USE YOUTUBE: little room on the phone)
+    pub youtube_only: bool,
 }
 
 impl Computer {
@@ -114,14 +116,16 @@ pub(crate) struct Pickup {
     pub lists: Vec<List>,
     pub code: String,
     pub open: Option<usize>,
-    /// the computer's playlists left out of the copy (by name)
-    pub skip: BTreeSet<String>,
+    /// the computer's playlists picked to copy (by name): none until you pick (the ones already here from it, picked
+    /// for you, so COPY brings their new songs); set once its playlists are in
+    pub chosen: Option<BTreeSet<String>>,
     pub prog: Arc<Mutex<Progress>>,
     /// the computer's playlists looked at this run; REMOVE pressed once on the open playlist
     pub asked: bool,
     pub del_ask: bool,
-    /// (a test copy: COPY pressed by itself once the computer's playlists are in)
+    /// (a test copy: COPY pressed by itself once the computer's playlists are in; every playlist picked)
     pub auto_copy: bool,
+    pub auto_pick: bool,
 }
 
 impl Pickup {
@@ -131,7 +135,7 @@ impl Pickup {
             comp.me = random().max(1);
             save_json("computer.json", &comp);
         }
-        Pickup { comp, lists: load_json("lists.json"), code: String::new(), open: None, skip: BTreeSet::new(), prog: Default::default(), asked: false, del_ask: false, auto_copy: false }
+        Pickup { comp, lists: load_json("lists.json"), code: String::new(), open: None, chosen: None, prog: Default::default(), asked: false, del_ask: false, auto_copy: false, auto_pick: false }
     }
 
     pub(crate) fn progress(&self) -> Progress {
@@ -172,12 +176,36 @@ impl Pickup {
         self.work(move |p| look_at(&comp, p));
     }
 
-    /// Copy the computer's playlists (all but the ones left out) to the phone.
+    /// Copy the computer's playlists picked to the phone (USE YOUTUBE: their songs that are files there, not copied
+    /// yet, found on YouTube instead).
     pub(crate) fn copy(&self) {
-        let (comp, skip) = (self.comp.clone(), self.skip.clone());
+        let comp = self.comp.clone();
+        let chosen = self.chosen.clone().unwrap_or_default();
         let Some(there) = self.progress().there else { return };
-        let lists: Vec<PhoneList> = there.iter().filter(|l| !skip.contains(&l.name)).cloned().collect();
+        let lists: Vec<PhoneList> = there
+            .iter()
+            .filter(|l| chosen.contains(&l.name))
+            .map(|l| {
+                let mut l = l.clone();
+                if comp.youtube_only {
+                    for s in l.songs.iter_mut().filter(|s| s.kind == "file" && !comp.copied.contains_key(&s.src)) {
+                        s.kind = "find".to_string();
+                    }
+                }
+                l
+            })
+            .collect();
         self.work(move |p| copy_lists(comp, lists, p));
+    }
+
+    /// How much a copy of these playlists would bring onto the phone: the files not here yet, each once (none with
+    /// USE YOUTUBE).
+    pub(crate) fn new_bytes<'a>(&self, lists: impl Iterator<Item = &'a PhoneList>) -> u64 {
+        if self.comp.youtube_only {
+            return 0;
+        }
+        let mut seen = BTreeSet::new();
+        lists.flat_map(|l| l.songs.iter()).filter(|s| s.kind == "file" && !self.comp.copied.contains_key(&s.src) && seen.insert(s.src.as_str())).map(|s| s.size).sum()
     }
 
     /// Unlink: the code is typed again to copy more (the playlists here stay).
@@ -185,6 +213,7 @@ impl Pickup {
         self.comp = Computer { me: self.comp.me, copied: std::mem::take(&mut self.comp.copied), ..Default::default() };
         save_json("computer.json", &self.comp);
         *lock(&self.prog) = Progress::default();
+        self.chosen = None;
     }
 
     /// A playlist taken off the phone (its copied files too, unless another playlist has them).
@@ -236,6 +265,23 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn say(p: &Arc<Mutex<Progress>>, s: &str) {
     lock(p).step = s.to_string();
+}
+
+/// The room left on the phone, where copied songs go (unknown on the PC copy, but for PHONE_FREE_GB).
+pub(crate) fn free_space() -> Option<u64> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let dir = files_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let c = std::ffi::CString::new(dir.to_string_lossy().as_bytes()).ok()?;
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        return Some(st.f_bavail as u64 * st.f_frsize as u64);
+    }
+    #[allow(unreachable_code)]
+    std::env::var("PHONE_FREE_GB").ok().and_then(|g| g.parse::<f64>().ok()).map(|g| (g * 1e9) as u64)
 }
 
 /// Where copied songs live: the app's own folder (an iPhone's Files app doesn't show it twice).

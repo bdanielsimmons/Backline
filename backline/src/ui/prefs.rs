@@ -353,7 +353,7 @@ impl App {
                             }
                             // a phone copies your playlists with this computer's code, linked with a computer or not
                             let linked = if sv.phones.is_empty() { String::new() } else { format!(" Linked: {}.", sv.phones.join(", ")) };
-                            para(ui, &format!("Your phone: in Backline on the phone, open MY TRACKS > LISTS and type {}.{}", sv.code_shown(), linked), pal().ink);
+                            para(ui, &format!("Your phone: in Backline on the phone, open SETTINGS > YOUR COMPUTER and type {}. The phone picks which playlists to copy.{}", sv.code_shown(), linked), pal().ink);
                             if !sv.phones.is_empty() && retro_btn(ui, "UNLINK PHONES", false).tip("Each phone types the code again to copy from here").clicked() {
                                 crate::sync::unlink_phones();
                             }
