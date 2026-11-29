@@ -108,7 +108,6 @@ impl App {
         }
         if let Some(s) = tapped {
             self.play_list = list;
-            self.view = 1;
             self.load(s, true);
             self.save_settings();
         }
@@ -178,7 +177,6 @@ impl App {
         }
         if let Some(s) = tapped {
             self.play_list = songs;
-            self.view = 1;
             self.load(s, true);
             self.save_settings();
         }

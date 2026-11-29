@@ -12,14 +12,19 @@ pub(crate) fn text_box(ui: &mut egui::Ui, text: &mut String, w: f32, hint: &str,
     child.visuals_mut().extreme_bg_color = pal().display;
     child.visuals_mut().selection.bg_fill = pal().row_sel;
     child.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, pal().ink);
-    child.add(
+    let resp = child.add(
         egui::TextEdit::singleline(text)
             .id_salt(id)
             .frame(false)
             .hint_text(egui::RichText::new(hint).color(pal().dim))
             .desired_width(r.width() - 12.0)
             .font(egui::FontId::proportional(15.5)),
-    )
+    );
+    // (tapped again after Back put the keyboard away: it comes back)
+    if resp.clicked() {
+        crate::show_keyboard(true);
+    }
+    resp
 }
 
 impl App {
@@ -93,7 +98,7 @@ impl App {
             ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if retro_btn(ui, "MY FILES", false).clicked() {
-                    self.view = 3;
+                    self.show(3);
                     self.mine_tab = 2;
                     self.mine_filter.clear();
                     self.rescan_files();
@@ -143,7 +148,6 @@ impl App {
                         continue;
                     }
                     self.del_ask = None;
-                    self.view = 1;
                     self.play_list = self.songs.clone();
                     self.load(s, true);
                     self.save_settings();
@@ -214,10 +218,16 @@ impl App {
             } else {
                 ("SAVE".to_string(), false)
             };
-            let (kr, h) = row_key(ui, r, &mut x, 56.0, ("song_save", &s.vid));
-            studio::key(&p, kr, lit, h.is_pointer_button_down_on(), false);
-            ptext(&p, kr.center(), Align::Center, &label, 1.05, studio::key_fg(lit));
-            saved_hit = h.clicked();
+            if lit {
+                // (on the phone already: a quiet word, not a key; nothing to press)
+                let tw = ptext(&p, Pos2::new(x - 4.0, r.center().y), Align::Max, "SAVED", 1.0, pal().ink2);
+                x -= tw + 12.0;
+            } else {
+                let (kr, h) = row_key(ui, r, &mut x, 56.0, ("song_save", &s.vid));
+                studio::key(&p, kr, false, h.is_pointer_button_down_on(), false);
+                ptext(&p, kr.center(), Align::Center, &label, 1.05, studio::key_fg(false));
+                saved_hit = h.clicked();
+            }
         }
         if heart {
             // the heart: a key, lit when you like the song

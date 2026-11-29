@@ -110,6 +110,8 @@ orientation = "portrait"
 # (a small library the time crate uses, fixed to build for iPhones: patches/num_threads)
 [patch.crates-io]
 num_threads = { path = "patches/num_threads" }
+# (egui's winit glue with Android's Back key passed on as Escape: patches/egui-winit/PATCHED.md)
+egui-winit = { path = "patches/egui-winit" }
 
 [profile.release]
 opt-level = "s"

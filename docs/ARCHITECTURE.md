@@ -152,8 +152,7 @@ the phone finds a song's beat with it once it's in, `Msg::Beats`, for the count-
 `audio/metro.rs` (the metronome's settings and sound, which `band.rs` passes on), `audio/decode.rs`, `audio/player.rs`, `ui/font.rs`, `ui/icons.rs`,
 `ui/skin.rs`, `ui/studio.rs`, `ui/vicon.rs`, `ui/viz.rs`, `ui/widgets.rs`, `data/genskin.rs`, `data/winamp.rs`, `audio/record.rs`,
 `ui/winamp_draw.rs`; the shims they ask for at the top of `phone/src/lib.rs`), so a change to one of those must still
-build there too. Its screens are the desktop's windows stacked: NOW PLAYING's Studio deck on top (`deck.rs`, a SAVED
-label when the song is on the phone; SHUF / REP with lights as the desktop's deck, `toggle_shuffle`, `cycle_repeat`,
+build there too. Its screens: NOW PLAYING as a tab of its own (`deck.rs` `now_playing`: the cover big, the song, its labels (SAVED when the song is on the phone), LCD time, seek, bars, big keys previous / -5 s / play-pause `toggle_play` / +5 s / next) and as a slim strip over the other screens (`mini_player`: cover, song, time, play-pause, next; a tap opens the tab); SHUF / REP with lights as the desktop's deck, `toggle_shuffle`, `cycle_repeat`,
 `song_beside`, `shuffled`, `song_ended` (a song's end plays the next in its list); the metronome's start key and METRO
 key, which opens `metronome.rs` in Practice in place of the tools: the desktop's `update_metro`, pendulum, beat bars,
 meter, sound, drills and lock to the song), then MY TRACKS (`mine.rs`: Liked, Saved, Loops and Files; Loops in `loops.rs`,
@@ -164,7 +163,7 @@ it's opened (`rescan_files`); hearts on rows), SONGS (`songs.rs`: search YouTube
 on coming back, your songs, MY FILES; each YouTube row's SAVE key saves that song next, Saving on or off: `save_song`,
 `save_queue`, its percent from `save_pct`, SAVED once on the phone) or PRACTICE
 (`practice.rs`: the desktop's wave and Loop / Trainer (12 keys too) / Pitch / Bookmarks rows; Record in `takes.rs`) or
-SETTINGS (`settings.rs`: Saving, Clear Saved Songs, yt-dlp, Studio's screens), switched by `frame_tabs`. YouTube and
+SETTINGS (`settings.rs`: Saving, Clear Saved Songs, yt-dlp, Studio's screens), switched by the tabs along the bottom (`tab_bar`, a picture and a name each; `show` keeps the tab you came from in `tab_back`). Back (Android's Back key, which `phone/patches/egui-winit` passes on as Escape; Escape on the PC copy) goes through `back`: a question taken back, what's open closed (`close_sub`, also the tab you're on tapped again), the tab before, then `leave_app` (moveTaskToBack). A song tapped in a list plays and the list stays; the loop's keys are `cap_keys` (icon with its name), the speeds `word_keys`, SET A / SET B rows `end_row`, ZOOM OUT / ZOOM IN / WHOLE SONG under the wave `zoom_keys`; `interaction.interact_radius` 12 lets a tap beside a small key hit it. TEXT SIZE (Settings, `text_size`) zooms the drawing to `TEXT_WIDTHS` points across (414 / 372 / 340); rows fit themselves (the practice tabs shrink, then say MARKS). Linking your computer is `computer_ui` (lists.rs), shown in LISTS and in Settings > YOUR COMPUTER. YouTube and
 what it keeps (`songs.json`, `practice.json` per song: loops, bookmarks, speed, pitch, tempo, notes, the song itself and
 when last practised, `Kept.song` / `Kept.at`, set by `kept_mut`; `takes.json`) in `yt.rs`; text is drawn at `UI_SCALE`
 0.92, the practice tabs and the A/B row a little smaller to keep to one row; explanations go through `mine::hint`

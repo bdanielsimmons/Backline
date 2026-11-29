@@ -13,6 +13,21 @@ impl App {
         }
         egui::ScrollArea::vertical().id_salt("settings_scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            // ---- everything bigger
+            section_header(ui, "TEXT SIZE");
+            if let Some(i) = segments(ui, &["Normal", "Large", "Largest"], self.text_size as usize) {
+                self.text_size = i as u8;
+                self.save_settings();
+            }
+            ui.add_space(8.0);
+            // ---- your computer: linked here too (and in My Tracks > Lists, where its playlists go)
+            section_header(ui, "YOUR COMPUTER");
+            self.computer_ui(ui);
+            if !self.pick.lists.is_empty() && retro_btn(ui, "OPEN YOUR LISTS", false).clicked() {
+                self.mine_tab = 4;
+                self.show(3);
+            }
+            ui.add_space(8.0);
             section_header(ui, "STORAGE");
             crate::mine::hint(ui, "Saving on: every song you add is kept on this phone and plays with no connection. Off: only the songs you press SAVE on.");
             ui.horizontal_wrapped(|ui| {
@@ -46,7 +61,8 @@ impl App {
             });
             let (n, bytes) = self.stats;
             let busy = if self.saver_busy { " Saving another now." } else { "" };
-            para(ui, &format!("{} of your {} songs saved, {} used.{}", n.min(self.songs.len().max(n)), self.songs.len(), fmt_size(bytes), busy), pal().ink);
+            let held = if n == 1 { "1 song".to_string() } else { format!("{} songs", n) };
+            crate::mine::hint(ui, &format!("{} saved on this phone, {} used.{}", held, fmt_size(bytes), busy));
 
             ui.add_space(8.0);
             // (an iPhone has no yt-dlp: songs come straight from YouTube, and your own files through the Files app)

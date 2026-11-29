@@ -12,9 +12,9 @@ use super::*;
 
 /// The body the screens sit in, a screen's frame and the rim round it, the words on the frame.
 pub(crate) const BODY: Color32 = Color32::from_rgb(21, 22, 17);
-const FRAME: Color32 = Color32::from_rgb(10, 11, 8);
-const RIM: Color32 = Color32::from_rgb(59, 61, 49);
-const TAB_OFF: Color32 = Color32::from_rgb(38, 39, 31);
+pub(crate) const FRAME: Color32 = Color32::from_rgb(10, 11, 8);
+pub(crate) const RIM: Color32 = Color32::from_rgb(59, 61, 49);
+pub(crate) const TAB_OFF: Color32 = Color32::from_rgb(38, 39, 31);
 
 /// Whether Studio is worn.
 pub(crate) fn on() -> bool {

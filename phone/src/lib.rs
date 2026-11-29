@@ -137,6 +137,8 @@ mod api {
 
 /// How big the desktop's drawing is on the phone (the desktop's practice panel, as narrow as a phone, is 0.85).
 pub(crate) const UI_SCALE: f32 = 0.92;
+/// How many points across the phone is drawn for each TEXT SIZE (Normal, Large, Largest): fewer is bigger.
+pub(crate) const TEXT_WIDTHS: [f32; 3] = [414.0, 372.0, 340.0];
 
 /// The ear modes (the player's own): which part of the stereo picture you hear.
 pub(crate) const CHAN_NAMES: [&str; 6] = ["STEREO", "LEFT", "RIGHT", "MONO", "NO CENTER", "BASS ONLY"];
@@ -191,11 +193,13 @@ pub(crate) struct Settings {
     /// SHUF and REP (0 off, 1 all, 2 this song)
     pub shuffle: bool,
     pub repeat: u8,
+    /// TEXT SIZE (0 Normal, 1 Large, 2 Largest): everything drawn bigger
+    pub text_size: u8,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0 }
+        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0, text_size: 0 }
     }
 }
 
@@ -207,7 +211,7 @@ pub(crate) struct App {
     /// the skin pictures Studio is worn with (kept: the frames read from them)
     pub wa_art: Option<winamp_ui::WaTex>,
     pub font_tex: egui::TextureHandle,
-    /// 0: SONGS, 1: PRACTICE, 2: SETTINGS, 3: MY TRACKS
+    /// 0: SONGS, 1: PRACTICE, 2: SETTINGS, 3: MY TRACKS, 4: NOW PLAYING
     pub view: u8,
     // ---- MY TRACKS: the songs you've liked (kept whole, phone tracks too), the music on the phone (read once
     // allowed: 0 not yet, 1 asked, 2 reading, 3 read), which list (Liked, Saved, On This Phone), its filter; the list a
@@ -329,7 +333,9 @@ pub(crate) struct App {
     pub note: String,
     pub note_at: Option<(String, Instant)>,
     pub keyboard: bool,
-    pub zoom_set: bool,
+    /// how wide the screen is drawn (points; TEXT SIZE), and what the zoom was set for
+    pub text_size: u8,
+    pub zoom_for: f32,
     pub bands: Vec<f32>,
     pub peaks: Vec<f32>,
     // ---- the metronome (metronome.rs): what it clicks, its own tempo (what the speed-up drill has added, since
@@ -364,6 +370,8 @@ pub(crate) struct App {
     pub shot_asked: bool,
     /// MY TRACKS > LISTS: your playlists from your computer (pickup.rs)
     pub pick: pickup::Pickup,
+    /// the tabs you came through (Back goes back through them)
+    pub tab_back: Vec<u8>,
 }
 
 impl App {
@@ -380,6 +388,8 @@ impl App {
         ctx.style_mut(|s| {
             s.interaction.tooltip_delay = 0.6;
             s.spacing.scroll.bar_width = 6.0;
+            // (a finger is wider than a pointer: a tap just beside a small key still hits it, the nearest one)
+            s.interaction.interact_radius = 12.0;
         });
         let (tx, rx) = channel();
         let player = Player::new();
@@ -394,7 +404,7 @@ impl App {
             rx,
             wa_art: None,
             font_tex,
-            view: st.view.min(3),
+            view: st.view.min(4),
             liked: load_json("liked.json"),
             device_tracks: Vec::new(),
             device_state: 0,
@@ -488,12 +498,14 @@ impl App {
             note: String::new(),
             note_at: None,
             keyboard: false,
-            zoom_set: false,
+            text_size: st.text_size.min(2),
+            zoom_for: 0.0,
             bands: vec![0.0; 32],
             peaks: vec![0.0; 32],
             pending_loop: None,
             shot_asked: false,
             pick: pickup::Pickup::load(),
+            tab_back: Vec::new(),
             mt: metro::Metro { on: false, ..st.mt.clone() },
             mt_bpm: st.mt_bpm.clamp(20, 400),
             mt_add: 0.0,
@@ -566,6 +578,7 @@ impl App {
                 mt_vol: self.mt_vol,
                 shuffle: self.shuffle,
                 repeat: self.repeat,
+                text_size: self.text_size,
             },
         );
     }
@@ -841,7 +854,10 @@ impl App {
         self.songs.retain(|x| x.vid != s.vid);
         self.songs.insert(0, s.clone());
         save_json("songs.json", &self.songs);
-        self.view = 1;
+        // (your first song: where the practice tools are)
+        if self.songs.len() == 1 {
+            self.set_note("Playing. Tap PRACTICE below to loop it, slow it down or change its pitch");
+        }
         self.play_list = self.songs.clone();
         self.load(s, true);
     }
@@ -1167,7 +1183,7 @@ impl App {
     /// A saved loop (or, `b` below `a`, a bookmark's spot) from Loops: its song played on the practice screen and
     /// the loop set once the song is in.
     pub(crate) fn play_spot(&mut self, s: Song, a: f32, b: f32) {
-        self.view = 1;
+        self.show(1);
         if b > a {
             self.mtab = 0;
         }
@@ -1288,7 +1304,7 @@ impl App {
             return;
         }
         self.clip_offer = Some(vid);
-        self.view = 0;
+        self.show(0);
     }
 }
 
@@ -1318,12 +1334,14 @@ impl eframe::App for App {
         let _ = &frame;
         #[cfg(not(target_os = "android"))]
         self.pc_shot(ctx);
-        // Backline's drawing is sized for a window about 414 points across: the phone is zoomed to that
-        if !self.zoom_set {
-            let w = ctx.screen_rect().width();
+        // Backline's drawing is sized for a window about 414 points across: the phone is zoomed to that, or to less
+        // for bigger text (TEXT SIZE)
+        let want = TEXT_WIDTHS[self.text_size.min(2) as usize];
+        if self.zoom_for != want {
+            let w = ctx.screen_rect().width() * ctx.zoom_factor();
             if w > 50.0 {
-                ctx.set_zoom_factor(ctx.zoom_factor() * w / 414.0);
-                self.zoom_set = true;
+                ctx.set_zoom_factor(w / want);
+                self.zoom_for = want;
             }
         }
         font::set_ppp(ctx.pixels_per_point());
@@ -1343,6 +1361,11 @@ impl eframe::App for App {
                 self.check_clipboard();
             }
             ctx.request_repaint();
+        }
+        // Back (Android's Back key, Escape on the PC): what's open closes, then the tab before, then the app goes
+        // behind the others (still playing). While a box is typed in, Back puts the keyboard away instead.
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.wants_keyboard_input() && !self.back() {
+            leave_app();
         }
         // the phone's keyboard comes up while a text box is being typed in
         let want = ctx.wants_keyboard_input();
@@ -1415,13 +1438,21 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// The two windows: NOW PLAYING's deck on top, SONGS or PRACTICE under it (switched by the tabs on its frame).
+    /// The screens: NOW PLAYING whole (a tab of its own), or the others (SONGS, MY TRACKS, PRACTICE, SETTINGS) under
+    /// NOW PLAYING's slim strip; the tabs along the bottom switch them (where a phone's thumb is).
     fn screens(&mut self, ui: &mut egui::Ui, r: Rect) {
-        let deck_h = 228.0;
-        let deck = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.min.y + deck_h));
-        studio::frame(ui.painter(), deck, "Now Playing");
-        self.deck(ui, deck.shrink2(Vec2::new(10.0, 10.0)));
-        let low = Rect::from_min_max(Pos2::new(r.min.x, deck.max.y + 22.0), r.max);
+        let bar = Rect::from_min_max(Pos2::new(r.min.x - 2.0, r.max.y - 50.0), Pos2::new(r.max.x + 2.0, r.max.y));
+        self.tab_bar(ui, bar);
+        let r = Rect::from_min_max(r.min, Pos2::new(r.max.x, bar.min.y - 10.0));
+        let top = if self.view == 4 {
+            r.min.y
+        } else {
+            let mini = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.min.y + 66.0));
+            studio::frame(ui.painter(), mini, "Now Playing");
+            self.mini_player(ui, mini.shrink2(Vec2::new(8.0, 8.0)));
+            mini.max.y + 12.0
+        };
+        let low = Rect::from_min_max(Pos2::new(r.min.x, top), r.max);
         // (a note along the foot, when there is one)
         let low = if self.note.is_empty() {
             low
@@ -1435,15 +1466,13 @@ impl App {
             }
             Rect::from_min_max(low.min, Pos2::new(low.max.x, nr.min.y - 12.0))
         };
-        // (no title: the tabs along its top say which screen it is)
-        studio::frame(ui.painter(), low, "");
-        // (the tabs in the order you go: find a song, your tracks, practise, settings)
-        const ORDER: [u8; 4] = [0, 3, 1, 2];
-        let tabs = [("Songs", self.view == 0, ""), ("My Tracks", self.view == 3, ""), ("Practice", self.view == 1, ""), ("Settings", self.view == 2, "")];
-        if let Some(v) = studio::frame_tabs(ui, low, &tabs, "views") {
-            self.view = ORDER[v];
-            self.save_settings();
+        // (no title: the tab lit along the bottom says which screen it is; NOW PLAYING has its name, as on the strip)
+        if self.view == 4 {
+            studio::frame(ui.painter(), low, "Now Playing");
+            self.now_playing(ui, low.shrink2(Vec2::new(16.0, 18.0)));
+            return;
         }
+        studio::frame(ui.painter(), low, "");
         let inner = low.shrink2(Vec2::new(12.0, 12.0));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(Align::Min)));
         c.set_clip_rect(inner.expand(2.0));
@@ -1454,6 +1483,181 @@ impl App {
             _ => self.settings_ui(&mut c),
         }
     }
+
+    /// The tabs along the bottom, in the order you go (find a song, your tracks, practise, settings): each a picture
+    /// and its name, the one you're on in the glass's colour (as the desktop's tabs on a frame). The one you're on
+    /// tapped again: back to its start (a list or folder open closes).
+    fn tab_bar(&mut self, ui: &mut egui::Ui, bar: Rect) {
+        const TABS: [(u8, &str, &str); 5] =
+            [(0, "Songs", "search"), (3, "My Tracks", "headphones"), (4, "Playing", "play"), (1, "Practice", "wave"), (2, "Settings", "gear")];
+        let p = ui.painter().clone();
+        let gap = 4.0;
+        let w = (bar.width() - gap * 4.0) / 5.0;
+        for (i, (v, name, icon)) in TABS.into_iter().enumerate() {
+            let tr = Rect::from_min_size(Pos2::new(bar.min.x + i as f32 * (w + gap), bar.min.y), Vec2::new(w, bar.height()));
+            let resp = ui.interact(tr, ui.id().with(("tab_bar", i)), Sense::click());
+            let on = self.view == v;
+            let down = resp.is_pointer_button_down_on();
+            let (bg, fg) = if on {
+                (studio::scr(), studio::ink())
+            } else if down {
+                (studio::TAB_OFF.lerp_to_gamma(studio::label(), 0.25), studio::label())
+            } else {
+                (studio::TAB_OFF, studio::label().gamma_multiply(0.8))
+            };
+            p.rect_filled(tr, 0.0, bg);
+            p.rect_stroke(tr, 0.0, Stroke::new(1.0_f32, if on { studio::FRAME } else { studio::RIM }));
+            crate::vicon::named(&p, Rect::from_center_size(Pos2::new(tr.center().x, tr.min.y + 17.0), Vec2::splat(19.0)), icon, fg);
+            // (its name as big as the tab's width allows)
+            let name = name.to_uppercase();
+            let name_w = |size: f32| p.ctx().fonts(|f| f.layout_no_wrap(name.clone(), egui::FontId::new(size * studio::sc(), egui::FontFamily::Name("studio_px".into())), Color32::WHITE).size().x);
+            let mut size = 12.0;
+            while size > 8.0 && name_w(size) > w - 6.0 {
+                size -= 0.5;
+            }
+            studio::px(&p, Pos2::new(tr.center().x, tr.max.y - 11.0), egui::Align2::CENTER_CENTER, &name, size, fg);
+            if resp.clicked() {
+                if on {
+                    self.close_sub();
+                } else {
+                    self.show(v);
+                }
+            }
+        }
+    }
+
+    /// Another screen (0 Songs, 1 Practice, 2 Settings, 3 My Tracks, 4 Now Playing), the one you were on kept for Back.
+    pub(crate) fn show(&mut self, v: u8) {
+        if v == self.view {
+            return;
+        }
+        self.tab_back.retain(|t| *t != self.view);
+        self.tab_back.push(self.view);
+        self.view = v;
+        self.save_settings();
+    }
+
+    /// What's open in the screen closed (a playlist, a folder, a song's loops, the metronome, a search's results, a
+    /// filter), one step. Returns whether there was something.
+    pub(crate) fn close_sub(&mut self) -> bool {
+        match self.view {
+            3 => {
+                if self.mine_tab == 4 && self.pick.open.is_some() {
+                    self.pick.open = None;
+                    self.pick.del_ask = false;
+                } else if self.mine_tab == 3 && self.loops_pick.is_some() {
+                    self.loops_pick = None;
+                } else if !self.mine_filter.is_empty() {
+                    self.mine_filter.clear();
+                } else if self.mine_tab == 2 && !self.folder.is_empty() {
+                    self.folder = self.folder.rsplit_once('/').map(|(a, _)| a.to_string()).unwrap_or_default();
+                    self.save_settings();
+                } else {
+                    return false;
+                }
+            }
+            1 if self.mt_open => self.mt_open = false,
+            0 if !self.results.is_empty() => {
+                self.results.clear();
+                self.query.clear();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Back a step: a question asked is taken back, what's open closes, then the screen you came from, then Songs.
+    /// Returns false on Songs with nothing open (the app goes behind the others then, as Back does).
+    pub(crate) fn back(&mut self) -> bool {
+        let asked = self.del_ask.is_some() || self.ask_clear || self.pick.del_ask || self.clip_offer.is_some();
+        self.del_ask = None;
+        self.ask_clear = false;
+        self.pick.del_ask = false;
+        self.clip_offer = None;
+        if asked || self.close_sub() {
+            return true;
+        }
+        while let Some(v) = self.tab_back.pop() {
+            if v != self.view {
+                self.view = v;
+                self.save_settings();
+                return true;
+            }
+        }
+        if self.view != 0 {
+            self.view = 0;
+            self.save_settings();
+            return true;
+        }
+        false
+    }
+}
+
+/// The app sent behind the others (Back with nothing left to go back to), as Android does with its own apps; a song
+/// playing goes on.
+fn leave_app() {
+    #[cfg(target_os = "android")]
+    {
+        let _ = device::with_env(|env, _| {
+            let act = ANDROID.get()?.activity_as_ptr();
+            let activity = unsafe { jni::objects::JObject::from_raw(act.cast()) };
+            env.call_method(&activity, "moveTaskToBack", "(Z)Z", &[jni::objects::JValue::Bool(1)]).ok()?;
+            Some(())
+        });
+    }
+}
+
+/// Keys across the window, as wide as it allows, each a pixel icon with its name under it (a phone has no pointer
+/// for tips, so a key says what it does). `on` lights one. Returns the one tapped.
+pub(crate) fn cap_keys(ui: &mut egui::Ui, id: &str, items: &[(&[&str], &str, bool)]) -> Option<usize> {
+    let (h, gap) = (40.0, 5.0);
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let n = items.len().max(1) as f32;
+    let kw = ((w - gap * (n - 1.0)) / n).floor();
+    let p = ui.painter().clone();
+    let mut hit = None;
+    for (i, (icon, cap, on)) in items.iter().enumerate() {
+        let kr = Rect::from_min_size(Pos2::new(r.min.x + i as f32 * (kw + gap), r.min.y), Vec2::new(kw, h));
+        let resp = ui.interact(kr, ui.id().with((id, i)), Sense::click());
+        studio::key(&p, kr, *on, resp.is_pointer_button_down_on(), false);
+        let col = studio::key_fg(*on);
+        let (iw, ih) = (icon[0].len() as f32 * 2.0, icon.len() as f32 * 2.0);
+        pixmap(&p, Pos2::new((kr.center().x - iw / 2.0).round(), (kr.min.y + 14.0 - ih / 2.0).round()), 2.0, icon, col);
+        // (its name as big as the key's width allows: a bigger TEXT SIZE makes the keys narrower)
+        let cap_w = |size: f32| p.ctx().fonts(|f| f.layout_no_wrap(cap.to_string(), egui::FontId::new(size * studio::sc(), egui::FontFamily::Name("studio_px".into())), Color32::WHITE).size().x);
+        let mut size = 10.0;
+        while size > 7.0 && cap_w(size) > kw - 6.0 {
+            size -= 0.5;
+        }
+        studio::px(&p, Pos2::new(kr.center().x, kr.max.y - 9.0), egui::Align2::CENTER_CENTER, cap, size, col);
+        if resp.clicked() {
+            hit = Some(i);
+        }
+    }
+    hit
+}
+
+/// Keys of words across the window, all as wide (choices side by side: `on` lights the one that's picked). Returns
+/// the one tapped.
+pub(crate) fn word_keys(ui: &mut egui::Ui, id: &str, items: &[(&str, bool)]) -> Option<usize> {
+    let (h, gap) = (32.0, 5.0);
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let n = items.len().max(1) as f32;
+    let kw = ((w - gap * (n - 1.0)) / n).floor();
+    let p = ui.painter().clone();
+    let mut hit = None;
+    for (i, (word, on)) in items.iter().enumerate() {
+        let kr = Rect::from_min_size(Pos2::new(r.min.x + i as f32 * (kw + gap), r.min.y), Vec2::new(kw, h));
+        let resp = ui.interact(kr, ui.id().with((id, i)), Sense::click());
+        studio::key(&p, kr, *on, resp.is_pointer_button_down_on(), false);
+        winamp_ui::as_title(|| ptext_fit(&p, kr.center(), Align::Center, word, 2.0, kr.width() - 6.0, studio::key_fg(*on)));
+        if resp.clicked() {
+            hit = Some(i);
+        }
+    }
+    hit
 }
 
 /// A row of controls centred across the window (the desktop's `centered_row`). Too wide for the room, it wraps.
@@ -1550,6 +1754,7 @@ impl App {
                 "practice" => 1,
                 "settings" => 2,
                 "mine" => 3,
+                "playing" => 4,
                 _ => 0,
             };
         }
@@ -1708,7 +1913,7 @@ fn keep_awake(on: bool) {
     let _ = on;
 }
 
-fn show_keyboard(on: bool) {
+pub(crate) fn show_keyboard(on: bool) {
     #[cfg(target_os = "android")]
     if let Some(a) = ANDROID.get() {
         if on {

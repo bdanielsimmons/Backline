@@ -5,6 +5,8 @@
 use crate::*;
 
 const TABS: [&str; 5] = ["LOOP", "TRAINER", "PITCH", "BOOKMARKS", "RECORD"];
+/// (the same, shorter: for a narrower screen, as with a bigger TEXT SIZE)
+const TABS_SHORT: [&str; 5] = ["LOOP", "TRAINER", "PITCH", "MARKS", "RECORD"];
 
 impl App {
     pub(crate) fn practice_ui(&mut self, ui: &mut egui::Ui) {
@@ -14,15 +16,16 @@ impl App {
             ui.add_space(8.0);
             centered_row(ui, "to_songs", |ui| {
                 if retro_btn_w(ui, "SONGS", 90.0, false).clicked() {
-                    self.view = 0;
+                    self.show(0);
                 }
             });
             return;
         }
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
         // (the waveform takes the room the tools leave: the Loop tab's rows want about 330 points)
-        let wave_h = (ui.available_height() - 330.0).clamp(132.0, 240.0);
+        let wave_h = (ui.available_height() - 370.0).clamp(120.0, 240.0);
         self.waveform(ui, wave_h);
+        self.zoom_keys(ui);
         ui.add_space(8.0);
         // the metronome (opened from the deck's METRO key) in place of the practice tools
         if self.mt_open {
@@ -31,17 +34,26 @@ impl App {
         }
         // (the tabs a little smaller than the rest, to keep to one row)
         let mtab = self.mtab as usize;
-        let picked = font::with_scale(UI_SCALE.min(0.82), || {
-            let tw = TABS.iter().map(|n| text_w(n, 2.0) + 22.0).sum::<f32>() + 8.0;
+        // (smaller still when the room is less, as with a bigger TEXT SIZE)
+        let room = ui.available_width();
+        // (the tabs keep to one row while they're within what a row may tighten to: `segments_tips`)
+        let fits = |names: &[&str], sc: f32| font::with_scale(sc, || names.iter().map(|n| text_w(n, 2.0) + 22.0).sum::<f32>()) <= (room - 4.0) / 0.86;
+        let names: &[&str] = if fits(&TABS, UI_SCALE.min(0.82)) { &TABS } else { &TABS_SHORT };
+        let mut tab_sc = UI_SCALE.min(0.82);
+        while tab_sc > 0.6 && !fits(names, tab_sc) {
+            tab_sc -= 0.02;
+        }
+        let picked = font::with_scale(tab_sc, || {
+            let tw = names.iter().map(|n| text_w(n, 2.0) + 22.0).sum::<f32>() + 8.0;
             let room = ui.available_width();
             if tw < room {
                 ui.horizontal(|ui| {
                     ui.add_space(((room - tw) / 2.0).floor());
-                    ui.allocate_ui(Vec2::new(tw, 40.0), |ui| tab_row(ui, &TABS, mtab)).inner
+                    ui.allocate_ui(Vec2::new(tw, 40.0), |ui| tab_row(ui, names, mtab)).inner
                 })
                 .inner
             } else {
-                tab_row(ui, &TABS, mtab)
+                tab_row(ui, names, mtab)
             }
         });
         if let Some(i) = picked {
@@ -60,6 +72,23 @@ impl App {
             }
             ui.add_space(16.0);
         });
+    }
+
+    /// Under the wave: closer, further, or the whole song (two fingers pinch it too).
+    fn zoom_keys(&mut self, ui: &mut egui::Ui) {
+        let zoom = self.wv_zoom.clamp(1.0, 64.0);
+        match word_keys(ui, "wv_zoom", &[("ZOOM OUT", false), ("ZOOM IN", false), ("WHOLE SONG", zoom <= 1.0)]) {
+            Some(0) => self.wv_zoom = (zoom / 2.0).max(1.0),
+            Some(1) => {
+                self.wv_zoom = (zoom * 2.0).min(64.0);
+                self.wv_start = self.pos() - self.dur.max(0.001) / self.wv_zoom * 0.3;
+            }
+            Some(_) => {
+                self.wv_zoom = 1.0;
+                self.wv_start = 0.0;
+            }
+            None => {}
+        }
     }
 
     /// The waveform, `h` tall, drawn as the desktop's practice panel draws it.
@@ -296,20 +325,9 @@ impl App {
                 ptext(&p, r.center(), Align::Center, &txt, 0.9, ink);
             }
         }
-        // ---- the zoom keys along its foot
-        let chip_w = |t: &str| (text_w(t, 1.0) + 16.0).max(26.0);
-        let mut cx = bar.min.x + 6.0;
-        let mut zoomed = None;
-        for (k, t) in ["-", "+", "FIT"].into_iter().enumerate() {
-            let w = chip_w(t);
-            let cr = Rect::from_min_size(Pos2::new(cx, bar.max.y - 24.0), Vec2::new(w, 18.0));
-            cx = cr.max.x + 4.0;
-            if chip(ui, cr, t, k == 2 && zoom <= 1.0, &format!("wv_zoom_{}", k)).clicked() {
-                zoomed = Some(k);
-            }
-        }
         // ---- touch: tap jumps there; a drag by A or B moves it, inside the loop slides it, anywhere else makes a loop
-        let on_chips = |pp: Pos2| pp.x < cx && pp.y > bar.max.y - 26.0;
+        // (the zoom keys are under the wave now: `zoom_keys`)
+        let on_chips = |_pp: Pos2| false;
         let mut band_hit = None;
         if resp.clicked() && !pinching {
             if let Some(pp) = resp.interact_pointer_pos() {
@@ -326,19 +344,6 @@ impl App {
                 self.loop_on = true;
                 self.sync_player();
                 self.seek(l.a);
-            }
-        }
-        if let Some(z) = zoomed {
-            match z {
-                0 => self.wv_zoom = (zoom / 2.0).max(1.0),
-                1 => {
-                    self.wv_zoom = (zoom * 2.0).min(64.0);
-                    self.wv_start = shown - dur / self.wv_zoom * 0.3;
-                }
-                _ => {
-                    self.wv_zoom = 1.0;
-                    self.wv_start = 0.0;
-                }
             }
         }
         if resp.drag_started() && !pinching {
@@ -415,23 +420,23 @@ impl App {
         let a_txt = self.loop_a.map(fmt_t).unwrap_or_else(|| "-:--.-".to_string());
         let b_txt = self.loop_b.map(fmt_t).unwrap_or_else(|| "-:--.-".to_string());
         let mut nudge: Option<(u8, f32)> = None;
-        // (A and B, each with its time and - +: a little smaller than the rest, to keep to one row)
-        font::with_scale(UI_SCALE.min(0.84), || centered_row(ui, "ab_row", |ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            if retro_btn_w(ui, "A", 32.0, false).clicked() && active {
+        // (how to make a loop, until there is one)
+        if !both {
+            crate::mine::hint(ui, "Drag across the wave to loop that part, or tap SET A and SET B as it plays.");
+        }
+        // (A and B, a row each: SET A / SET B where the song is now, its time, and - + to move it a tenth of a second)
+        match end_row(ui, "a_row", "SET A", &a_txt) {
+            1 if active => {
                 self.loop_a = Some(self.loop_b.map_or(pos, |b| pos.min(b - 0.2)).max(0.0));
                 self.loop_on = self.loop_b.is_some();
                 self.sync_player();
             }
-            if retro_btn_w(ui, "-", 26.0, false).clicked() {
-                nudge = Some((1, -0.1));
-            }
-            lcd_box(ui, &a_txt, 66.0, pal().ink);
-            if retro_btn_w(ui, "+", 26.0, false).clicked() {
-                nudge = Some((1, 0.1));
-            }
-            divider(ui);
-            if retro_btn_w(ui, "B", 32.0, false).clicked() && active {
+            2 => nudge = Some((1, -0.1)),
+            3 => nudge = Some((1, 0.1)),
+            _ => {}
+        }
+        match end_row(ui, "b_row", "SET B", &b_txt) {
+            1 if active => {
                 let b = self.loop_a.map_or(pos, |a| pos.max(a + 0.2));
                 self.loop_b = Some(b);
                 if self.loop_a.is_none() {
@@ -445,14 +450,10 @@ impl App {
                     self.seek(self.loop_a.unwrap_or(0.0));
                 }
             }
-            if retro_btn_w(ui, "-", 26.0, false).clicked() {
-                nudge = Some((2, -0.1));
-            }
-            lcd_box(ui, &b_txt, 66.0, pal().ink);
-            if retro_btn_w(ui, "+", 26.0, false).clicked() {
-                nudge = Some((2, 0.1));
-            }
-        }));
+            2 => nudge = Some((2, -0.1)),
+            3 => nudge = Some((2, 0.1)),
+            _ => {}
+        }
         if let Some((end, d)) = nudge {
             let v = if end == 1 { &mut self.loop_a } else { &mut self.loop_b };
             *v = Some((v.unwrap_or(pos) + d).clamp(0.0, self.dur.max(0.1)));
@@ -465,68 +466,62 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        let ink = pal().ink;
-        centered_row(ui, "loop_btns", |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if icon_btn_w(ui, &IC_REW, false, ink, 40.0).clicked() {
-                self.seek((pos - 2.0).max(0.0));
-            }
-            if icon_btn_w(ui, &IC_PREV, false, ink, 40.0).clicked() {
-                self.seek(self.loop_a.unwrap_or(0.0));
-            }
-            divider(ui);
-            if icon_btn_w(ui, &IC_REP, self.loop_on && both, ink, 40.0).clicked() && both {
+        // (the loop's keys, each named: back 2 seconds, to A, loop on or off, clear, the loop moved a phrase)
+        let keys: [(&[&str], &str, bool); 6] = [
+            (&IC_REW, "BACK 2S", false),
+            (&IC_PREV, "TO A", false),
+            (&IC_REP, "LOOP", self.loop_on && both),
+            (&IC_X, "CLEAR", false),
+            (&IC_BACK, "MOVE <", false),
+            (&IC_FWD, "MOVE >", false),
+        ];
+        match cap_keys(ui, "loop_keys", &keys) {
+            Some(0) => self.seek((pos - 2.0).max(0.0)),
+            Some(1) => self.seek(self.loop_a.unwrap_or(0.0)),
+            Some(2) if both => {
                 self.loop_on = !self.loop_on;
                 self.passes = 0;
                 self.sync_player();
             }
-            if icon_btn_w(ui, &IC_X, false, ink, 40.0).clicked() {
+            Some(2) => self.set_note("Set A and B first: tap A where the loop starts, B where it ends"),
+            Some(3) => {
                 self.loop_a = None;
                 self.loop_b = None;
                 self.loop_on = false;
                 self.sync_player();
             }
-            divider(ui);
-            for (fwd, icon) in [(false, &IC_BACK), (true, &IC_FWD)] {
-                if icon_btn_w(ui, icon, false, ink, 40.0).clicked() && both {
-                    // the whole loop on to the next phrase, or back to the one before (same length)
-                    if let (Some(a), Some(b)) = (self.loop_a, self.loop_b) {
-                        let len = b - a;
-                        let na = (a + if fwd { len } else { -len }).clamp(0.0, (self.dur - len).max(0.0));
-                        self.loop_a = Some(na);
-                        self.loop_b = Some(na + len);
-                        self.sync_player();
-                        self.seek(na);
-                    }
+            Some(i @ (4 | 5)) if both => {
+                // the whole loop on to the next phrase, or back to the one before (same length)
+                if let (Some(a), Some(b)) = (self.loop_a, self.loop_b) {
+                    let len = b - a;
+                    let na = (a + if i == 5 { len } else { -len }).clamp(0.0, (self.dur - len).max(0.0));
+                    self.loop_a = Some(na);
+                    self.loop_b = Some(na + len);
+                    self.sync_player();
+                    self.seek(na);
                 }
             }
-        });
+            _ => {}
+        }
         ui.add_space(4.0);
         centered_row(ui, "speed_row", |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             label(ui, "SPEED", 0.0);
-            let sp = retro_btn_w(ui, "v", 32.0, false);
-            let menu = ui.id().with("speed_menu");
-            if sp.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(menu));
-            }
-            egui::popup::popup_below_widget(ui, menu, &sp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                ui.set_min_width(110.0);
-                for pct in [50u32, 60, 70, 75, 80, 85, 90, 95, 100, 110, 125] {
-                    let mark = if self.speed == pct { "> " } else { "   " };
-                    if menu_item(ui, &format!("{}{}%", mark, pct)) {
-                        self.set_speed(pct);
-                    }
-                }
-            });
-            if retro_btn_w(ui, "-", 28.0, false).clicked() {
+            if retro_btn_w(ui, "-", 36.0, false).clicked() {
                 self.set_speed(self.speed.saturating_sub(5).max(25));
             }
             lcd_box(ui, &format!("{}%", self.speed), 64.0, pal().ink);
-            if retro_btn_w(ui, "+", 28.0, false).clicked() {
+            if retro_btn_w(ui, "+", 36.0, false).clicked() {
                 self.set_speed((self.speed + 5).min(200));
             }
         });
+        // (the usual speeds a tap away)
+        const SPEEDS: [u32; 7] = [50, 60, 70, 75, 80, 90, 100];
+        let words: Vec<String> = SPEEDS.iter().map(|p| p.to_string()).collect();
+        let items: Vec<(&str, bool)> = SPEEDS.iter().zip(&words).map(|(p, w)| (w.as_str(), self.speed == *p)).collect();
+        if let Some(i) = word_keys(ui, "speeds", &items) {
+            self.set_speed(SPEEDS[i]);
+        }
         ui.add_space(10.0);
         // ---- saved loops of this song: which one is looping now (or that it isn't saved yet)
         let k = self.kept_now();
@@ -865,6 +860,30 @@ impl App {
 }
 
 /// A dim line as wide as its words (beside a key in a row).
+/// A loop end's row: its SET key, its time, and - + (keys a finger can hit). Returns what was tapped: 1 SET, 2 -,
+/// 3 +, 0 nothing.
+fn end_row(ui: &mut egui::Ui, id: &str, name: &str, time: &str) -> u8 {
+    let (h, gap, set_w, pm) = (34.0, 5.0, 92.0, 52.0);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    let p = ui.painter().clone();
+    let set_r = Rect::from_min_size(r.min, Vec2::new(set_w, h));
+    let minus_r = Rect::from_min_size(Pos2::new(set_r.max.x + gap, r.min.y), Vec2::new(pm, h));
+    let plus_r = Rect::from_min_size(Pos2::new(r.max.x - pm, r.min.y), Vec2::new(pm, h));
+    let lcd_r = Rect::from_min_max(Pos2::new(minus_r.max.x + gap, r.min.y + 2.0), Pos2::new(plus_r.min.x - gap, r.max.y - 2.0));
+    inset(&p, lcd_r, pal().display);
+    ptext_fit(&p, lcd_r.center(), Align::Center, time, 2.0, lcd_r.width() - 10.0, pal().ink);
+    let mut hit = 0;
+    for (n, (kr, word)) in [(set_r, name), (minus_r, "-"), (plus_r, "+")].into_iter().enumerate() {
+        let resp = ui.interact(kr, ui.id().with((id, n)), Sense::click());
+        studio::key(&p, kr, false, resp.is_pointer_button_down_on(), false);
+        winamp_ui::as_title(|| ptext_fit(&p, kr.center(), Align::Center, word, 2.0, kr.width() - 6.0, studio::key_fg(false)));
+        if resp.clicked() {
+            hit = n as u8 + 1;
+        }
+    }
+    hit
+}
+
 fn dim_line_w(ui: &mut egui::Ui, text: &str) {
     let w = text_w(text, 1.5) + 12.0;
     let (r, _) = ui.allocate_exact_size(Vec2::new(w.min(ui.available_width() - 90.0).max(60.0), bh()), Sense::hover());

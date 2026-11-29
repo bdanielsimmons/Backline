@@ -49,7 +49,7 @@ pub(crate) fn folder_of(path: &str) -> String {
 }
 
 #[cfg(target_os = "android")]
-fn with_env<R>(f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> Option<R>) -> Option<R> {
+pub(crate) fn with_env<R>(f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> Option<R>) -> Option<R> {
     let ctx = ndk_context::android_context();
     let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
