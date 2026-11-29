@@ -526,6 +526,57 @@ impl App {
                     }
                 }
             }
+            Msg::MusicImported(r) => {
+                self.music_importing = false;
+                self.toast = None;
+                match r {
+                    Ok(lists) if lists.is_empty() => self.set_err("MUSIC: no playlists of your own in Music".to_string()),
+                    Ok(lists) => {
+                        let (mut made, mut songs, mut missing) = (0, 0, 0);
+                        for l in lists {
+                            let files: Vec<crate::store::Ext> = l
+                                .items
+                                .iter()
+                                .filter_map(|i| match i {
+                                    crate::music_app::Item::File(e) => Some(e.clone()),
+                                    _ => None,
+                                })
+                                .collect();
+                            self.add_exts(files);
+                            // (YouTube songs play, and are kept, as clips)
+                            for i in &l.items {
+                                if let crate::music_app::Item::Found(_, Some(e)) = i {
+                                    self.srcmap.insert(e.id, crate::sources::Src::Yt(e.src.clone()));
+                                }
+                            }
+                            let items: Vec<Version> = l
+                                .items
+                                .iter()
+                                .map(|i| match i {
+                                    crate::music_app::Item::File(e) => e.to_version(),
+                                    crate::music_app::Item::Found(t, _) => self.version_of(t),
+                                })
+                                .collect();
+                            missing += l.missing.len();
+                            if items.is_empty() {
+                                continue;
+                            }
+                            songs += items.len();
+                            made += 1;
+                            // brought in before: replaced by what Music has now
+                            let desc = "From Music".to_string();
+                            match self.store.playlists.iter_mut().find(|p| p.name == l.name && p.desc == desc) {
+                                Some(p) => p.items = items,
+                                None => self.store.playlists.push(store::Playlist { name: l.name, items, desc, ..Default::default() }),
+                            }
+                        }
+                        self.store_dirty = true;
+                        let not = if missing > 0 { format!(" ({} NOT FOUND)", missing) } else { String::new() };
+                        self.set_note(&format!("BROUGHT IN {} PLAYLIST{} FROM MUSIC, {} SONGS{}", made, if made == 1 { "" } else { "S" }, songs, not));
+                    }
+                    Err(e) => self.set_err(format!("MUSIC: {}", e)),
+                }
+            }
             Msg::TidalListDone(r) => match r {
                 Ok(note) => self.toast(&note),
                 Err(e) => {

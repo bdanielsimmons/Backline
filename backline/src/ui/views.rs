@@ -1723,6 +1723,39 @@ impl App {
         });
     }
 
+    /// A Mac with a Music library, the first time (after the tour): an offer to bring in your playlists from Music.
+    /// Asked once; FROM MUSIC in PLAYLISTS brings them in any time.
+    pub(crate) fn music_offer_bar(&mut self, ctx: &egui::Context, acts: &mut Vec<Action>) {
+        if !cfg!(target_os = "macos") || self.music_offered || !self.tour_seen || self.tour.is_some() || self.frames < 60 {
+            return;
+        }
+        if !self.music_offer {
+            static LOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if LOOKED.swap(true, std::sync::atomic::Ordering::Relaxed) || !crate::music_app::has_library() {
+                return;
+            }
+            self.music_offer = true;
+        }
+        egui::Area::new(egui::Id::new("music_offer"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 36.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if retro_btn(ui, "BRING IN YOUR PLAYLISTS FROM MUSIC", true)
+                        .tip("Your Music playlists in Backline · Songs that aren't files here are found on YouTube or Tidal")
+                        .clicked()
+                    {
+                        acts.push(Action::MusicImport);
+                    }
+                    if retro_btn(ui, "NO THANKS", false).tip("FROM MUSIC in LIBRARY > PLAYLISTS brings them in later").clicked() {
+                        self.music_offer = false;
+                        self.music_offered = true;
+                        self.dirty = true;
+                    }
+                });
+            });
+    }
+
     // ------------------------------------------------------------ PLAYLISTS
     pub(crate) fn playlists_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         ui.add_space(6.0);
@@ -1755,6 +1788,19 @@ impl App {
                 acts.push(Action::PlaylistImport(self.pl_link.trim().to_string()));
             }
         });
+        // (a Mac: your playlists in Apple's Music app, brought in)
+        if cfg!(target_os = "macos") {
+            ui.horizontal_wrapped(|ui| {
+                let busy = self.music_importing;
+                if retro_btn(ui, if busy { "BRINGING IN..." } else { "FROM MUSIC" }, busy)
+                    .tip("Bring in your playlists from Apple's Music app · Songs that aren't files here are found on Tidal or YouTube")
+                    .clicked()
+                    && !busy
+                {
+                    acts.push(Action::MusicImport);
+                }
+            });
+        }
         self.share_buttons(ui, acts);
         ui.horizontal_wrapped(|ui| {
             if retro_btn(ui, "SAVE QUEUE AS PLAYLIST", false)

@@ -1370,6 +1370,28 @@ impl App {
                     ctx.request_repaint();
                 });
             }
+            Action::MusicImport => {
+                self.music_offer = false;
+                if !self.music_offered {
+                    self.music_offered = true;
+                    self.dirty = true;
+                }
+                if self.music_importing {
+                    return;
+                }
+                self.music_importing = true;
+                self.toast("Asking Music for your playlists...");
+                let (api, tx, ctx) = (self.api.clone(), self.tx.clone(), self.ctx.clone());
+                std::thread::spawn(move || {
+                    let step = |s: String| {
+                        let _ = tx.send(Msg::PlaylistImportStep(s));
+                        ctx.request_repaint();
+                    };
+                    let r = crate::music_app::read().map(|lists| crate::music_app::bring_in(&api, lists, step));
+                    let _ = tx.send(Msg::MusicImported(r));
+                    ctx.request_repaint();
+                });
+            }
             Action::PlaylistPicker(track, lp) => {
                 self.pl_picker = Some(crate::new_playlist::Picker { track, lp, tidal: self.pl_last_tidal });
                 self.pl_find.clear();

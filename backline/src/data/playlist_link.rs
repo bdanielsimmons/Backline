@@ -342,6 +342,15 @@ pub fn update(api: &Api, url: &str, seen: &[String], have: &[(String, String)], 
     Ok(out)
 }
 
+/// One song looked for on Tidal (logged in) or YouTube: the track, with its clip when it's a YouTube one.
+pub fn find_one(api: &Api, song: &Song) -> Option<(Track, Option<Ext>)> {
+    if api.has_token() {
+        on_tidal(api, song).map(|t| (t, None))
+    } else {
+        on_youtube(song).map(|e| (e.to_track(), Some(e)))
+    }
+}
+
 /// Each song looked for on Tidal (or, without it, YouTube).
 fn find(api: &Api, songs: &[Song], step: &impl Fn(String)) -> Imported {
     let tidal = api.has_token();

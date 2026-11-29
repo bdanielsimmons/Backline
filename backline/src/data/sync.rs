@@ -28,6 +28,12 @@
 //! in its Backline (`Shared`, kept up to date by its app with `share`), and sends one on asking (`peer_files`,
 //! `fetch`), over a call proven like a round's and signed (`Wire::Songs`; the file's bytes go raw, with their
 //! signature after them). Only a file in that list is ever sent.
+//!
+//! A phone (Backline's phone app) links with the same code (`Wire::PhoneJoin`: it gets a key of its own, kept in
+//! `Saved::phones`; the computer stays free to link with another computer) and then asks, over a call proven the same
+//! way (`Wire::PhoneHello`), for the playlists here (`share_lists`: each song a file here it may copy, a YouTube
+//! video, or one to look for on YouTube by name: a Tidal song's audio never goes) and the files in them. Nothing goes
+//! the other way.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,6 +88,40 @@ struct Saved {
     /// the code to type on the other computer (a new one once it's used)
     code: String,
     peer: Option<Peer>,
+    /// the phones linked with this computer's code (they copy playlists from here)
+    phones: Vec<PhoneLink>,
+}
+
+/// A phone linked with this computer: its id and name, its key, and when it last came for songs (seconds since 1970).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+struct PhoneLink {
+    id: u64,
+    name: String,
+    key: [u64; 2],
+    last: u64,
+}
+
+/// A playlist as a linked phone gets it (`share_lists`).
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct PhoneList {
+    pub name: String,
+    pub songs: Vec<PhoneSong>,
+}
+
+/// A song in a playlist a phone gets: "file" (`src` where it is here: the phone may copy it), "yt" (`src` the YouTube
+/// video) or "find" (looked for on YouTube by its title and artist: a Tidal song, or a file gone from here).
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct PhoneSong {
+    pub kind: String,
+    pub src: String,
+    pub title: String,
+    pub artist: String,
+    pub dur: f32,
+    /// a file's size in bytes (filled in as it's listed)
+    pub size: u64,
 }
 
 /// The linked computer.
@@ -125,6 +165,8 @@ pub(crate) struct View {
     pub joining: bool,
     /// what's going on, or what went wrong
     pub note: String,
+    /// the phones linked (their names)
+    pub phones: Vec<String>,
 }
 
 impl View {
@@ -288,8 +330,24 @@ pub(crate) fn view() -> View {
         last: s.peer.as_ref().map_or(0, |p| p.last),
         joining,
         note,
+        phones: s.phones.iter().map(|p| p.name.clone()).collect(),
     };
     v
+}
+
+/// The playlists a linked phone may copy (the app's, kept up to date by it).
+pub(crate) fn share_lists(lists: Vec<PhoneList>) {
+    if let Some(e) = engine() {
+        *lock(&e.lists) = lists;
+    }
+}
+
+/// Unlink every phone (each types the code again to copy from here).
+pub(crate) fn unlink_phones() {
+    let Some(e) = engine() else { return };
+    let mut s = lock(&e.saved);
+    s.phones.clear();
+    e.write(&s);
 }
 
 /// The song files this computer lets the linked computer copy (the app's Files, kept up to date by it).
@@ -456,6 +514,8 @@ struct Engine {
     wake: (Mutex<Wake>, Condvar),
     /// the song files this computer lets the linked one copy
     shared: Mutex<Vec<Shared>>,
+    /// the playlists linked phones may copy
+    lists: Mutex<Vec<PhoneList>>,
 }
 
 impl Engine {
@@ -484,6 +544,7 @@ impl Engine {
             note: Mutex::new(String::new()),
             wake: (Mutex::new(Wake::default()), Condvar::new()),
             shared: Mutex::new(Vec::new()),
+            lists: Mutex::new(Vec::new()),
         }
     }
 
@@ -542,7 +603,9 @@ impl Engine {
 
     /// Takes the other computer's calls: a round, or linking.
     fn listen(self: Arc<Self>, g: u64) {
-        let l = TcpListener::bind((any_addr(), SYNC_PORT)).or_else(|_| TcpListener::bind((any_addr(), 0)));
+        // (a test copy may name its port: BACKLINE_SYNC_PORT)
+        let want = std::env::var("BACKLINE_SYNC_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(SYNC_PORT);
+        let l = TcpListener::bind((any_addr(), want)).or_else(|_| TcpListener::bind((any_addr(), 0)));
         let l = match l {
             Ok(l) => l,
             Err(err) => {
@@ -772,6 +835,8 @@ impl Engine {
         match c.recv()? {
             Wire::Hello { id, nonce } => self.serve_round(c, id, nonce),
             Wire::Songs { id, nonce } => self.serve_songs(c, id, nonce),
+            Wire::PhoneJoin { id, name, nonce, hint } => self.phone_join(c, id, name, nonce, hint),
+            Wire::PhoneHello { id, nonce } => self.serve_phone(c, id, nonce),
             Wire::Join { id, name, nonce, host } => {
                 let me_host = !host;
                 let ready = if me_host { lock(&self.saved).peer.is_none() } else { self.joining_code().is_some() };
@@ -805,15 +870,7 @@ impl Engine {
                 return Err("already linked".to_string());
             }
             if m != mac(ck, &[b"join", &le(nj), &le(nh)]) {
-                let mut t = lock(&self.tries);
-                *t += 1;
-                if *t >= 5 {
-                    // (too many tries: a new code)
-                    *t = 0;
-                    let mut s = lock(&self.saved);
-                    s.code = new_code();
-                    self.write(&s);
-                }
+                self.wrong_code();
                 let _ = c.send(&Wire::No { why: "That code doesn't match".to_string() });
                 return Err(format!("{} typed a code that doesn't match", name));
             }
@@ -1125,6 +1182,109 @@ impl Engine {
 
     /// A call for songs, the linked computer calling: it may ask for the list of song files here, and for any of
     /// them (nothing that isn't in the list), till it hangs up.
+    /// A phone linking with this computer's code: it proves it has the code, this side proves it too and hands over
+    /// a key of the phone's own (hidden with the code). A new code for next time.
+    fn phone_join(&self, mut c: Conn, id: u64, name: String, theirs: u64, hint: u32) -> Result<(), String> {
+        let _one = lock(&self.linking);
+        let name: String = name.chars().take(64).collect();
+        // (the phone asks every Backline it finds: one whose code it plainly isn't says so, and it isn't a wrong try)
+        if hint != code_hint(&lock(&self.saved).code) {
+            return c.send(&Wire::No { why: "not this computer".to_string() });
+        }
+        let mine = random();
+        c.send(&Wire::Join { id: self.id(), name: self.name.clone(), nonce: mine, host: true })?;
+        let m = match c.recv()? {
+            Wire::Answer { mac: m } => m,
+            _ => return Err("an unexpected answer".to_string()),
+        };
+        let (nj, nh) = (theirs, mine);
+        let ck = code_key(&lock(&self.saved).code);
+        if m != mac(ck, &[b"phone", &le(nj), &le(nh)]) {
+            self.wrong_code();
+            let _ = c.send(&Wire::No { why: "That code doesn't match".to_string() });
+            return Err(format!("{} typed a code that doesn't match", name));
+        }
+        let key = [random(), random()];
+        let pad = pad(ck, nj, nh);
+        c.send(&Wire::Welcome { mac: mac(ck, &[b"host", &le(nh), &le(nj)]), key: [key[0] ^ pad[0], key[1] ^ pad[1]] })?;
+        {
+            let mut s = lock(&self.saved);
+            s.phones.retain(|p| p.id != id);
+            s.phones.push(PhoneLink { id, name: name.clone(), key, last: now_s() });
+            s.code = new_code();
+            self.write(&s);
+        }
+        *lock(&self.tries) = 0;
+        log(&format!("linked with the phone {}", name));
+        Ok(())
+    }
+
+    /// A wrong code typed against this computer's: five, and there's a new code.
+    fn wrong_code(&self) {
+        let mut t = lock(&self.tries);
+        *t += 1;
+        if *t >= 5 {
+            *t = 0;
+            let mut s = lock(&self.saved);
+            s.code = new_code();
+            self.write(&s);
+        }
+    }
+
+    /// The playlists for a phone: each file's size, and a file gone from here looked for by name instead.
+    fn phone_lists(&self) -> Vec<PhoneList> {
+        let mut lists = lock(&self.lists).clone();
+        for s in lists.iter_mut().flat_map(|l| l.songs.iter_mut()) {
+            if s.kind == "file" {
+                match std::fs::metadata(&s.src) {
+                    Ok(m) if m.is_file() => s.size = m.len(),
+                    _ => s.kind = "find".to_string(),
+                }
+            }
+        }
+        lists
+    }
+
+    /// A linked phone's call: the playlists here, then the files in them, one by one.
+    fn serve_phone(&self, mut c: Conn, id: u64, theirs: u64) -> Result<(), String> {
+        let Some(p) = lock(&self.saved).phones.iter().find(|p| p.id == id).cloned() else {
+            let why = format!("This phone isn't linked with {} any more: type its code again.", self.name);
+            return c.send(&Wire::No { why });
+        };
+        let mine = random();
+        c.send(&Wire::Proof { nonce: mine, mac: mac(p.key, &[b"phone", &le(theirs), &le(mine)]) })?;
+        c.key = Some(session(p.key, theirs, mine));
+        {
+            let mut s = lock(&self.saved);
+            if let Some(x) = s.phones.iter_mut().find(|x| x.id == id) {
+                x.last = now_s();
+            }
+            self.write(&s);
+        }
+        loop {
+            // (the phone hung up, or went quiet: done)
+            let Ok(w) = c.recv() else { return Ok(()) };
+            match w {
+                Wire::Lists => {
+                    let lists = self.phone_lists();
+                    c.send(&Wire::ListsAre { name: self.name.clone(), lists })?;
+                }
+                Wire::Get { path } => {
+                    let listed = lock(&self.lists).iter().flat_map(|l| l.songs.iter()).any(|s| s.kind == "file" && s.src == path);
+                    if !listed {
+                        c.send(&Wire::No { why: format!("That song isn't in a playlist on {}", self.name) })?;
+                        continue;
+                    }
+                    match std::fs::File::open(&path) {
+                        Ok(mut f) => send_file(&mut c, &mut f)?,
+                        Err(e) => c.send(&Wire::No { why: format!("{} can't open it: {}", self.name, e) })?,
+                    }
+                }
+                _ => return Err("an unexpected message".to_string()),
+            }
+        }
+    }
+
     fn serve_songs(&self, mut c: Conn, id: u64, theirs: u64) -> Result<(), String> {
         let Some(peer) = self.peer().filter(|p| p.id == id) else {
             let why = format!("{} isn't linked with this computer any more: link them again.", self.name);
@@ -1659,6 +1819,19 @@ enum Wire {
     GetApp,
     /// asks for one of its logs (one of `LOGS`), answered as Get is: for a look at what went wrong over there
     GetLog { name: String },
+    /// a phone linking with the code typed on it (answered with Join, then Answer and Welcome as linking goes)
+    PhoneJoin {
+        id: u64,
+        name: String,
+        nonce: u64,
+        /// a little of the code (`code_hint`): the Backlines it isn't for turn it away
+        #[serde(default)]
+        hint: u32,
+    },
+    /// a linked phone's call (answered with Proof); then it asks for the playlists, and for files in them (Get)
+    PhoneHello { id: u64, nonce: u64 },
+    Lists,
+    ListsAre { name: String, lists: Vec<PhoneList> },
 }
 
 /// The logs a linked computer may ask for: this run's and the last (log.txt, log.old.txt), and the crashes Windows
@@ -1837,6 +2010,12 @@ fn code_key(code: &str) -> [u64; 2] {
     [mac([0x6261_636b, 0x6c69_6e65], &[b"code0", d.as_bytes()]), mac([0x6261_636b, 0x6c69_6e65], &[b"code1", d.as_bytes()])]
 }
 
+/// 16 bits of what a code stands for: a phone looking for the computer with its code says it, and the others turn it
+/// away without counting a wrong try.
+fn code_hint(code: &str) -> u32 {
+    (mac(code_key(code), &[b"hint"]) & 0xffff) as u32
+}
+
 /// What hides the key while linking (from the code and both fresh numbers).
 fn pad(ck: [u64; 2], nj: u64, nh: u64) -> [u64; 2] {
     [mac(ck, &[b"key0", &le(nj), &le(nh)]), mac(ck, &[b"key1", &le(nj), &le(nh)])]
@@ -1903,7 +2082,7 @@ mod tests {
                 }
             }
         });
-        let saved = Saved { on: true, id, code: new_code(), peer: None };
+        let saved = Saved { on: true, id, code: new_code(), ..Default::default() };
         let e = Arc::new(Engine::new(dir.to_path_buf(), name.to_string(), saved, sink));
         *lock(&slot) = Some(e.clone());
         let l = e.clone();
@@ -1952,6 +2131,104 @@ mod tests {
 
     fn at(e: &Engine) -> SocketAddr {
         SocketAddr::from((Ipv4Addr::LOCALHOST, e.port.load(Ordering::Relaxed)))
+    }
+
+    /// A phone linking with a code, as the phone app does (phone/src/pickup.rs): the key it's given.
+    fn phone_link(addr: SocketAddr, id: u64, code: &str) -> Result<[u64; 2], String> {
+        let mut c = Conn::new(TcpStream::connect(addr).map_err(|e| e.to_string())?, 0);
+        let nj = random();
+        c.send(&Wire::PhoneJoin { id, name: "iPhone".into(), nonce: nj, hint: code_hint(code) })?;
+        let Wire::Join { nonce: nh, .. } = c.recv()? else { return Err("no Join".into()) };
+        let ck = code_key(code);
+        c.send(&Wire::Answer { mac: mac(ck, &[b"phone", &le(nj), &le(nh)]) })?;
+        match c.recv()? {
+            Wire::Welcome { mac: m, key } if m == mac(ck, &[b"host", &le(nh), &le(nj)]) => {
+                let p = pad(ck, nj, nh);
+                Ok([key[0] ^ p[0], key[1] ^ p[1]])
+            }
+            Wire::No { why } => Err(why),
+            _ => Err("an unexpected answer".into()),
+        }
+    }
+
+    /// A linked phone's call, proven: the connection to ask on.
+    fn phone_call(addr: SocketAddr, id: u64, key: [u64; 2]) -> Result<Conn, String> {
+        let mut c = Conn::new(TcpStream::connect(addr).map_err(|e| e.to_string())?, 0);
+        let mine = random();
+        c.send(&Wire::PhoneHello { id, nonce: mine })?;
+        match c.recv()? {
+            Wire::Proof { nonce, mac: m } if m == mac(key, &[b"phone", &le(mine), &le(nonce)]) => {
+                c.key = Some(session(key, mine, nonce));
+                Ok(c)
+            }
+            Wire::No { why } => Err(why),
+            _ => Err("not proven".into()),
+        }
+    }
+
+    /// A file as it comes (File, its bytes, Sum), checked.
+    fn recv_file(c: &mut Conn) -> Result<Vec<u8>, String> {
+        let size = match c.recv()? {
+            Wire::File { size } => size,
+            Wire::No { why } => return Err(why),
+            _ => return Err("no file".into()),
+        };
+        let mut buf = vec![0u8; size as usize];
+        c.s.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        let mut h = file_hasher(c.key.unwrap_or_default(), size);
+        h.write(&buf);
+        match c.recv()? {
+            Wire::Sum { mac: m } if m == h.finish() => Ok(buf),
+            _ => Err("its signature doesn't match".into()),
+        }
+    }
+
+    #[test]
+    fn a_phone_links_with_the_code_and_copies_a_playlists_songs() {
+        let d = temp("phone_mac");
+        let a = computer(&d, 50, "MAC");
+        let song = d.join("Blue Bossa.m4a");
+        let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        std::fs::write(&song, &bytes).unwrap();
+        std::fs::write(d.join("secret.txt"), "not a song").unwrap();
+        let path = song.to_string_lossy().to_string();
+        let gone = d.join("gone.mp3").to_string_lossy().to_string();
+        *lock(&a.lists) = vec![PhoneList {
+            name: "Bossa".into(),
+            songs: vec![
+                PhoneSong { kind: "file".into(), src: path.clone(), title: "Blue Bossa".into(), artist: "Joe Henderson".into(), ..Default::default() },
+                PhoneSong { kind: "yt".into(), src: "abcdefghijk".into(), title: "Recorda Me".into(), ..Default::default() },
+                PhoneSong { kind: "file".into(), src: gone, title: "Gone".into(), ..Default::default() },
+            ],
+        }];
+        // a wrong code: turned away, no phone linked
+        let code = lock(&a.saved).code.clone();
+        let wrong = if code == "000000" { "111111" } else { "000000" };
+        assert!(phone_link(at(&a), 7, wrong).is_err());
+        assert!(lock(&a.saved).phones.is_empty());
+        // the right one: linked (the computer stays free to link a computer), and a new code for next time
+        let key = phone_link(at(&a), 7, &code).unwrap();
+        assert_eq!(lock(&a.saved).phones.len(), 1);
+        assert!(lock(&a.saved).peer.is_none());
+        assert_ne!(lock(&a.saved).code, code);
+        // the phone's call: the playlists (a file's size; a file gone looked for by name), then the file itself
+        let mut c = phone_call(at(&a), 7, key).unwrap();
+        c.send(&Wire::Lists).unwrap();
+        let Wire::ListsAre { name, lists } = c.recv().unwrap() else { panic!("no lists") };
+        assert_eq!((name.as_str(), lists.len()), ("MAC", 1));
+        let kinds: Vec<&str> = lists[0].songs.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(kinds, ["file", "yt", "find"]);
+        assert_eq!(lists[0].songs[0].size, bytes.len() as u64);
+        c.send(&Wire::Get { path: path.clone() }).unwrap();
+        assert_eq!(recv_file(&mut c).unwrap(), bytes);
+        // a file that isn't in a playlist is never sent
+        c.send(&Wire::Get { path: d.join("secret.txt").to_string_lossy().to_string() }).unwrap();
+        assert!(recv_file(&mut c).is_err());
+        drop(c);
+        // a phone that isn't linked, or one with the wrong key: turned away
+        assert!(phone_call(at(&a), 8, key).is_err());
+        assert!(phone_call(at(&a), 7, [1, 2]).is_err());
+        a.gen.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The other computer, once this one has kept it (the side that called may be linked a moment before the

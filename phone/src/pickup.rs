@@ -1,0 +1,656 @@
+//! Your playlists from your computer, over Wi-Fi. Backline on the computer (PREFERENCES > SYNC on) shows a code; typed
+//! here once, the phone links with it and is given a key of its own (the computer's side: backline/src/data/sync.rs,
+//! `Wire::PhoneJoin`, `serve_phone`; the messages here are written as it writes them). Then COPY brings the computer's
+//! playlists over: a song that's a file there is copied into the app's own folder (from_computer/), a YouTube song
+//! comes as that video, and a Tidal song (whose audio never goes) is looked for on YouTube by its title and artist.
+//! The playlists are kept in lists.json and MY TRACKS > LISTS shows them; COPY again brings what's new (files already
+//! here aren't copied twice).
+//!
+//! The computer is found by trying each address on the phone's own network for Backline's port (a phone can't hear
+//! the computers' announcements: an iPhone lets only apps Apple approves hear broadcasts), the last place it was
+//! first. An iPhone asks once to let Backline find devices on the network.
+
+use crate::api;
+use crate::yt::{hash_str, load_json, save_json, Song};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::Hasher;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// The computer's sync port, how long a step may take, and the most one message may carry (as the computer has them).
+const SYNC_PORT: u16 = 47391;
+const TIMEOUT: Duration = Duration::from_secs(20);
+const MAX: usize = 64 << 20;
+
+/// The computer this phone is linked with (computer.json).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct Computer {
+    /// this phone's id (made once), the computer's name, the key it gave (none: not linked), where it was last
+    pub me: u64,
+    pub name: String,
+    pub key: [u64; 2],
+    pub addr: String,
+    /// each file copied: where it is on the computer, and its copy here
+    pub copied: BTreeMap<String, String>,
+}
+
+impl Computer {
+    pub(crate) fn linked(&self) -> bool {
+        self.key != [0, 0]
+    }
+}
+
+/// A playlist kept on the phone (lists.json): its name, the computer it came from, its songs.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct List {
+    pub name: String,
+    pub from: String,
+    pub songs: Vec<Song>,
+}
+
+/// A playlist as the computer lists it.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct PhoneList {
+    pub name: String,
+    pub songs: Vec<PhoneSong>,
+}
+
+/// A song in it: "file" (`src` where it is there), "yt" (`src` the video) or "find" (by its title and artist).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct PhoneSong {
+    pub kind: String,
+    pub src: String,
+    pub title: String,
+    pub artist: String,
+    pub dur: f32,
+    pub size: u64,
+}
+
+/// The messages this side uses, named and shaped as the computer's (sync.rs `Wire`).
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "t")]
+enum Wire {
+    Join { id: u64, name: String, nonce: u64, host: bool },
+    Answer { mac: u64 },
+    Welcome { mac: u64, key: [u64; 2] },
+    No { why: String },
+    Proof { nonce: u64, mac: u64 },
+    Get { path: String },
+    File { size: u64 },
+    Sum { mac: u64 },
+    PhoneJoin { id: u64, name: String, nonce: u64, hint: u32 },
+    PhoneHello { id: u64, nonce: u64 },
+    Lists,
+    ListsAre { name: String, lists: Vec<PhoneList> },
+}
+
+/// What the work in the background is doing, for the screen.
+#[derive(Default, Clone)]
+pub(crate) struct Progress {
+    pub busy: bool,
+    /// what it's doing now, and what went wrong
+    pub step: String,
+    pub err: String,
+    /// how far (0-1)
+    pub done: f32,
+    /// what the computer has (after a look), and the linked computer when it changed (to keep)
+    pub there: Option<Arc<Vec<PhoneList>>>,
+    pub comp: Option<Computer>,
+    /// the copy finished: lists.json to read again
+    pub copied: bool,
+}
+
+/// MY TRACKS > LISTS: the computer, the playlists here, the code being typed, the playlist open, the picks.
+pub(crate) struct Pickup {
+    pub comp: Computer,
+    pub lists: Vec<List>,
+    pub code: String,
+    pub open: Option<usize>,
+    /// the computer's playlists left out of the copy (by name)
+    pub skip: BTreeSet<String>,
+    pub prog: Arc<Mutex<Progress>>,
+    /// the computer's playlists looked at this run; REMOVE pressed once on the open playlist
+    pub asked: bool,
+    pub del_ask: bool,
+    /// (a test copy: COPY pressed by itself once the computer's playlists are in)
+    pub auto_copy: bool,
+}
+
+impl Pickup {
+    pub(crate) fn load() -> Pickup {
+        let mut comp: Computer = load_json("computer.json");
+        if comp.me == 0 {
+            comp.me = random().max(1);
+            save_json("computer.json", &comp);
+        }
+        Pickup { comp, lists: load_json("lists.json"), code: String::new(), open: None, skip: BTreeSet::new(), prog: Default::default(), asked: false, del_ask: false, auto_copy: false }
+    }
+
+    pub(crate) fn progress(&self) -> Progress {
+        lock(&self.prog).clone()
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        lock(&self.prog).busy
+    }
+
+    /// What the background work left: the computer to keep, the playlists to read again.
+    pub(crate) fn take(&mut self) {
+        let mut p = lock(&self.prog);
+        if let Some(c) = p.comp.take() {
+            self.comp = c;
+        }
+        if std::mem::take(&mut p.copied) {
+            self.lists = load_json("lists.json");
+            self.open = None;
+        }
+    }
+
+    /// Link with the computer showing this code, then look at its playlists.
+    pub(crate) fn link(&self, code: &str) {
+        let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+        let comp = self.comp.clone();
+        self.work(move |p| {
+            say(p, "Looking for your computer...");
+            let comp = link_with(&comp, &code, p)?;
+            lock(p).comp = Some(comp.clone());
+            look_at(&comp, p)
+        });
+    }
+
+    /// Look at the computer's playlists again.
+    pub(crate) fn look(&self) {
+        let comp = self.comp.clone();
+        self.work(move |p| look_at(&comp, p));
+    }
+
+    /// Copy the computer's playlists (all but the ones left out) to the phone.
+    pub(crate) fn copy(&self) {
+        let (comp, skip) = (self.comp.clone(), self.skip.clone());
+        let Some(there) = self.progress().there else { return };
+        let lists: Vec<PhoneList> = there.iter().filter(|l| !skip.contains(&l.name)).cloned().collect();
+        self.work(move |p| copy_lists(comp, lists, p));
+    }
+
+    /// Unlink: the code is typed again to copy more (the playlists here stay).
+    pub(crate) fn unlink(&mut self) {
+        self.comp = Computer { me: self.comp.me, copied: std::mem::take(&mut self.comp.copied), ..Default::default() };
+        save_json("computer.json", &self.comp);
+        *lock(&self.prog) = Progress::default();
+    }
+
+    /// A playlist taken off the phone (its copied files too, unless another playlist has them).
+    pub(crate) fn remove(&mut self, i: usize) {
+        if i >= self.lists.len() {
+            return;
+        }
+        let gone = self.lists.remove(i);
+        let kept: BTreeSet<&str> = self.lists.iter().flat_map(|l| l.songs.iter()).map(|s| s.path.as_str()).collect();
+        let dir = files_dir();
+        for s in gone.songs.iter().filter(|s| !s.path.is_empty() && !kept.contains(s.path.as_str())) {
+            if std::path::Path::new(&s.path).starts_with(&dir) {
+                let _ = std::fs::remove_file(&s.path);
+                self.comp.copied.retain(|_, here| here != &s.path);
+            }
+        }
+        save_json("lists.json", &self.lists);
+        save_json("computer.json", &self.comp);
+        self.open = None;
+    }
+
+    fn work(&self, f: impl FnOnce(&Arc<Mutex<Progress>>) -> Result<(), String> + Send + 'static) {
+        {
+            let mut p = lock(&self.prog);
+            if p.busy {
+                return;
+            }
+            p.busy = true;
+            p.err.clear();
+            p.done = 0.0;
+        }
+        let prog = self.prog.clone();
+        let _ = std::thread::Builder::new().name("pickup".into()).spawn(move || {
+            let r = f(&prog);
+            let mut p = lock(&prog);
+            p.busy = false;
+            p.step.clear();
+            if let Err(e) = r {
+                api::log(&format!("pickup: {}", e));
+                p.err = e;
+            }
+        });
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn say(p: &Arc<Mutex<Progress>>, s: &str) {
+    lock(p).step = s.to_string();
+}
+
+/// Where copied songs live: the app's own folder (an iPhone's Files app doesn't show it twice).
+pub(crate) fn files_dir() -> std::path::PathBuf {
+    api::config_dir().join("from_computer")
+}
+
+/// The phone's name, as the computer shows it.
+fn phone_name() -> String {
+    if cfg!(target_os = "ios") {
+        "iPhone".to_string()
+    } else {
+        "Android phone".to_string()
+    }
+}
+
+// ---------------------------------------------------------------- finding and linking
+
+/// The phone's own address on the network (nothing is sent to find it).
+fn own_ip() -> Option<Ipv4Addr> {
+    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match s.local_addr().ok()? {
+        SocketAddr::V4(a) if !a.ip().is_loopback() && !a.ip().is_unspecified() => Some(*a.ip()),
+        _ => None,
+    }
+}
+
+/// Every address on the phone's network with Backline's port open (and this device itself, for the PC copy), the
+/// last place the computer was first.
+fn open_ports(last: &str) -> Vec<SocketAddr> {
+    // (a test copy, PHONE_PICKUP_ADDR: that address alone, nothing else on the network tried)
+    if let Some(a) = std::env::var("PHONE_PICKUP_ADDR").ok().and_then(|a| a.parse::<SocketAddr>().ok()) {
+        return TcpStream::connect_timeout(&a, Duration::from_millis(600)).map(|_| vec![a]).unwrap_or_default();
+    }
+    let mut cands: Vec<SocketAddr> = last.parse().into_iter().collect();
+    cands.push(SocketAddr::from((Ipv4Addr::LOCALHOST, SYNC_PORT)));
+    let own = own_ip();
+    if let Some(ip) = own {
+        let o = ip.octets();
+        for h in 1..=254u8 {
+            let a = Ipv4Addr::new(o[0], o[1], o[2], h);
+            if a != ip {
+                cands.push(SocketAddr::from((a, SYNC_PORT)));
+            }
+        }
+    }
+    cands.dedup();
+    let (found, next, cands) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)), Arc::new(cands));
+    let threads: Vec<_> = (0..48)
+        .map(|_| {
+            let (found, next, cands) = (found.clone(), next.clone(), cands.clone());
+            std::thread::spawn(move || loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(a) = cands.get(i) else { break };
+                if TcpStream::connect_timeout(a, Duration::from_millis(600)).is_ok() {
+                    lock(&found).push((i, *a));
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        let _ = t.join();
+    }
+    let mut v = std::mem::take(&mut *lock(&found));
+    v.sort();
+    v.into_iter().map(|x| x.1).collect()
+}
+
+/// Looks a few times (an iPhone's first look waits for its question about the network to be answered).
+fn find(last: &str, p: &Arc<Mutex<Progress>>) -> Vec<SocketAddr> {
+    for i in 0..4 {
+        let v = open_ports(last);
+        if !v.is_empty() {
+            return v;
+        }
+        if i == 0 && cfg!(target_os = "ios") {
+            say(p, "If your iPhone asks, let Backline find devices on your network...");
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    Vec::new()
+}
+
+const NOT_FOUND: &str = "Your computer wasn't found. On the computer, open Backline > Preferences and turn SYNC on; both need to be on the same Wi-Fi.";
+
+/// Links with the computer showing `code`: each Backline found is asked (only the one with that code answers).
+fn link_with(comp: &Computer, code: &str, p: &Arc<Mutex<Progress>>) -> Result<Computer, String> {
+    if code.len() != 6 {
+        return Err("The code is 6 digits".to_string());
+    }
+    let ck = code_key(code);
+    let hint = (mac(ck, &[b"hint"]) & 0xffff) as u32;
+    let (mut last_no, mut others) = (String::new(), false);
+    for a in find(&comp.addr, p) {
+        let Ok(s) = TcpStream::connect_timeout(&a, Duration::from_secs(3)) else { continue };
+        let mut c = Conn::new(s);
+        let nj = random();
+        if c.send(&Wire::PhoneJoin { id: comp.me, name: phone_name(), nonce: nj, hint }).is_err() {
+            continue;
+        }
+        let (nh, name) = match c.recv() {
+            Ok(Wire::Join { nonce, name, .. }) => (nonce, name),
+            Ok(Wire::No { why }) => {
+                if why.contains("not this computer") {
+                    others = true;
+                } else {
+                    last_no = why;
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        c.send(&Wire::Answer { mac: mac(ck, &[b"phone", &le(nj), &le(nh)]) })?;
+        match c.recv()? {
+            Wire::Welcome { mac: m, key } if m == mac(ck, &[b"host", &le(nh), &le(nj)]) => {
+                let pad = pad(ck, nj, nh);
+                let comp = Computer { name, key: [key[0] ^ pad[0], key[1] ^ pad[1]], addr: a.to_string(), ..comp.clone() };
+                save_json("computer.json", &comp);
+                return Ok(comp);
+            }
+            Wire::No { why } => last_no = why,
+            _ => {}
+        }
+    }
+    Err(if !last_no.is_empty() {
+        format!("{}: check the code on your computer.", last_no)
+    } else if others {
+        "No computer here shows that code. Check it in Backline > Preferences > SYNC on your computer (it changes once it's used).".to_string()
+    } else {
+        NOT_FOUND.to_string()
+    })
+}
+
+/// A call to the linked computer, proven (it holds the key): where it was last, else wherever it is now.
+fn call(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(Conn, Computer), String> {
+    let mut tried = Vec::new();
+    for round in 0..2 {
+        let addrs: Vec<SocketAddr> = if round == 0 { comp.addr.parse().into_iter().collect() } else { find("", p) };
+        for a in addrs {
+            if tried.contains(&a) {
+                continue;
+            }
+            tried.push(a);
+            let Ok(s) = TcpStream::connect_timeout(&a, Duration::from_secs(3)) else { continue };
+            let mut c = Conn::new(s);
+            let mine = random();
+            if c.send(&Wire::PhoneHello { id: comp.me, nonce: mine }).is_err() {
+                continue;
+            }
+            match c.recv() {
+                Ok(Wire::Proof { nonce, mac: m }) if m == mac(comp.key, &[b"phone", &le(mine), &le(nonce)]) => {
+                    c.key = Some(session(comp.key, mine, nonce));
+                    let mut comp = comp.clone();
+                    if comp.addr != a.to_string() {
+                        comp.addr = a.to_string();
+                        save_json("computer.json", &comp);
+                        lock(p).comp = Some(comp.clone());
+                    }
+                    return Ok((c, comp));
+                }
+                Ok(Wire::No { why }) if round == 0 => return Err(why),
+                _ => {}
+            }
+        }
+        if round == 0 {
+            say(p, &format!("Looking for {}...", comp.name));
+        }
+    }
+    Err(NOT_FOUND.to_string())
+}
+
+/// The computer's playlists, into the progress (to pick from and copy).
+fn look_at(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
+    say(p, &format!("Asking {} for its playlists...", comp.name));
+    let (mut c, _) = call(comp, p)?;
+    c.send(&Wire::Lists)?;
+    match c.recv()? {
+        Wire::ListsAre { lists, .. } => {
+            lock(p).there = Some(Arc::new(lists));
+            Ok(())
+        }
+        Wire::No { why } => Err(why),
+        _ => Err("an unexpected answer".to_string()),
+    }
+}
+
+// ---------------------------------------------------------------- copying
+
+/// The playlists to the phone: files copied (each once), YouTube songs as they are, the rest looked for on YouTube.
+/// The phone's playlists of the same names are replaced; the others stay.
+fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
+    let dir = files_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // the files to copy (each once, however many playlists have it), and how much
+    let mut want: Vec<&PhoneSong> = Vec::new();
+    for s in lists.iter().flat_map(|l| l.songs.iter()).filter(|s| s.kind == "file") {
+        let here = comp.copied.get(&s.src).filter(|h| std::fs::metadata(h).is_ok_and(|m| m.len() == s.size));
+        if here.is_none() && !want.iter().any(|w| w.src == s.src) {
+            want.push(s);
+        }
+    }
+    let total: u64 = want.iter().map(|s| s.size).sum::<u64>().max(1);
+    let mut got = 0u64;
+    if !want.is_empty() {
+        let (mut c, now) = call(&comp, p)?;
+        comp.addr = now.addr;
+        for (i, s) in want.iter().enumerate() {
+            say(p, &format!("Copying {} of {}: {}", i + 1, want.len(), s.title));
+            let ext = std::path::Path::new(&s.src).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_else(|| "mp3".into());
+            let to = dir.join(format!("{:016x}.{}", hash_str(&s.src), ext));
+            c.send(&Wire::Get { path: s.src.clone() })?;
+            match recv_file(&mut c, &to, |n| {
+                lock(p).done = ((got + n) as f64 / total as f64) as f32;
+            }) {
+                Ok(n) => {
+                    got += n;
+                    comp.copied.insert(s.src.clone(), to.to_string_lossy().to_string());
+                }
+                // (that one can't be had: looked for by name instead)
+                Err(Fail::No(why)) => api::log(&format!("pickup: {}: {}", s.title, why)),
+                Err(Fail::Net(why)) => {
+                    save_json("computer.json", &comp);
+                    return Err(format!("The copy stopped: {}", why));
+                }
+            }
+            if i % 10 == 9 {
+                save_json("computer.json", &comp);
+            }
+        }
+        save_json("computer.json", &comp);
+    }
+    // each playlist as phone songs (the songs looked for on YouTube now, once each)
+    let mut found: BTreeMap<String, Option<Song>> = BTreeMap::new();
+    let finds: Vec<&PhoneSong> = lists.iter().flat_map(|l| l.songs.iter()).filter(|s| s.kind == "find" || (s.kind == "file" && !comp.copied.contains_key(&s.src))).collect();
+    for (i, s) in finds.iter().enumerate() {
+        let q = format!("{} {}", s.artist, s.title).trim().to_string();
+        if found.contains_key(&q) {
+            continue;
+        }
+        say(p, &format!("Finding {} of {} on YouTube: {}", i + 1, finds.len(), s.title));
+        lock(p).done = (i + 1) as f32 / finds.len() as f32;
+        let hit = crate::yt::yt_search(&q).ok().and_then(|v| best(s, v));
+        found.insert(q, hit);
+    }
+    let mut kept: Vec<List> = load_json("lists.json");
+    for l in &lists {
+        let songs: Vec<Song> = l
+            .songs
+            .iter()
+            .filter_map(|s| match (s.kind.as_str(), comp.copied.get(&s.src)) {
+                ("file", Some(here)) => Some(Song { vid: format!("file:{}", hash_str(here)), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: here.clone() }),
+                ("yt", _) if s.src.len() == 11 => Some(Song { vid: s.src.clone(), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: String::new() }),
+                _ => found.get(format!("{} {}", s.artist, s.title).trim()).cloned().flatten(),
+            })
+            .collect();
+        let list = List { name: l.name.clone(), from: comp.name.clone(), songs };
+        match kept.iter_mut().find(|k| k.name == l.name && k.from == comp.name) {
+            Some(k) => *k = list,
+            None => kept.push(list),
+        }
+    }
+    save_json("lists.json", &kept);
+    let mut pr = lock(p);
+    pr.copied = true;
+    pr.comp = Some(comp);
+    Ok(())
+}
+
+/// The song among YouTube's results: one with its title in the name, by the same artist when one is, the nearest in
+/// length; else the first.
+fn best(s: &PhoneSong, v: Vec<Song>) -> Option<Song> {
+    let lower = s.title.to_lowercase();
+    let core = [" (", " [", " - "].iter().fold(lower.as_str(), |t, sep| t.split(sep).next().unwrap_or(t)).trim().to_string();
+    let artist = s.artist.to_lowercase();
+    let by = |x: &Song| !artist.is_empty() && (x.title.to_lowercase().contains(&artist) || x.channel.to_lowercase().contains(&artist));
+    let near = |x: &&Song| if s.dur > 0.0 && x.secs > 0.0 { (x.secs - s.dur).abs() as i64 } else { 0 };
+    let titled: Vec<&Song> = v.iter().filter(|x| !core.is_empty() && x.title.to_lowercase().contains(&core)).collect();
+    let theirs: Vec<&Song> = titled.iter().copied().filter(|x| by(x)).collect();
+    let pool = if theirs.is_empty() { titled } else { theirs };
+    pool.into_iter().min_by_key(near).or(v.first()).cloned()
+}
+
+enum Fail {
+    /// the computer said no to this one (the copy goes on)
+    No(String),
+    /// the connection broke
+    Net(String),
+}
+
+/// A file as it comes (File, its bytes, Sum: checked), written whole (a .part file, then renamed). Its size.
+fn recv_file(c: &mut Conn, to: &std::path::Path, mut on: impl FnMut(u64)) -> Result<u64, Fail> {
+    let size = match c.recv().map_err(Fail::Net)? {
+        Wire::File { size } => size,
+        Wire::No { why } => return Err(Fail::No(why)),
+        _ => return Err(Fail::Net("an unexpected answer".to_string())),
+    };
+    let part = to.with_extension("part");
+    let mut f = std::fs::File::create(&part).map_err(|e| Fail::Net(e.to_string()))?;
+    let mut h = file_hasher(c.key.unwrap_or_default(), size);
+    let mut buf = vec![0u8; 256 << 10];
+    let mut left = size;
+    while left > 0 {
+        let want = left.min(buf.len() as u64) as usize;
+        let n = c.s.read(&mut buf[..want]).map_err(|e| Fail::Net(e.to_string()))?;
+        if n == 0 {
+            return Err(Fail::Net("the computer hung up".to_string()));
+        }
+        h.write(&buf[..n]);
+        f.write_all(&buf[..n]).map_err(|e| Fail::Net(e.to_string()))?;
+        left -= n as u64;
+        on(size - left);
+    }
+    drop(f);
+    match c.recv().map_err(Fail::Net)? {
+        Wire::Sum { mac: m } if m == h.finish() => {}
+        _ => {
+            let _ = std::fs::remove_file(&part);
+            return Err(Fail::Net("a file came in damaged".to_string()));
+        }
+    }
+    std::fs::rename(&part, to).map_err(|e| Fail::Net(e.to_string()))?;
+    Ok(size)
+}
+
+// ---------------------------------------------------------------- the connection (as sync.rs has it)
+
+/// A connection: each message with its length first and, once both hold the key, a signature after (over the side
+/// it's from and its number in that direction). The phone is always the side that calls (0).
+struct Conn {
+    s: TcpStream,
+    key: Option<[u64; 2]>,
+    sent: u64,
+    got: u64,
+}
+
+impl Conn {
+    fn new(s: TcpStream) -> Conn {
+        let _ = s.set_read_timeout(Some(TIMEOUT));
+        let _ = s.set_write_timeout(Some(TIMEOUT));
+        let _ = s.set_nodelay(true);
+        Conn { s, key: None, sent: 0, got: 0 }
+    }
+
+    fn send(&mut self, w: &Wire) -> Result<(), String> {
+        let body = serde_json::to_vec(w).map_err(|e| e.to_string())?;
+        let sig = self.key.map_or(0, |k| mac(k, &[&[0], &le(self.sent), &body]));
+        self.sent += 1;
+        let mut out = Vec::with_capacity(body.len() + 12);
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&le(sig));
+        self.s.write_all(&out).map_err(|e| e.to_string())
+    }
+
+    fn recv(&mut self) -> Result<Wire, String> {
+        let mut n = [0u8; 4];
+        self.s.read_exact(&mut n).map_err(|e| e.to_string())?;
+        let n = u32::from_le_bytes(n) as usize;
+        if n > MAX {
+            return Err("a message too big".to_string());
+        }
+        let mut body = vec![0u8; n + 8];
+        self.s.read_exact(&mut body).map_err(|e| e.to_string())?;
+        let mut sig = [0u8; 8];
+        sig.copy_from_slice(&body[n..]);
+        body.truncate(n);
+        if let Some(k) = self.key {
+            if u64::from_le_bytes(sig) != mac(k, &[&[1], &le(self.got), &body]) {
+                return Err("a message not signed with the shared key".to_string());
+            }
+        }
+        self.got += 1;
+        serde_json::from_slice(&body).map_err(|e| e.to_string())
+    }
+}
+
+/// SipHash 2-4 over the parts (each with its length first) under a 128-bit key.
+#[allow(deprecated)]
+fn mac(key: [u64; 2], parts: &[&[u8]]) -> u64 {
+    let mut h = std::hash::SipHasher::new_with_keys(key[0], key[1]);
+    for p in parts {
+        h.write(&(p.len() as u64).to_le_bytes());
+        h.write(p);
+    }
+    h.finish()
+}
+
+#[allow(deprecated)]
+fn file_hasher(key: [u64; 2], size: u64) -> std::hash::SipHasher {
+    let mut h = std::hash::SipHasher::new_with_keys(key[0], key[1]);
+    h.write(b"file");
+    h.write(&le(size));
+    h
+}
+
+fn random() -> u64 {
+    use std::hash::BuildHasher;
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    h.finish()
+}
+
+fn code_key(code: &str) -> [u64; 2] {
+    [mac([0x6261_636b, 0x6c69_6e65], &[b"code0", code.as_bytes()]), mac([0x6261_636b, 0x6c69_6e65], &[b"code1", code.as_bytes()])]
+}
+
+fn pad(ck: [u64; 2], nj: u64, nh: u64) -> [u64; 2] {
+    [mac(ck, &[b"key0", &le(nj), &le(nh)]), mac(ck, &[b"key1", &le(nj), &le(nh)])]
+}
+
+fn session(key: [u64; 2], a: u64, b: u64) -> [u64; 2] {
+    [mac(key, &[b"s0", &le(a), &le(b)]), mac(key, &[b"s1", &le(a), &le(b)])]
+}
+
+fn le(n: u64) -> [u8; 8] {
+    n.to_le_bytes()
+}

@@ -53,6 +53,8 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Backline records you playing along, so you can hear yourself back.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Backline finds Backline on your computer to copy your playlists.</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

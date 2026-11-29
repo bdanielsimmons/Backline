@@ -281,6 +281,59 @@ impl App {
         sync::share(files);
     }
 
+    /// Keep the playlists a linked phone may copy in step with yours (looked at every couple of seconds, while SYNC
+    /// is on). Each song goes as a file here, a YouTube video, or one for the phone to look for on YouTube by name: a
+    /// YouTube song saved here goes as its file, a Tidal song as the copy you play it from if you've picked one, else
+    /// by name (its audio never goes).
+    pub(crate) fn share_lists(&mut self) {
+        static AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+        static SIG: AtomicU64 = AtomicU64::new(0);
+        {
+            let mut at = AT.lock().unwrap_or_else(|e| e.into_inner());
+            if at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) || !sync::view().on {
+                return;
+            }
+            *at = Some(std::time::Instant::now());
+        }
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in &self.store.playlists {
+            p.name.hash(&mut h);
+            for v in &p.items {
+                (v.id, &v.src).hash(&mut h);
+            }
+        }
+        let sig = h.finish();
+        if SIG.swap(sig, Ordering::Relaxed) == sig {
+            return;
+        }
+        let playable = |p: &Path| {
+            p.extension().is_some_and(|x| ["mp3", "m4a", "flac", "wav", "ogg"].contains(&x.to_string_lossy().to_lowercase().as_str()))
+        };
+        let song = |v: &store::Version| -> sync::PhoneSong {
+            let v = match self.store.my_copies.get(&v.id) {
+                Some(c) if v.kind == "tidal" => c,
+                _ => v,
+            };
+            let (kind, src) = match v.kind.as_str() {
+                "file" => ("file", v.src.clone()),
+                "yt" => match crate::cache::file_of(v.id).filter(|p| playable(p)) {
+                    Some(p) => ("file", p.to_string_lossy().to_string()),
+                    None => ("yt", v.src.clone()),
+                },
+                _ => ("find", String::new()),
+            };
+            sync::PhoneSong { kind: kind.to_string(), src, title: v.title.clone(), artist: v.artist.clone(), dur: v.dur, size: 0 }
+        };
+        let lists = self
+            .store
+            .playlists
+            .iter()
+            .map(|p| sync::PhoneList { name: p.name.clone(), songs: p.items.iter().map(song).collect() })
+            .collect();
+        sync::share_lists(lists);
+    }
+
     /// Ask the other computer for its songs.
     pub(crate) fn load_peer_files(&mut self) {
         if self.peer.busy {

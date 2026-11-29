@@ -308,10 +308,10 @@ impl App {
 
                         section_header(ui, "LINKED DEVICES (SYNC)");
                         let sv = crate::sync::view();
-                        para(ui, "Sync plan, progress, loops and lists between computers on this network. Songs are never copied.", pal().ink2);
+                        para(ui, "Keep plan, progress, loops and lists the same on your computers on this network (song files stay put), and copy your playlists to your phone.", pal().ink2);
                         ui.horizontal_wrapped(|ui| {
                             if retro_btn(ui, if sv.on { "SYNC: ON" } else { "SYNC: OFF" }, sv.on)
-                                .tip("If Windows asks for network access, choose Allow")
+                                .tip("If your computer asks about network access, choose Allow")
                                 .clicked()
                             {
                                 crate::sync::set_on(!sv.on);
@@ -350,6 +350,12 @@ impl App {
                                         self.sync_in.clear();
                                     }
                                 });
+                            }
+                            // a phone copies your playlists with this computer's code, linked with a computer or not
+                            let linked = if sv.phones.is_empty() { String::new() } else { format!(" Linked: {}.", sv.phones.join(", ")) };
+                            para(ui, &format!("Your phone: in Backline on the phone, open MY TRACKS > LISTS and type {}.{}", sv.code_shown(), linked), pal().ink);
+                            if !sv.phones.is_empty() && retro_btn(ui, "UNLINK PHONES", false).tip("Each phone types the code again to copy from here").clicked() {
+                                crate::sync::unlink_phones();
                             }
                             if !sv.note.is_empty() {
                                 para(ui, &sv.note, pal().dim);

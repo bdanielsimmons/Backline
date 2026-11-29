@@ -55,6 +55,7 @@ plain_settings! {
     intro: u8 => min(2),
     auto_restart: bool,
     tour_seen: bool,
+    music_offered: bool,
     cap_size: u8 => min(2),
     cap_dark: bool,
     cap_show: u8 => min(2),

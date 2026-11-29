@@ -45,9 +45,11 @@ mod deck;
 mod device;
 #[cfg(target_os = "ios")]
 mod ios;
+mod lists;
 mod loops;
 mod metronome;
 mod mine;
+mod pickup;
 mod practice;
 #[cfg(any(target_os = "ios", windows))]
 mod pyrun;
@@ -176,7 +178,7 @@ pub(crate) struct Settings {
     pub keep: bool,
     /// Studio's screen colours (Cream, Gray, Blue, Amber)
     pub screen: u8,
-    /// MY TRACKS' list (0 Liked, 1 Saved, 2 Files, 3 Loops)
+    /// MY TRACKS' list (0 Liked, 1 Saved, 2 Files, 3 Loops, 4 Lists)
     pub mine_tab: u8,
     /// the song you had last, whole (a phone track isn't in your songs)
     pub last_song: Song,
@@ -360,6 +362,8 @@ pub(crate) struct App {
     /// asked for
     pub pending_loop: Option<(f32, f32)>,
     pub shot_asked: bool,
+    /// MY TRACKS > LISTS: your playlists from your computer (pickup.rs)
+    pub pick: pickup::Pickup,
 }
 
 impl App {
@@ -489,6 +493,7 @@ impl App {
             peaks: vec![0.0; 32],
             pending_loop: None,
             shot_asked: false,
+            pick: pickup::Pickup::load(),
             mt: metro::Metro { on: false, ..st.mt.clone() },
             mt_bpm: st.mt_bpm.clamp(20, 400),
             mt_add: 0.0,
@@ -1093,8 +1098,9 @@ impl App {
         self.apply_pending();
         self.save_in_background();
         self.rec_tick();
-        // the screen stays on while a song plays (a phone on the music stand)
-        let playing = self.cur.is_some() && !self.stopped && !self.paused;
+        // the screen stays on while a song plays (a phone on the music stand), and while songs come from the computer
+        // (a phone that locks stops the copy)
+        let playing = (self.cur.is_some() && !self.stopped && !self.paused) || self.pick.busy();
         if playing != self.awake {
             self.awake = playing;
             // (off the screen's thread: Android's own calls can take a moment)
@@ -1575,6 +1581,19 @@ impl App {
         }
         if let Some(n) = env("PHONE_NOTE") {
             self.note = n;
+        }
+        // (My Tracks > Lists: a code typed, PHONE_PICKUP=<code>; PHONE_PICKUP_COPY: the playlists copied once they're in;
+        // PHONE_LIST=<n>: that playlist open)
+        if let Some(code) = env("PHONE_PICKUP") {
+            self.view = 3;
+            self.mine_tab = 4;
+            self.pick.link(&code);
+            self.pick.auto_copy = env("PHONE_PICKUP_COPY").is_some();
+        }
+        if let Some(n) = env("PHONE_LIST").and_then(|n| n.parse().ok()) {
+            self.view = 3;
+            self.mine_tab = 4;
+            self.pick.open = Some(n);
         }
         // (an iPhone test copy, PHONE_JSTEST=<file.js>: yt-dlp's challenge script timed in the iPhone's JavaScriptCore,
         // then in the app's QuickJS, written to log.txt)

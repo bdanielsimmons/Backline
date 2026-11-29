@@ -50,6 +50,8 @@ mod crashes;
 mod chord_book;
 #[path = "data/chart.rs"]
 mod chart;
+#[path = "data/music_app.rs"]
+mod music_app;
 #[path = "data/genskin.rs"]
 mod genskin;
 #[path = "data/lines.rs"]
@@ -348,6 +350,8 @@ enum Msg {
     /// a playlist link being read: how far it's got; then what it found (or why not)
     PlaylistImportStep(String),
     PlaylistImported(Result<playlist_link::Imported, String>),
+    /// your playlists from Apple's Music app, brought in (or why not)
+    MusicImported(Result<Vec<music_app::Brought>, String>),
     /// one of your Tidal playlists renamed: (its id, the new name), or why not
     TidalListRenamed(String, String, Result<(), String>),
     /// a song is in that Tidal playlist already: (its id, its name, the song), to ask before adding it again
@@ -726,6 +730,8 @@ enum Action {
     PlaylistNewFrom(String, Vec<Track>, bool),
     /// read a playlist link from another app (Apple Music, Spotify), find its songs, then the New Playlist panel
     PlaylistImport(String),
+    /// bring in your playlists from Apple's Music app (a Mac)
+    MusicImport,
     /// open ADD TO PLAYLIST for a song, or a loop of it (from, to, the loop's name)
     PlaylistPicker(Track, Option<(f32, f32, String)>),
     /// copy songs from the other computer to this one (into your files)
@@ -1375,6 +1381,10 @@ app_state! {
     /// LISTS > PLAYLISTS: a playlist link pasted in, and whether one is being read
     pl_link: String,
     pl_importing: bool,
+    /// your playlists from Apple's Music app (a Mac): being brought in; offered once (the offer showing now)
+    music_importing: bool,
+    music_offered: bool,
+    music_offer: bool,
     pl_open: Option<usize>,
     /// what the queue was started from (a page's name, as a radio's), to name a playlist made of it
     queue_from: String,
@@ -2494,8 +2504,9 @@ impl App {
         if want && tidal_on {
             self.load_tidal_lists();
         }
-        // (and the songs your other computer may copy from this one)
+        // (and the songs your other computer may copy from this one, and the playlists your phone may)
         self.share_files();
+        self.share_lists();
     }
 
     /// Fetch your own Tidal playlists in the background (once; they're kept till something changes them).
@@ -3582,6 +3593,7 @@ impl eframe::App for App {
             self.menu_keep = macmenu::install(&self.tx, &self.ctx);
         }
         self.update_banner(ctx, &mut acts);
+        self.music_offer_bar(ctx, &mut acts);
         self.floating_modes(ctx, &mut acts);
         self.help_overlay(ctx, &mut acts);
         self.credits_overlay(ctx);

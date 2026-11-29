@@ -1,4 +1,5 @@
 //! MY TRACKS, as the desktop keeps yours: LIKED (the songs you've hearted, YouTube songs and the phone's own tracks),
+//! LISTS (your playlists from your computer: lists.rs),
 //! SAVED (your YouTube songs kept on the phone, playing with no connection), LOOPS (every song you've saved loops or
 //! bookmarks on: loops.rs) and FILES (the music files on the phone, folder by folder, from Android's own list). A
 //! filter for long lists; tap a song to practise it.
@@ -6,7 +7,7 @@
 use crate::*;
 
 /// The lists in the order shown, and each one's number (kept in Settings).
-const LISTS: [(&str, u8); 4] = [("Liked", 0), ("Saved", 1), ("Loops", 3), ("Files", 2)];
+const LISTS: [(&str, u8); 5] = [("Liked", 0), ("Lists", 4), ("Saved", 1), ("Loops", 3), ("Files", 2)];
 
 impl App {
     pub(crate) fn mine_ui(&mut self, ui: &mut egui::Ui) {
@@ -22,6 +23,10 @@ impl App {
         }
         if self.mine_tab == 3 {
             self.loops_ui(ui);
+            return;
+        }
+        if self.mine_tab == 4 {
+            self.lists_ui(ui);
             return;
         }
         // ---- the list picked
@@ -78,7 +83,7 @@ impl App {
 
     /// Songs as rows (only the rows in view are drawn: a phone can hold thousands); tap one to practise it, Previous
     /// and Next going through the same list.
-    fn song_rows(&mut self, ui: &mut egui::Ui, list: Vec<Song>, id: impl std::hash::Hash, save: bool) {
+    pub(crate) fn song_rows(&mut self, ui: &mut egui::Ui, list: Vec<Song>, id: impl std::hash::Hash, save: bool) {
         let cur = self.cur.as_ref().map(|c| c.vid.clone());
         let (mut tapped, mut hearted, mut saving) = (None, None, None);
         egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show_rows(ui, 46.0, list.len(), |ui, rows| {
