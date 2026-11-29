@@ -41,6 +41,8 @@ winit = "0.30"
 objc2 = "0.5.2"
 block2 = "0.5.1"
 objc2-foundation = { version = "0.2.2", features = ["NSString"] }
+# (the window library's view, asked how much room the clock and the home bar take)
+raw-window-handle = "0.6"
 # (YouTube's player code: the engine's bindings made when it builds, as on Android)
 rquickjs = { version = "0.9", features = ["bindgen"] }
 

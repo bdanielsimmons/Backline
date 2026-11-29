@@ -36,11 +36,11 @@ while [ "$(date +%s)" -lt "$END" ]; do
       xcrun simctl terminate "$DEV" $ID > /dev/null 2>&1
       xcrun simctl install "$DEV" "$APP"
       DATA=$(xcrun simctl get_app_container "$DEV" $ID data); export DATA
-      OWN="$DATA/Library/Application Support/Backline"; mkdir -p "$OWN"; touch "$OWN/MUTE"; export OWN
-      : > "$OWN/log.txt"
+      OWN="$DATA/Library/Application Support/Backline"; mkdir -p "$OWN" "$DATA/Documents"; touch "$OWN/MUTE"; LOG="$DATA/Documents/log.txt"; export OWN LOG
+      : > "$LOG"
       # (at most 15 minutes: macOS has no `timeout`, perl's alarm does it)
       perl -e 'alarm shift; exec @ARGV' 900 bash ios/dev.sh > "$OUT/dev.txt" 2>&1
-      cp "$OWN/log.txt" "$SH/log.txt" 2>/dev/null
+      cp "$LOG" "$SH/log.txt" 2>/dev/null
     else
       built=no
       grep -E "^error|^warning: unused" -A12 "$OUT/build.txt" | head -150 > "$OUT/errors.txt"

@@ -100,6 +100,8 @@ pub(crate) fn setup() {
     let _ = std::fs::create_dir_all(&own);
     let _ = std::fs::create_dir_all(documents());
     std::env::set_var("BACKLINE_HOME", &own);
+    // (the log in Backline's folder in the Files app, so it can be sent when something goes wrong)
+    std::env::set_var("BACKLINE_FILES", documents());
     // (a test copy: a file named MUTE beside the settings plays silently)
     if own.join("MUTE").exists() {
         crate::player::MUTED.store(true, Ordering::Relaxed);
@@ -355,21 +357,52 @@ fn ui_app() -> Option<Retained<AnyObject>> {
     unsafe { msg_send_id![class!(UIApplication), sharedApplication] }
 }
 
-/// The screen's size in its points (portrait), and the room the notch or island and the home bar take: (width,
-/// height, top, bottom). On the main thread.
-pub(crate) fn screen() -> Option<(f32, f32, f32, f32)> {
+/// The screen's size in its points (portrait). On the main thread.
+pub(crate) fn screen() -> Option<(f32, f32)> {
     unsafe {
         let scr: Option<Retained<AnyObject>> = msg_send_id![class!(UIScreen), mainScreen];
         let b: Rect = msg_send![&scr?, bounds];
-        let app = ui_app()?;
-        let wins: Option<Retained<AnyObject>> = msg_send_id![&app, windows];
-        let win: Option<Retained<AnyObject>> = msg_send_id![&wins?, firstObject];
-        let ins: Insets = match win {
-            Some(w) => msg_send![&w, safeAreaInsets],
-            None => Insets::default(),
-        };
-        Some((b.w as f32, b.h as f32, ins.top as f32, ins.bottom as f32))
+        Some((b.w as f32, b.h as f32))
     }
+}
+
+/// The room the clock and the notch or island take on top, and the home bar along the bottom (the screen's points):
+/// asked of the app's own view (the window library's), then its window, then the app's windows (a real iPhone can
+/// answer none of these where the simulator answers the last). With no answer, a screen as tall as a notched phone's
+/// gets the room an island phone needs, so nothing is ever drawn under the clock. On the main thread.
+pub(crate) fn insets(view: Option<*mut std::ffi::c_void>) -> (f32, f32) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let mut asked: Vec<(&str, f64, f64)> = Vec::new();
+    unsafe {
+        if let Some(v) = view.filter(|v| !v.is_null()) {
+            let v = &*(v as *const AnyObject);
+            let ins: Insets = msg_send![v, safeAreaInsets];
+            asked.push(("view", ins.top, ins.bottom));
+            let win: Option<Retained<AnyObject>> = msg_send_id![v, window];
+            if let Some(w) = win {
+                let ins: Insets = msg_send![&w, safeAreaInsets];
+                asked.push(("its window", ins.top, ins.bottom));
+            }
+        }
+        if let Some(app) = ui_app() {
+            let wins: Option<Retained<AnyObject>> = msg_send_id![&app, windows];
+            let win: Option<Retained<AnyObject>> = match wins {
+                Some(ws) => msg_send_id![&ws, firstObject],
+                None => None,
+            };
+            if let Some(w) = win {
+                let ins: Insets = msg_send![&w, safeAreaInsets];
+                asked.push(("app's window", ins.top, ins.bottom));
+            }
+        }
+    }
+    let got = asked.iter().filter(|a| a.1 > 0.0).map(|a| (a.1 as f32, a.2 as f32)).fold(None, |m: Option<(f32, f32)>, x| Some(m.map_or(x, |m| (m.0.max(x.0), m.1.max(x.1)))));
+    let tall = screen().is_some_and(|(_, h)| h >= 812.0);
+    let out = got.unwrap_or(if tall { (59.0, 34.0) } else { (20.0, 0.0) });
+    if !SAID.swap(true, Ordering::Relaxed) {
+        crate::api::log(&format!("screen {:?}: insets asked {:?}, using {:?}", screen(), asked, out));
+    }
+    out
 }
 
 /// The screen's scale (pixels to a point).

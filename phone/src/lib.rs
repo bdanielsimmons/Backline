@@ -1314,7 +1314,8 @@ fn phone_fonts() -> egui::FontDefinitions {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let _ = &frame;
         #[cfg(not(target_os = "android"))]
         self.pc_shot(ctx);
         // Backline's drawing is sized for a window about 414 points across: the phone is zoomed to that
@@ -1370,7 +1371,13 @@ impl eframe::App for App {
         #[allow(unused_mut)]
         let (mut top, mut bottom) = (34.0, 30.0);
         #[cfg(target_os = "ios")]
-        if let Some((w, _, t, b)) = ios::screen() {
+        if let Some((w, _)) = ios::screen() {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let view = frame.window_handle().ok().and_then(|h| match h.as_raw() {
+                RawWindowHandle::UiKit(u) => Some(u.ui_view.as_ptr()),
+                _ => None,
+            });
+            let (t, b) = ios::insets(view);
             let k = ctx.screen_rect().width() / w.max(1.0);
             top = t * k + 6.0;
             bottom = (b * k).max(8.0) + 2.0;
@@ -1399,7 +1406,7 @@ impl eframe::App for App {
     /// is kept clear below)
     #[cfg(target_os = "ios")]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some((w, h, _, _)) = ios::screen() {
+        if let Some((w, h)) = ios::screen() {
             let native = raw.viewports.get(&raw.viewport_id).and_then(|v| v.native_pixels_per_point).unwrap_or_else(ios::scale);
             let k = ios::scale() / (native * ctx.zoom_factor()).max(0.1);
             raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w * k, h * k)));
@@ -1428,8 +1435,8 @@ impl App {
             }
             Rect::from_min_max(low.min, Pos2::new(low.max.x, nr.min.y - 12.0))
         };
-        let name = ["Songs", "Practice", "Settings", "My Tracks"][self.view.min(3) as usize];
-        studio::frame(ui.painter(), low, name);
+        // (no title: the tabs along its top say which screen it is)
+        studio::frame(ui.painter(), low, "");
         // (the tabs in the order you go: find a song, your tracks, practise, settings)
         const ORDER: [u8; 4] = [0, 3, 1, 2];
         let tabs = [("Songs", self.view == 0, ""), ("My Tracks", self.view == 3, ""), ("Practice", self.view == 1, ""), ("Settings", self.view == 2, "")];

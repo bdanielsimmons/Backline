@@ -11,4 +11,4 @@ shot() {  # shot <name> <seconds> [VAR=value ...]: the app started with these se
 # now: YouTube's challenge script timed in the iPhone's JavaScriptCore
 python3 "$P/ios/jstest.py" "$OWN/jstest.js" "$APP/python/yt-dlp.zip"
 shot jstest 25 "SIMCTL_CHILD_PHONE_JSTEST=$OWN/jstest.js"
-grep "JS test" "$OWN/log.txt" | cut -c1-1500
+grep "JS test" "$LOG" | cut -c1-1500

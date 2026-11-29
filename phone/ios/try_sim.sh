@@ -51,7 +51,7 @@ shot 8-jstest 150 "SIMCTL_CHILD_PHONE_JSTEST=$OWN/jstest.js"
 # (the fonts an iPhone has, for names in other scripts)
 find /Library/Developer/CoreSimulator -path "*RuntimeRoot/System/Library/Fonts*" \( -name "*.ttc" -o -name "*.ttf" -o -name "*.otf" \) 2>/dev/null | sed 's#.*RuntimeRoot##' | sort -u > "$SH/fonts.txt"
 ls -laR "$OWN/yt-dlp" "$OWN/yt" >> "$SH/files.txt" 2>&1
-cp "$OWN/log.txt" "$SH/log.txt" 2>/dev/null || echo "(no log)" > "$SH/log.txt"
+cp "$DATA/Documents/log.txt" "$SH/log.txt" 2>/dev/null || cp "$OWN/log.txt" "$SH/log.txt" 2>/dev/null || echo "(no log)" > "$SH/log.txt"
 ls -la "$DATA/Documents" "$OWN" > "$SH/files.txt" 2>&1
 cp ~/Library/Logs/DiagnosticReports/*ackline* "$SH/" 2>/dev/null || true
 cp ~/Library/Logs/DiagnosticReports/ios* "$SH/" 2>/dev/null || true
