@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Backline for iPhone: the phone app's YouTube songs and practice tools, on the download page
 - Backline for Android phones: YouTube songs into the practice tools, on the download page
 - Hardware's Now Playing as a reel-to-reel tape deck
 - Studio style: every part a screen in a black body, LCD time, the song in dot type, lyrics and visuals on the screen
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Progression Lab: grip a chord move, tap its timing with a count-off, and see it written out
 - Export a loop as full, no vocals and no vocals/bass/drums, or each stem on its own, with one save window
 - Updates come over Sync from your other computer
-- One Skins page: every Backline look shown as its player, Winamp skins a switch away; Greyscale and 15 more looks
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
