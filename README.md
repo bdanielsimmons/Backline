@@ -18,6 +18,8 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Your playlists on your phone: MY TRACKS > LISTS copies them from Backline on your computer over Wi-Fi
+- Playlists from Apple's Music app on a Mac: LIBRARY > PLAYLISTS > FROM MUSIC
 - Backline for iPhone: the phone app's YouTube songs and practice tools, on the download page
 - Backline for Android phones: YouTube songs into the practice tools, on the download page
 - Hardware's Now Playing as a reel-to-reel tape deck
@@ -26,8 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - NOTES ON THE NECK in Ear Training: learn the note names on the fretboard, one string's landmarks at a time
 - Paste an Apple Music or Spotify playlist link and it becomes a Backline playlist, found on Tidal or YouTube
 - Progression Lab: grip a chord move, tap its timing with a count-off, and see it written out
-- Export a loop as full, no vocals and no vocals/bass/drums, or each stem on its own, with one save window
-- Updates come over Sync from your other computer
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
