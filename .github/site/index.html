@@ -48,6 +48,13 @@ section{scroll-margin-top:16px}
 .key .me{position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:var(--acc);color:#0b1a26;font:10px/16px var(--px);padding:0 6px;white-space:nowrap}
 .key.mine{box-shadow:inset 1px 1px 0 #7b7e84,0 0 0 2px var(--acc)}
 .key.soon{opacity:.45;cursor:default}
+.key{appearance:none;width:100%;font-size:inherit}
+.key[aria-pressed="true"]{background:linear-gradient(#24425f,#1b3248);box-shadow:inset 1px 1px 0 #000}
+.dl{display:inline-flex;align-items:center;gap:10px;margin:0 0 12px;padding:11px 18px;background:linear-gradient(#3a7db5,#22557f);border:1px solid #0d0d0e;box-shadow:inset 1px 1px 0 #6aa6d6;color:#fff;font:13px var(--px);letter-spacing:.06em;text-decoration:none;cursor:pointer}
+.dl:hover{background:linear-gradient(#4589c2,#285f8c)}
+.dl:active{background:linear-gradient(#1d4a70,#2b6898);box-shadow:inset 1px 1px 0 #000}
+.dl:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.dl .sz{font:12px var(--body);color:#d6e6f3}
 .how{margin:0 14px 14px;padding:14px 16px;background:var(--panel);box-shadow:inset 1px 1px 0 #000,inset -1px -1px 0 #4a4d52}
 .how-h{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .how-h .lbl{font:11px var(--px);color:var(--ink2);margin-right:6px;letter-spacing:.06em}
@@ -59,7 +66,7 @@ section{scroll-margin-top:16px}
 .how b{color:var(--lit);font-weight:600}
 .how a{color:var(--acc)}
 .how .small{margin:10px 0 0;color:var(--ink2);font-size:13px}
-.how-h + .small{margin-top:0}
+.how-h + .small, .dl + .small{margin-top:0}
 .how .small + ol{margin-top:6px}
 .getfoot{display:flex;justify-content:space-between;gap:10px;padding:0 14px 10px;font:10px var(--px);color:var(--ink2)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:22px;padding-block:30px 0}
@@ -173,10 +180,14 @@ const DEV = [
 ];
 const me = BL.device();
 let shown = (DEV.find((d) => d.os === me && d.f) || DEV.find((d) => d.f) || DEV[0]).os;
+// (a key picks the device and shows its steps; the download is its own button in them)
 DEV.forEach((d) => {
-  const k = document.createElement(d.f ? 'a' : 'div');
+  const k = document.createElement('button');
+  k.type = 'button';
   k.className = 'key' + (d.os === me ? ' mine' : '') + (d.f ? '' : ' soon');
-  if (d.f) { k.href = d.f.href; k.addEventListener('click', () => { shown = d.os; how(); }); }
+  k.dataset.os = d.os;
+  if (d.f) k.addEventListener('click', () => { shown = d.os; how(); });
+  else k.disabled = true;
   k.innerHTML = '<span class="os"></span><span class="sub"></span>';
   k.querySelector('.os').textContent = d.os;
   k.querySelector('.sub').textContent = d.f ? d.what + ' · ' + d.f.size : 'Coming soon';
@@ -185,9 +196,9 @@ DEV.forEach((d) => {
 });
 function how() {
   const d = DEV.find((x) => x.os === shown);
-  const tabs = DEV.filter((x) => x.f).map((x) => `<button class="tab" type="button" role="tab" aria-selected="${x.os === shown}" data-os="${x.os}">${x.os.toUpperCase()}</button>`).join('');
-  $('how').innerHTML = `<div class="how-h" role="tablist"><span class="lbl">HOW TO INSTALL</span>${tabs}</div>` + (d && d.f ? d.steps(d.f) : '<p class="small">Coming soon.</p>');
-  $('how').querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => { shown = t.dataset.os; how(); }));
+  $('keys').querySelectorAll('.key').forEach((k) => k.setAttribute('aria-pressed', String(k.dataset.os === shown)));
+  const get = d && d.f ? `<a class="dl" href="${esc(d.f.href)}">DOWNLOAD FOR ${d.os.toUpperCase()} <span class="sz">${d.f.size}</span></a>` : '';
+  $('how').innerHTML = `<div class="how-h"><span class="lbl">HOW TO INSTALL ON ${(d ? d.os : '').toUpperCase()}</span></div>` + get + (d && d.f ? d.steps(d.f) : '<p class="small">Coming soon.</p>');
   $('getnote').textContent = shown === 'Android' || shown === 'iPhone' ? 'DOWNLOAD IT AGAIN TO UPDATE' : 'THE COMPUTER APP UPDATES ITSELF';
 }
 how();
