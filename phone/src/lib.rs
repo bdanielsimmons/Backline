@@ -58,6 +58,7 @@ pub mod qjs;
 mod settings;
 mod songs;
 mod takes;
+mod welcome;
 mod yt;
 mod ytdlp;
 
@@ -195,11 +196,13 @@ pub(crate) struct Settings {
     pub repeat: u8,
     /// TEXT SIZE (0 Normal, 1 Large, 2 Largest): everything drawn bigger
     pub text_size: u8,
+    /// the welcome seen (GOT IT)
+    pub welcomed: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0, text_size: 0 }
+        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0, text_size: 0, welcomed: false }
     }
 }
 
@@ -276,6 +279,10 @@ pub(crate) struct App {
     pub focused: bool,
     /// the song asked about before it's removed
     pub del_ask: Option<String>,
+    /// YOUR SONGS being tidied (EDIT): each row's remove key shows
+    pub songs_edit: bool,
+    /// the welcome seen (it shows until GOT IT, or a tab tapped)
+    pub welcomed: bool,
     pub thumbs: HashMap<String, egui::TextureHandle>,
     /// the pictures as PNG (for the phone's media controls), and what they were last told (the song, playing, its
     /// speed, with a cover; where it was, when)
@@ -452,6 +459,8 @@ impl App {
             clip_check: 2,
             focused: true,
             del_ask: None,
+            songs_edit: false,
+            welcomed: st.welcomed,
             thumbs: HashMap::new(),
             thumb_png: HashMap::new(),
             sess_sig: Default::default(),
@@ -579,6 +588,7 @@ impl App {
                 shuffle: self.shuffle,
                 repeat: self.repeat,
                 text_size: self.text_size,
+                welcomed: self.welcomed,
             },
         );
     }
@@ -1444,6 +1454,11 @@ impl App {
         let bar = Rect::from_min_max(Pos2::new(r.min.x - 2.0, r.max.y - 50.0), Pos2::new(r.max.x + 2.0, r.max.y));
         self.tab_bar(ui, bar);
         let r = Rect::from_min_max(r.min, Pos2::new(r.max.x, bar.min.y - 10.0));
+        // (the welcome, once, over everything above the tabs)
+        if !self.welcomed {
+            self.welcome_ui(ui, r);
+            return;
+        }
         let top = if self.view == 4 {
             r.min.y
         } else {
@@ -1517,7 +1532,12 @@ impl App {
             }
             studio::px(&p, Pos2::new(tr.center().x, tr.max.y - 11.0), egui::Align2::CENTER_CENTER, &name, size, fg);
             if resp.clicked() {
-                if on {
+                // (a tab tapped: the welcome is put away, as GOT IT does)
+                if !self.welcomed {
+                    self.welcomed = true;
+                    self.view = v;
+                    self.save_settings();
+                } else if on {
                     self.close_sub();
                 } else {
                     self.show(v);
@@ -1557,6 +1577,10 @@ impl App {
                 }
             }
             1 if self.mt_open => self.mt_open = false,
+            0 if self.songs_edit => {
+                self.songs_edit = false;
+                self.del_ask = None;
+            }
             0 if !self.results.is_empty() => {
                 self.results.clear();
                 self.query.clear();
@@ -1569,6 +1593,11 @@ impl App {
     /// Back a step: a question asked is taken back, what's open closes, then the screen you came from, then Songs.
     /// Returns false on Songs with nothing open (the app goes behind the others then, as Back does).
     pub(crate) fn back(&mut self) -> bool {
+        if !self.welcomed {
+            self.welcomed = true;
+            self.save_settings();
+            return true;
+        }
         let asked = self.del_ask.is_some() || self.ask_clear || self.pick.del_ask || self.clip_offer.is_some();
         self.del_ask = None;
         self.ask_clear = false;
@@ -1749,6 +1778,13 @@ pub fn run_pc() {
 impl App {
     fn pc_hooks(&mut self) {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        // (a picture of a screen skips the welcome, unless PHONE_WELCOME asks for it)
+        if env("PHONE_VIEW").is_some() && env("PHONE_WELCOME").is_none() {
+            self.welcomed = true;
+        }
+        if env("PHONE_WELCOME").is_some() {
+            self.welcomed = false;
+        }
         if let Some(v) = env("PHONE_VIEW") {
             self.view = match v.as_str() {
                 "practice" => 1,

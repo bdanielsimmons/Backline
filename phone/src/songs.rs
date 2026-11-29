@@ -97,6 +97,12 @@ impl App {
             // ---- your songs (and the way to the music already on the phone)
             ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
+                // (EDIT shows a remove key on each song; DONE puts them away: none on the rows otherwise, nothing
+                // to tap by mistake)
+                if !self.songs.is_empty() && retro_btn(ui, if self.songs_edit { "DONE" } else { "EDIT" }, self.songs_edit).clicked() {
+                    self.songs_edit = !self.songs_edit;
+                    self.del_ask = None;
+                }
                 if retro_btn(ui, "MY FILES", false).clicked() {
                     self.show(3);
                     self.mine_tab = 2;
@@ -125,7 +131,8 @@ impl App {
             let cur = self.cur.as_ref().map(|c| c.vid.clone());
             for s in list {
                 let asked = self.del_ask.as_deref() == Some(s.vid.as_str());
-                let hit = self.song_row(ui, &s, cur.as_deref() == Some(s.vid.as_str()), if asked { "ASK" } else { "X" }, true, true);
+                let side = if !self.songs_edit { "" } else if asked { "ASK" } else { "X" };
+                let hit = self.song_row(ui, &s, cur.as_deref() == Some(s.vid.as_str()), side, !self.songs_edit, !self.songs_edit);
                 let (tap, x) = (hit.tap, hit.side);
                 if hit.heart {
                     self.toggle_like(&s);
