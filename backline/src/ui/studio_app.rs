@@ -630,7 +630,7 @@ impl App {
         }
         ui.separator();
         crate::sub_menu(ui, "Bands Across", |ui| {
-            for n in [48usize, 96, 160, 240] {
+            for n in [48usize, 96, 160, 200] {
                 if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_n == n), n)) {
                     self.studio_terr_n = n;
                     self.studio_terr.clear();
@@ -640,7 +640,7 @@ impl App {
             }
         });
         crate::sub_menu(ui, "Rows Deep", |ui| {
-            for n in [64usize, 96, 160, 240] {
+            for n in [64usize, 96, 160, 200] {
                 if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_rows == n), n)) {
                     self.studio_terr_rows = n;
                     self.studio_terr.clear();
@@ -659,8 +659,8 @@ impl App {
         // (many rows close together, each sliding back a little every frame, and many points across: the wave smooth
         // and moving gently, the owner's ask)
         // (straight from the analysis, as fine as it's asked for here, not through the visualizer's bar count)
-        let n_rows: usize = self.studio_terr_rows.clamp(16, 240);
-        let n_cols: usize = self.studio_terr_n.clamp(16, 256);
+        let n_rows: usize = self.studio_terr_rows.clamp(16, 200);
+        let n_cols: usize = self.studio_terr_n.clamp(16, 200);
         // (a new row every 30 ms: the rows close together, a few seconds deep)
         const EVERY: f64 = 0.03;
         let k = self.viz[1].gain / self.viz[0].gain.max(self.viz[1].gain);
@@ -790,37 +790,60 @@ impl App {
         let cp = p.with_clip_rect(r);
         let rows = &self.studio_terr;
         let below = r.height() * 1.5;
-        let mut prev: Option<Vec<Pos2>> = None;
+        // (everything in one mesh, back to front: each row's ground, its line, the lines running back; plain strips,
+        // not the painter's smoothed lines, which cost far more to make every frame)
+        let feather = 1.0 / p.ctx().pixels_per_point().max(0.1);
+        let mut m = egui::Mesh::default();
+        // (each row's point by column, for the lines running back from the row in front)
+        let mut prev: Vec<Option<Pos2>> = vec![None; cols.len()];
         for j in (0..rows.len()).rev() {
             let d = j as f32 + frac;
             if d > (n_rows - 1) as f32 {
                 continue;
             }
             let row = &rows[j];
-            let flats: Vec<Pos2> = cols.iter().map(|&(u, s)| flat(u, d, height(u, d, row.get(s).copied().unwrap_or(0.0)))).collect();
+            // (far rows are narrow on the screen: every 2nd point in the back half, every 4th far back; always the
+            // ends, and every 8th from the land's own edge, where the lines run back)
+            let z = 1.0 - d / (n_rows - 1) as f32;
+            let step = if z < 0.2 { 4 } else if z < 0.5 { 2 } else { 1 };
+            let last = cols.len() - 1;
+            let idx: Vec<usize> = (0..cols.len()).filter(|&i| i == 0 || i == last || (i as i32 - ext).rem_euclid(step) == 0).collect();
+            let flats: Vec<Pos2> = idx
+                .iter()
+                .map(|&i| {
+                    let (u, s) = cols[i];
+                    flat(u, d, height(u, d, row.get(s).copied().unwrap_or(0.0)))
+                })
+                .collect();
             let pts: Vec<Pos2> = flats.iter().map(|q| rot(*q, sn)).collect();
-            // (the ground under the line, in the glass's colour, hides the rows behind)
-            let mut m = egui::Mesh::default();
-            for (q, f) in pts.iter().zip(&flats) {
+            // (the ground under the line, in the glass's colour, hides the rows behind: down to a little under the
+            // row in front, which hides the rest; the front row to the foot)
+            let base = m.vertices.len() as u32;
+            for (k, q) in pts.iter().enumerate() {
                 m.colored_vertex(*q, scr());
-                m.colored_vertex(rot(Pos2::new(f.x, f.y + below), sn), scr());
+                let foot = if j == 0 { Pos2::new(flats[k].x, flats[k].y + below) } else { flat(cols[idx[k]].0, d - 1.0, -0.3) };
+                m.colored_vertex(rot(Pos2::new(foot.x, foot.y.max(flats[k].y)), sn), scr());
             }
-            for i in 0..pts.len() - 1 {
-                let a = (2 * i) as u32;
+            for i in 0..pts.len() as u32 - 1 {
+                let a = base + 2 * i;
                 m.add_triangle(a, a + 2, a + 1);
                 m.add_triangle(a + 1, a + 2, a + 3);
             }
-            cp.add(m);
             let near = 1.0 - d / n_rows as f32;
-            cp.add(egui::Shape::line(pts.clone(), Stroke::new(0.5 + 1.3 * near, ink().gamma_multiply(0.45 + 0.55 * near))));
+            soft_line(&mut m, &pts, 0.5 + 1.3 * near, ink().gamma_multiply(0.45 + 0.55 * near), feather);
             // (the lines running back, to the row behind, every eighth point)
-            if let Some(back) = &prev {
-                for i in (0..pts.len()).filter(|i| (*i as i32 - ext).rem_euclid(8) == 0) {
-                    cp.line_segment([pts[i], back[i]], Stroke::new(0.5_f32, ink().gamma_multiply(0.45)));
+            let mut here: Vec<Option<Pos2>> = vec![None; cols.len()];
+            for (k, &i) in idx.iter().enumerate() {
+                here[i] = Some(pts[k]);
+                if (i as i32 - ext).rem_euclid(8) == 0 {
+                    if let Some(b) = prev[i] {
+                        soft_line(&mut m, &[pts[k], b], 0.5, ink().gamma_multiply(0.45), feather);
+                    }
                 }
             }
-            prev = Some(pts);
+            prev = here;
         }
+        cp.add(m);
         // (at most 60 frames a second: smooth, without drawing flat out; paused or playing, it keeps moving)
         p.ctx().request_repaint_after(std::time::Duration::from_millis(16));
     }
@@ -1046,5 +1069,52 @@ mod tests {
         // (light ink on dark glass: white is all ink, black none, so the picture isn't a negative)
         assert_eq!(inked(&dither(&grey(255), ink, 32, true)), 1.0);
         assert_eq!(inked(&dither(&grey(0), ink, 32, true)), 0.0);
+    }
+}
+
+/// A line through `pts`, `w` wide, into `m` as the painter draws one, smoothed over a pixel (`f`, in points) on each
+/// side: a line thinner than that, a pixel wide and fainter. A plain strip of triangles, far cheaper to make every
+/// frame than the painter's own lines.
+fn soft_line(m: &mut egui::Mesh, pts: &[Pos2], w: f32, col: Color32, f: f32) {
+    if pts.len() < 2 {
+        return;
+    }
+    let (inner, outer, col) = if w <= f { (0.0, f, col.gamma_multiply(w / f)) } else { (0.5 * (w - f), 0.5 * (w + f), col) };
+    let base = m.vertices.len() as u32;
+    let last = pts.len() - 1;
+    // (each corner's push the two segments' own across-directions met, lengthened so a steep segment keeps its width,
+    // at most four times: the painter's mitred joins)
+    let seg = |i: usize| {
+        let d = (pts[i + 1] - pts[i]).normalized();
+        Vec2::new(-d.y, d.x)
+    };
+    for i in 0..pts.len() {
+        let n = if i == 0 {
+            seg(0)
+        } else if i == last {
+            seg(last - 1)
+        } else {
+            let (a, b) = (seg(i - 1), seg(i));
+            let mid = a + b;
+            let len = mid.length();
+            if len < 1e-3 {
+                a
+            } else {
+                let mid = mid / len;
+                mid / mid.dot(a).max(0.25)
+            }
+        };
+        m.colored_vertex(pts[i] + n * outer, Color32::TRANSPARENT);
+        m.colored_vertex(pts[i] + n * inner, col);
+        m.colored_vertex(pts[i] - n * inner, col);
+        m.colored_vertex(pts[i] - n * outer, Color32::TRANSPARENT);
+    }
+    for i in 0..last as u32 {
+        let a = base + 4 * i;
+        let b = a + 4;
+        for k in 0..3 {
+            m.add_triangle(a + k, a + k + 1, b + k);
+            m.add_triangle(a + k + 1, b + k + 1, b + k);
+        }
     }
 }

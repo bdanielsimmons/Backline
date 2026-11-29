@@ -3052,7 +3052,7 @@ impl App {
         };
         // analysed once at the finer of the two bar counts and the higher sensitivity; each view reshapes it
         let terrain = crate::studio::on() && self.art_view && self.studio_np == 5 && self.studio_vis == 2;
-        let nb = self.viz[0].n.max(self.viz[1].n).clamp(8, 96).max(if terrain { self.studio_terr_n.clamp(16, 256) } else { 0 });
+        let nb = self.viz[0].n.max(self.viz[1].n).clamp(8, 96).max(if terrain { self.studio_terr_n.clamp(16, 200) } else { 0 });
         let gain = self.viz[0].gain.max(self.viz[1].gain);
         analyse(&mut self.bands, &mut self.peaks, &mut self.viz_wave, &samples, rate, nb, gain, dt);
     }

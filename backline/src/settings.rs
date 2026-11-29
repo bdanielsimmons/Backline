@@ -243,8 +243,9 @@ impl App {
         if let (Some(b), Some(a)) = (rgb(&st["ambient_look"][0]), rgb(&st["ambient_look"][1])) {
             app.ambient = skin::CustomLook { background: b, accent: a, display: None, text: None };
         }
-        app.studio_terr_n = st["studio_terr_n"].as_u64().map_or(160, |v| v.clamp(16, 256) as usize);
-        app.studio_terr_rows = st["studio_terr_rows2"].as_u64().map_or(160, |v| v.clamp(16, 240) as usize);
+        // (at most 200 each way: 240 asked too much of a laptop; a 240 kept from before comes back as 200)
+        app.studio_terr_n = st["studio_terr_n"].as_u64().map_or(160, |v| v.clamp(16, 200) as usize);
+        app.studio_terr_rows = st["studio_terr_rows2"].as_u64().map_or(160, |v| v.clamp(16, 200) as usize);
         // (the Chord Book always starts back in the main window: a restart puts a popped-out one back in)
         if let Some(a) = st["cb_pop_rect"].as_array().filter(|a| a.len() == 4) {
             let v: Vec<f32> = a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
