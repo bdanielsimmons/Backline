@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Phone app made comfier: tabs along the bottom, a Now Playing tab with big keys, Back button, text size
 - Your playlists on your phone: MY TRACKS > LISTS copies them from Backline on your computer over Wi-Fi
 - Playlists from Apple's Music app on a Mac: LIBRARY > PLAYLISTS > FROM MUSIC
 - Backline for iPhone: the phone app's YouTube songs and practice tools, on the download page
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Styles: pick Streaming, Ambient Color or Hardware on the Skins page, each with its own colors
 - NOTES ON THE NECK in Ear Training: learn the note names on the fretboard, one string's landmarks at a time
 - Paste an Apple Music or Spotify playlist link and it becomes a Backline playlist, found on Tidal or YouTube
-- Progression Lab: grip a chord move, tap its timing with a count-off, and see it written out
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
