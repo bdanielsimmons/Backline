@@ -83,14 +83,14 @@ impl App {
                     }
                     let chosen = self.pick.chosen.clone().unwrap_or_default();
                     crate::mine::hint(ui, "Pick the playlists to put on this phone. Nothing is copied until you press COPY TO PHONE.");
-                    // each of the computer's playlists: how many songs, and how much room its files take
+                    // each of the computer's playlists: its name, how many songs, and how much room they take
                     let mut flip = None;
                     for l in there.iter() {
                         let n = l.songs.len();
                         let size = self.pick.new_bytes(std::iter::once(l));
                         let room = if size > 0 { format!(" · {}", fmt_size(size)) } else { String::new() };
-                        let label = format!("{} · {} {}{}", l.name, n, if n == 1 { "song" } else { "songs" }, room);
-                        if check_box(ui, &label, chosen.contains(&l.name)).clicked() {
+                        let sub = format!("{} {}{}", n, if n == 1 { "song" } else { "songs" }, room);
+                        if pick_row(ui, &l.name, &sub, chosen.contains(&l.name)).clicked() {
                             flip = Some(l.name.clone());
                         }
                     }
@@ -100,10 +100,10 @@ impl App {
                         }
                     }
                     let chosen = self.pick.chosen.clone().unwrap_or_default();
-                    // the songs that are files on the computer: copied (they play with no connection) or found on
+                    // the songs: copied, Tidal and YouTube ones too (they play with no connection), or found on
                     // YouTube by name (almost no room)
                     ui.add_space(4.0);
-                    label(ui, "SONG FILES ON THE COMPUTER", 0.0);
+                    label(ui, "THE SONGS", 0.0);
                     if let Some(i) = segments(ui, &["Copy Them", "Use YouTube"], self.pick.comp.youtube_only as usize) {
                         self.pick.comp.youtube_only = i == 1;
                         save_json("computer.json", &self.pick.comp);
@@ -113,7 +113,7 @@ impl App {
                         if self.pick.comp.youtube_only {
                             "Each song is found on YouTube by its name: almost no room on the phone, but it needs a connection to play."
                         } else {
-                            "The files are copied to the phone: they play with no connection, and take room."
+                            "The songs are copied to the phone, Tidal and YouTube ones too: they play with no connection, and take room. A song the computer hasn't saved, it gets first."
                         },
                     );
                     // what's picked, how much it takes, and the room the phone has (too much: COPY waits)
@@ -214,6 +214,27 @@ impl App {
 }
 
 /// A playlist as a row: its name, and a dim line under it. True when tapped.
+/// One of the computer's playlists to pick: a box, its name, and under it its songs and the room they take (each
+/// cut to fit: never past the screen's edge).
+fn pick_row(ui: &mut egui::Ui, name: &str, sub: &str, on: bool) -> egui::Response {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 42.0), Sense::click());
+    let p = ui.painter();
+    if resp.is_pointer_button_down_on() {
+        p.rect_filled(r, 0.0, pal().row_alt);
+    }
+    let b = Rect::from_center_size(Pos2::new(r.min.x + 11.0, r.center().y), Vec2::splat(16.0));
+    inset(p, b, pal().display);
+    if on {
+        pixmap(p, Pos2::new(b.min.x + 3.0, b.min.y + 4.0), 2.0, &CHECK[..], pal().ink);
+    }
+    let tx = r.min.x + 30.0;
+    let tw = r.max.x - tx - 4.0;
+    ptext(p, Pos2::new(tx, r.min.y + 13.0), Align::Min, &fit(name, 1.35, tw), 1.35, pal().ink);
+    ptext(p, Pos2::new(tx, r.min.y + 31.0), Align::Min, &fit(sub, 1.1, tw), 1.1, pal().dim);
+    resp
+}
+
 fn list_row(ui: &mut egui::Ui, name: &str, sub: &str, id: impl std::hash::Hash) -> bool {
     let w = ui.available_width();
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 46.0), Sense::click());

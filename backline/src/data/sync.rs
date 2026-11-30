@@ -32,8 +32,9 @@
 //! A phone (Backline's phone app) links with the same code (`Wire::PhoneJoin`: it gets a key of its own, kept in
 //! `Saved::phones`; the computer stays free to link with another computer) and then asks, over a call proven the same
 //! way (`Wire::PhoneHello`), for the playlists here (`share_lists`: each song a file here it may copy, a YouTube
-//! video, or one to look for on YouTube by name: a Tidal song's audio never goes) and the files in them. Nothing goes
-//! the other way.
+//! video, or one to look for on YouTube by name) and the files in them. A Tidal or YouTube song not here yet is got
+//! here first, as the app plays it, and sent the same way (`Wire::Fetch`); only when it can't be does the phone look
+//! for it on YouTube. Nothing goes the other way.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -72,6 +73,8 @@ const LIB: &str = "library/";
 /// other's announcements), and how long a step over the network may take.
 const HEARTBEAT: Duration = Duration::from_secs(60);
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a phone waiting for a song being got here is told to wait on (well inside its patience).
+const WAIT_EVERY: Duration = if cfg!(test) { Duration::from_millis(150) } else { Duration::from_secs(4) };
 /// How long a typed code waits for the other computer.
 const LINK_WAIT: Duration = Duration::from_secs(60);
 /// The most one message may carry.
@@ -120,9 +123,16 @@ pub(crate) struct PhoneSong {
     pub title: String,
     pub artist: String,
     pub dur: f32,
-    /// a file's size in bytes (filled in as it's listed)
+    /// a file's size in bytes (filled in as it's listed); a song this computer gets first, about how big
     pub size: u64,
+    /// a Tidal or YouTube song (its number in the library): the phone may ask for it (`Fetch`), and this computer
+    /// gets it if it isn't here (0: none; an older phone goes by `kind` alone)
+    pub id: i64,
 }
+
+/// How a song not on this computer is got for a phone (a Tidal song, or a YouTube one: its video): its audio, as the
+/// app plays it.
+pub(crate) type Fetcher = Arc<dyn Fn(i64, Option<String>) -> Result<Vec<u8>, String> + Send + Sync>;
 
 /// The linked computer.
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -335,11 +345,20 @@ pub(crate) fn view() -> View {
     v
 }
 
-/// The playlists a linked phone may copy (the app's, kept up to date by it).
-pub(crate) fn share_lists(lists: Vec<PhoneList>) {
+/// The playlists a linked phone may copy (the app's, kept up to date by it), and how their Tidal and YouTube songs
+/// not on this computer are got for it.
+pub(crate) fn share_lists(lists: Vec<PhoneList>, fetch: Fetcher) {
     if let Some(e) = engine() {
         *lock(&e.lists) = lists;
+        *lock(&e.fetch) = Some(fetch);
     }
+}
+
+/// About how big a song not on this computer comes, by its length: Tidal's 320k AAC, YouTube's 128k (an m4a's
+/// wrapping too).
+fn about_size(kind: &str, dur: f32) -> u64 {
+    let per_sec = if kind == "yt" { 16_400.0 } else { 40_500.0 };
+    (dur.max(0.0) * per_sec) as u64
 }
 
 /// Unlink every phone (each types the code again to copy from here).
@@ -514,8 +533,9 @@ struct Engine {
     wake: (Mutex<Wake>, Condvar),
     /// the song files this computer lets the linked one copy
     shared: Mutex<Vec<Shared>>,
-    /// the playlists linked phones may copy
+    /// the playlists linked phones may copy, and how their songs that aren't here are got
     lists: Mutex<Vec<PhoneList>>,
+    fetch: Mutex<Option<Fetcher>>,
 }
 
 impl Engine {
@@ -545,6 +565,7 @@ impl Engine {
             wake: (Mutex::new(Wake::default()), Condvar::new()),
             shared: Mutex::new(Vec::new()),
             lists: Mutex::new(Vec::new()),
+            fetch: Mutex::new(None),
         }
     }
 
@@ -1231,7 +1252,8 @@ impl Engine {
         }
     }
 
-    /// The playlists for a phone: each file's size, and a file gone from here looked for by name instead.
+    /// The playlists for a phone: each file's size, and a file gone from here looked for by name instead (a Tidal or
+    /// YouTube song, got here first: about how big it comes).
     fn phone_lists(&self) -> Vec<PhoneList> {
         let mut lists = lock(&self.lists).clone();
         for s in lists.iter_mut().flat_map(|l| l.songs.iter_mut()) {
@@ -1241,8 +1263,43 @@ impl Engine {
                     _ => s.kind = "find".to_string(),
                 }
             }
+            if s.kind != "file" && s.id != 0 && s.size == 0 {
+                s.size = about_size(&s.kind, s.dur);
+            }
         }
         lists
+    }
+
+    /// A Tidal or YouTube song in a playlist here, for a phone: got (from this computer's copy, else downloaded as the
+    /// app plays it), the phone told to wait while it comes (it may take a minute), then sent as a file.
+    fn fetch_for_phone(&self, c: &mut Conn, id: i64) -> Result<(), String> {
+        let song = lock(&self.lists).iter().flat_map(|l| l.songs.iter()).find(|s| id != 0 && s.id == id).cloned();
+        let fetch = lock(&self.fetch).clone();
+        let (Some(song), Some(fetch)) = (song, fetch) else {
+            return c.send(&Wire::No { why: format!("That song isn't in a playlist on {}", self.name) });
+        };
+        let vid = (song.kind == "yt").then(|| song.src.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(fetch(id, vid));
+        });
+        let got = loop {
+            match rx.recv_timeout(WAIT_EVERY) {
+                Ok(r) => break r,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => c.send(&Wire::Wait)?,
+                Err(_) => break Err("it stopped".to_string()),
+            }
+        };
+        match got {
+            Ok(b) => {
+                log(&format!("phone: sent '{}' ({} bytes)", song.title, b.len()));
+                send_from(c, &mut b.as_slice(), b.len() as u64)
+            }
+            Err(e) => {
+                log(&format!("phone: couldn't get '{}': {}", song.title, e));
+                c.send(&Wire::No { why: format!("{} couldn't get it: {}", self.name, e) })
+            }
+        }
     }
 
     /// A linked phone's call: the playlists here, then the files in them, one by one.
@@ -1280,6 +1337,7 @@ impl Engine {
                         Err(e) => c.send(&Wire::No { why: format!("{} can't open it: {}", self.name, e) })?,
                     }
                 }
+                Wire::Fetch { id } => self.fetch_for_phone(&mut c, id)?,
                 _ => return Err("an unexpected message".to_string()),
             }
         }
@@ -1765,6 +1823,11 @@ fn now_s() -> u64 {
 /// A file over a call: its size, its bytes, then their signature (the other side checks it as they come).
 fn send_file(c: &mut Conn, f: &mut std::fs::File) -> Result<(), String> {
     let size = f.metadata().map_err(|e| e.to_string())?.len();
+    send_from(c, f, size)
+}
+
+/// `size` bytes from `f`, sent as a file is (File, its bytes, Sum).
+fn send_from(c: &mut Conn, f: &mut impl Read, size: u64) -> Result<(), String> {
     c.send(&Wire::File { size })?;
     let mut h = file_hasher(c.key.unwrap_or_default(), size);
     let mut buf = vec![0u8; 256 << 10];
@@ -1832,6 +1895,10 @@ enum Wire {
     PhoneHello { id: u64, nonce: u64 },
     Lists,
     ListsAre { name: String, lists: Vec<PhoneList> },
+    /// a phone asks for a Tidal or YouTube song in a playlist (`PhoneSong::id`): Wait every few seconds while it's
+    /// got here, then it comes as Get's file does (or No)
+    Fetch { id: i64 },
+    Wait,
 }
 
 /// The logs a linked computer may ask for: this run's and the last (log.txt, log.old.txt), and the crashes Windows
@@ -2168,19 +2235,81 @@ mod tests {
 
     /// A file as it comes (File, its bytes, Sum), checked.
     fn recv_file(c: &mut Conn) -> Result<Vec<u8>, String> {
-        let size = match c.recv()? {
-            Wire::File { size } => size,
-            Wire::No { why } => return Err(why),
-            _ => return Err("no file".into()),
+        recv_file_waits(c).map(|(b, _)| b)
+    }
+
+    /// A file as it comes after any Waits (how many came, too).
+    fn recv_file_waits(c: &mut Conn) -> Result<(Vec<u8>, usize), String> {
+        let mut waits = 0;
+        let size = loop {
+            match c.recv()? {
+                Wire::File { size } => break size,
+                Wire::Wait => waits += 1,
+                Wire::No { why } => return Err(why),
+                _ => return Err("no file".into()),
+            }
         };
         let mut buf = vec![0u8; size as usize];
         c.s.read_exact(&mut buf).map_err(|e| e.to_string())?;
         let mut h = file_hasher(c.key.unwrap_or_default(), size);
         h.write(&buf);
         match c.recv()? {
-            Wire::Sum { mac: m } if m == h.finish() => Ok(buf),
+            Wire::Sum { mac: m } if m == h.finish() => Ok((buf, waits)),
             _ => Err("its signature doesn't match".into()),
         }
+    }
+
+    #[test]
+    fn a_phone_gets_tidal_and_youtube_songs_from_the_computer() {
+        let d = temp("phone_fetch");
+        let a = computer(&d, 51, "PC");
+        *lock(&a.lists) = vec![PhoneList {
+            name: "Tunes".into(),
+            songs: vec![
+                PhoneSong { kind: "find".into(), title: "Tidal song".into(), dur: 100.0, id: 9, ..Default::default() },
+                PhoneSong { kind: "yt".into(), src: "abcdefghijk".into(), title: "YouTube song".into(), dur: 100.0, id: -5, ..Default::default() },
+                PhoneSong { kind: "find".into(), title: "Gone from Tidal".into(), id: 13, ..Default::default() },
+                PhoneSong { kind: "find".into(), title: "Not got here".into(), ..Default::default() },
+            ],
+        }];
+        // (got slowly: a Tidal song by its number, a YouTube one by its video; one Tidal hasn't got any more)
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        *lock(&a.fetch) = Some(Arc::new(move |id, vid: Option<String>| {
+            lock(&seen).push((id, vid.clone()));
+            std::thread::sleep(Duration::from_millis(400));
+            match id {
+                13 => Err("not on Tidal".to_string()),
+                _ => Ok(format!("audio of {} {:?}", id, vid).into_bytes()),
+            }
+        }));
+        let code = lock(&a.saved).code.clone();
+        let key = phone_link(at(&a), 3, &code).unwrap();
+        let mut c = phone_call(at(&a), 3, key).unwrap();
+        c.send(&Wire::Lists).unwrap();
+        let Wire::ListsAre { lists, .. } = c.recv().unwrap() else { panic!("no lists") };
+        // about how big the ones got here come (by length), none for one that can't be got
+        let sizes: Vec<u64> = lists[0].songs.iter().map(|s| s.size).collect();
+        assert_eq!(sizes, [4_050_000, 1_640_000, 0, 0]);
+        // each comes after Waits while it's got (the phone stays on), signed like any file
+        c.send(&Wire::Fetch { id: 9 }).unwrap();
+        let (b, waits) = recv_file_waits(&mut c).unwrap();
+        assert_eq!(b, b"audio of 9 None");
+        assert!(waits >= 1);
+        c.send(&Wire::Fetch { id: -5 }).unwrap();
+        assert_eq!(recv_file(&mut c).unwrap(), b"audio of -5 Some(\"abcdefghijk\")");
+        // one that can't be got, and one not in a playlist (never got): No, and the call goes on
+        c.send(&Wire::Fetch { id: 13 }).unwrap();
+        assert!(recv_file(&mut c).unwrap_err().contains("not on Tidal"));
+        c.send(&Wire::Fetch { id: 77 }).unwrap();
+        assert!(recv_file(&mut c).is_err());
+        c.send(&Wire::Fetch { id: 0 }).unwrap();
+        assert!(recv_file(&mut c).is_err());
+        c.send(&Wire::Lists).unwrap();
+        assert!(matches!(c.recv().unwrap(), Wire::ListsAre { .. }));
+        assert_eq!(*lock(&asked), [(9, None), (-5, Some("abcdefghijk".to_string())), (13, None)]);
+        drop(c);
+        a.gen.fetch_add(1, Ordering::SeqCst);
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! Your playlists from your computer, over Wi-Fi. Backline on the computer (PREFERENCES > SYNC on) shows a code; typed
 //! here once, the phone links with it and is given a key of its own (the computer's side: backline/src/data/sync.rs,
 //! `Wire::PhoneJoin`, `serve_phone`; the messages here are written as it writes them). Then COPY brings the computer's
-//! playlists over: a song that's a file there is copied into the app's own folder (from_computer/), a YouTube song
-//! comes as that video, and a Tidal song (whose audio never goes) is looked for on YouTube by its title and artist.
-//! The playlists are kept in lists.json and MY TRACKS > LISTS shows them; COPY again brings what's new (files already
-//! here aren't copied twice).
+//! playlists over: a song that's a file there is copied into the app's own folder (from_computer/), and so is a Tidal
+//! or YouTube song (the computer gets it first if it hasn't got it: `Wire::Fetch`). A song the computer can't get (or
+//! one from a computer too old to send them) comes as its YouTube video, or is looked for on YouTube by its title and
+//! artist. The playlists are kept in lists.json and MY TRACKS > LISTS shows them; COPY again brings what's new (songs
+//! already here aren't copied twice).
 //!
 //! The computer is found by trying each address on the phone's own network for Backline's port (a phone can't hear
 //! the computers' announcements: an iPhone lets only apps Apple approves hear broadcasts), the last place it was
@@ -35,9 +36,9 @@ pub(crate) struct Computer {
     pub name: String,
     pub key: [u64; 2],
     pub addr: String,
-    /// each file copied: where it is on the computer, and its copy here
+    /// each song copied: where it is on the computer (a Tidal or YouTube song: "id:" and its number), and its copy here
     pub copied: BTreeMap<String, String>,
-    /// the songs that are files there found on YouTube instead of copied (USE YOUTUBE: little room on the phone)
+    /// the songs found on YouTube instead of copied (USE YOUTUBE: little room on the phone)
     pub youtube_only: bool,
 }
 
@@ -64,7 +65,8 @@ pub(crate) struct PhoneList {
     pub songs: Vec<PhoneSong>,
 }
 
-/// A song in it: "file" (`src` where it is there), "yt" (`src` the video) or "find" (by its title and artist).
+/// A song in it: "file" (`src` where it is there), "yt" (`src` the video) or "find" (by its title and artist). `id`:
+/// a Tidal or YouTube song the computer gets and sends when asked (`Fetch`; its size then about how big it comes).
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub(crate) struct PhoneSong {
@@ -74,6 +76,7 @@ pub(crate) struct PhoneSong {
     pub artist: String,
     pub dur: f32,
     pub size: u64,
+    pub id: i64,
 }
 
 /// The messages this side uses, named and shaped as the computer's (sync.rs `Wire`).
@@ -92,6 +95,8 @@ enum Wire {
     PhoneHello { id: u64, nonce: u64 },
     Lists,
     ListsAre { name: String, lists: Vec<PhoneList> },
+    Fetch { id: i64 },
+    Wait,
 }
 
 /// What the work in the background is doing, for the screen.
@@ -176,8 +181,8 @@ impl Pickup {
         self.work(move |p| look_at(&comp, p));
     }
 
-    /// Copy the computer's playlists picked to the phone (USE YOUTUBE: their songs that are files there, not copied
-    /// yet, found on YouTube instead).
+    /// Copy the computer's playlists picked to the phone (USE YOUTUBE: their songs not copied yet found on YouTube
+    /// instead).
     pub(crate) fn copy(&self) {
         let comp = self.comp.clone();
         let chosen = self.chosen.clone().unwrap_or_default();
@@ -188,8 +193,11 @@ impl Pickup {
             .map(|l| {
                 let mut l = l.clone();
                 if comp.youtube_only {
-                    for s in l.songs.iter_mut().filter(|s| s.kind == "file" && !comp.copied.contains_key(&s.src)) {
-                        s.kind = "find".to_string();
+                    for s in l.songs.iter_mut().filter(|s| have(&comp, s).is_none()) {
+                        if s.kind == "file" {
+                            s.kind = "find".to_string();
+                        }
+                        s.id = 0;
                     }
                 }
                 l
@@ -198,14 +206,14 @@ impl Pickup {
         self.work(move |p| copy_lists(comp, lists, p));
     }
 
-    /// How much a copy of these playlists would bring onto the phone: the files not here yet, each once (none with
+    /// How much a copy of these playlists would bring onto the phone: the songs not here yet, each once (none with
     /// USE YOUTUBE).
     pub(crate) fn new_bytes<'a>(&self, lists: impl Iterator<Item = &'a PhoneList>) -> u64 {
         if self.comp.youtube_only {
             return 0;
         }
         let mut seen = BTreeSet::new();
-        lists.flat_map(|l| l.songs.iter()).filter(|s| s.kind == "file" && !self.comp.copied.contains_key(&s.src) && seen.insert(s.src.as_str())).map(|s| s.size).sum()
+        lists.flat_map(|l| l.songs.iter()).filter(|s| to_copy(&self.comp, s) && seen.insert(key(s))).map(|s| s.size).sum()
     }
 
     /// Unlink: the code is typed again to copy more (the playlists here stay).
@@ -476,11 +484,11 @@ fn look_at(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
 fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
     let dir = files_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // the files to copy (each once, however many playlists have it), and how much
+    // the songs to copy (each once, however many playlists have it), and how much (a song the computer gets first:
+    // about)
     let mut want: Vec<&PhoneSong> = Vec::new();
-    for s in lists.iter().flat_map(|l| l.songs.iter()).filter(|s| s.kind == "file") {
-        let here = comp.copied.get(&s.src).filter(|h| std::fs::metadata(h).is_ok_and(|m| m.len() == s.size));
-        if here.is_none() && !want.iter().any(|w| w.src == s.src) {
+    for s in lists.iter().flat_map(|l| l.songs.iter()).filter(|s| to_copy(&comp, s)) {
+        if !want.iter().any(|w| key(w) == key(s)) {
             want.push(s);
         }
     }
@@ -491,15 +499,29 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>
         comp.addr = now.addr;
         for (i, s) in want.iter().enumerate() {
             say(p, &format!("Copying {} of {}: {}", i + 1, want.len(), s.title));
-            let ext = std::path::Path::new(&s.src).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_else(|| "mp3".into());
-            let to = dir.join(format!("{:016x}.{}", hash_str(&s.src), ext));
-            c.send(&Wire::Get { path: s.src.clone() })?;
+            // a file there as it is; a Tidal or YouTube song as the computer has it (or gets it: it may take a while)
+            let fetch = s.kind != "file";
+            let ext = match fetch {
+                true => "m4a".to_string(),
+                false => std::path::Path::new(&s.src).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_else(|| "mp3".into()),
+            };
+            let mut to = dir.join(format!("{:016x}.{}", hash_str(&key(s)), ext));
+            c.send(&if fetch { Wire::Fetch { id: s.id } } else { Wire::Get { path: s.src.clone() } })?;
             match recv_file(&mut c, &to, |n| {
-                lock(p).done = ((got + n) as f64 / total as f64) as f32;
+                lock(p).done = (((got + n) as f64 / total as f64) as f32).min(1.0);
             }) {
                 Ok(n) => {
                     got += n;
-                    comp.copied.insert(s.src.clone(), to.to_string_lossy().to_string());
+                    if fetch {
+                        to = named_by_kind(&to);
+                    }
+                    let here = to.to_string_lossy().to_string();
+                    if s.kind == "file" {
+                        comp.copied.insert(s.src.clone(), here.clone());
+                    }
+                    if s.id != 0 {
+                        comp.copied.insert(id_key(s.id), here);
+                    }
                 }
                 // (that one can't be had: looked for by name instead)
                 Err(Fail::No(why)) => api::log(&format!("pickup: {}: {}", s.title, why)),
@@ -516,7 +538,7 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>
     }
     // each playlist as phone songs (the songs looked for on YouTube now, once each)
     let mut found: BTreeMap<String, Option<Song>> = BTreeMap::new();
-    let finds: Vec<&PhoneSong> = lists.iter().flat_map(|l| l.songs.iter()).filter(|s| s.kind == "find" || (s.kind == "file" && !comp.copied.contains_key(&s.src))).collect();
+    let finds: Vec<&PhoneSong> = lists.iter().flat_map(|l| l.songs.iter()).filter(|s| (s.kind == "find" || s.kind == "file") && have(&comp, s).is_none()).collect();
     for (i, s) in finds.iter().enumerate() {
         let q = format!("{} {}", s.artist, s.title).trim().to_string();
         if found.contains_key(&q) {
@@ -532,8 +554,8 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>
         let songs: Vec<Song> = l
             .songs
             .iter()
-            .filter_map(|s| match (s.kind.as_str(), comp.copied.get(&s.src)) {
-                ("file", Some(here)) => Some(Song { vid: format!("file:{}", hash_str(here)), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: here.clone() }),
+            .filter_map(|s| match (s.kind.as_str(), have(&comp, s)) {
+                (_, Some(here)) => Some(Song { vid: format!("file:{}", hash_str(&here)), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: here }),
                 ("yt", _) if s.src.len() == 11 => Some(Song { vid: s.src.clone(), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: String::new() }),
                 _ => found.get(format!("{} {}", s.artist, s.title).trim()).cloned().flatten(),
             })
@@ -549,6 +571,61 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>
     pr.copied = true;
     pr.comp = Some(comp);
     Ok(())
+}
+
+/// Where a song from the computer is on the phone, if it's been copied: a file by where it is there (the same size),
+/// a Tidal or YouTube song by its number.
+fn have(comp: &Computer, s: &PhoneSong) -> Option<String> {
+    let by_path = comp.copied.get(&s.src).filter(|h| s.kind == "file" && std::fs::metadata(h).is_ok_and(|m| m.len() == s.size));
+    let by_id = comp.copied.get(&id_key(s.id)).filter(|h| s.id != 0 && std::fs::metadata(h).is_ok_and(|m| m.len() > 0));
+    by_path.or(by_id).cloned()
+}
+
+/// Whether COPY brings this song over: a file there, or a Tidal or YouTube song the computer can send (not one this
+/// phone has already: copied, or a YouTube song it saved itself).
+fn to_copy(comp: &Computer, s: &PhoneSong) -> bool {
+    let can = match s.kind.as_str() {
+        "file" => true,
+        "yt" => s.id != 0 && !crate::yt::saved(&s.src),
+        _ => s.id != 0,
+    };
+    can && have(comp, s).is_none()
+}
+
+/// A song's key in `Computer::copied`: a Tidal or YouTube song's number, else where its file is there.
+fn key(s: &PhoneSong) -> String {
+    if s.id != 0 {
+        id_key(s.id)
+    } else {
+        s.src.clone()
+    }
+}
+
+fn id_key(id: i64) -> String {
+    format!("id:{}", id)
+}
+
+/// A song sent as the computer had it, named for what it is (FLAC, MP3, Ogg, WAV; else the m4a it came as).
+fn named_by_kind(p: &std::path::Path) -> std::path::PathBuf {
+    let mut head = [0u8; 4];
+    let n = std::fs::File::open(p).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    let h = &head[..n];
+    let ext = if h.starts_with(b"fLaC") {
+        "flac"
+    } else if h.starts_with(b"ID3") || (n > 1 && h[0] == 0xFF && h[1] & 0xE0 == 0xE0) {
+        "mp3"
+    } else if h.starts_with(b"OggS") {
+        "ogg"
+    } else if h.starts_with(b"RIFF") {
+        "wav"
+    } else {
+        return p.to_path_buf();
+    };
+    let to = p.with_extension(ext);
+    match std::fs::rename(p, &to) {
+        Ok(()) => to,
+        Err(_) => p.to_path_buf(),
+    }
 }
 
 /// The song among YouTube's results: one with its title in the name, by the same artist when one is, the nearest in
@@ -574,10 +651,14 @@ enum Fail {
 
 /// A file as it comes (File, its bytes, Sum: checked), written whole (a .part file, then renamed). Its size.
 fn recv_file(c: &mut Conn, to: &std::path::Path, mut on: impl FnMut(u64)) -> Result<u64, Fail> {
-    let size = match c.recv().map_err(Fail::Net)? {
-        Wire::File { size } => size,
-        Wire::No { why } => return Err(Fail::No(why)),
-        _ => return Err(Fail::Net("an unexpected answer".to_string())),
+    // (Wait: the computer is still getting the song)
+    let size = loop {
+        match c.recv().map_err(Fail::Net)? {
+            Wire::File { size } => break size,
+            Wire::Wait => continue,
+            Wire::No { why } => return Err(Fail::No(why)),
+            _ => return Err(Fail::Net("an unexpected answer".to_string())),
+        }
     };
     let part = to.with_extension("part");
     let mut f = std::fs::File::create(&part).map_err(|e| Fail::Net(e.to_string()))?;

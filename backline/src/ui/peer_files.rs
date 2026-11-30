@@ -283,8 +283,8 @@ impl App {
 
     /// Keep the playlists a linked phone may copy in step with yours (looked at every couple of seconds, while SYNC
     /// is on). Each song goes as a file here, a YouTube video, or one for the phone to look for on YouTube by name: a
-    /// YouTube song saved here goes as its file, a Tidal song as the copy you play it from if you've picked one, else
-    /// by name (its audio never goes).
+    /// Tidal or YouTube song saved here goes as its file (a Tidal one as the copy you play it from, if you've picked
+    /// one); one that isn't is got here when the phone asks, as you'd play it, and sent the same way.
     pub(crate) fn share_lists(&mut self) {
         static AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
         static SIG: AtomicU64 = AtomicU64::new(0);
@@ -297,6 +297,7 @@ impl App {
         }
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.prefer_lossless, self.keep_cache).hash(&mut h);
         for p in &self.store.playlists {
             p.name.hash(&mut h);
             for v in &p.items {
@@ -315,15 +316,21 @@ impl App {
                 Some(c) if v.kind == "tidal" => c,
                 _ => v,
             };
-            let (kind, src) = match v.kind.as_str() {
-                "file" => ("file", v.src.clone()),
-                "yt" => match crate::cache::file_of(v.id).filter(|p| playable(p)) {
-                    Some(p) => ("file", p.to_string_lossy().to_string()),
-                    None => ("yt", v.src.clone()),
+            // (a Tidal or YouTube song saved here goes as its file; else it's got here when the phone asks)
+            let saved = || crate::cache::file_of(v.id).filter(|p| playable(p)).map(|p| p.to_string_lossy().to_string());
+            let (kind, src, id) = match v.kind.as_str() {
+                "file" => ("file", v.src.clone(), 0),
+                "yt" => match saved() {
+                    Some(p) => ("file", p, v.id),
+                    None => ("yt", v.src.clone(), v.id),
                 },
-                _ => ("find", String::new()),
+                "tidal" => match saved() {
+                    Some(p) => ("file", p, v.id),
+                    None => ("find", String::new(), v.id),
+                },
+                _ => ("find", String::new(), 0),
             };
-            sync::PhoneSong { kind: kind.to_string(), src, title: v.title.clone(), artist: v.artist.clone(), dur: v.dur, size: 0 }
+            sync::PhoneSong { kind: kind.to_string(), src, title: v.title.clone(), artist: v.artist.clone(), dur: v.dur, size: 0, id }
         };
         let lists = self
             .store
@@ -331,7 +338,13 @@ impl App {
             .iter()
             .map(|p| sync::PhoneList { name: p.name.clone(), songs: p.items.iter().map(song).collect() })
             .collect();
-        sync::share_lists(lists);
+        // (as the song would play here: the quality picked, and kept here when songs are)
+        let (api, lossless, keep) = (self.api.clone(), self.prefer_lossless, self.keep_cache);
+        let fetch: sync::Fetcher = Arc::new(move |id, vid| {
+            crate::api::guard()?;
+            crate::fetch_audio(&api, id, lossless, keep, vid.map(crate::sources::Src::Yt))
+        });
+        sync::share_lists(lists, fetch);
     }
 
     /// Ask the other computer for its songs.
