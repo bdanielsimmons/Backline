@@ -711,6 +711,30 @@ impl App {
                     }
                 }
             }
+            Msg::YtFound(q, r) => {
+                self.yt_busy = false;
+                match r {
+                    Ok(list) => {
+                        self.yt_msg.clear();
+                        for e in &list {
+                            self.register(&e.to_version());
+                        }
+                        // (a new search starts at the top of its page)
+                        if q != self.yt_q {
+                            self.yt_scroll_top = true;
+                        }
+                        self.yt_q = q;
+                        self.yt_found = list;
+                        self.yt_browse = true;
+                        // (a playlist page open goes back under the results)
+                        self.yt_cur = None;
+                    }
+                    Err(e) => {
+                        api::log(&format!("youtube search: {}", e));
+                        self.yt_msg = if e == "nothing found" { format!("NOTHING FOUND FOR \"{}\"", q.to_uppercase()) } else { format!("ERROR: {}", api::plain(&e)) };
+                    }
+                }
+            }
             Msg::YtList(url, r) => {
                 self.yt_busy = false;
                 match r {

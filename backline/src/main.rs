@@ -117,6 +117,8 @@ mod chord_book_ui;
 mod credits;
 #[path = "ui/peer_files.rs"]
 mod peer_files;
+#[path = "ui/yt_browse.rs"]
+mod yt_browse;
 #[path = "ui/new_playlist.rs"]
 mod new_playlist;
 #[path = "ui/ear.rs"]
@@ -366,6 +368,8 @@ enum Msg {
     /// a rescan of the watched folders
     Scanned(Vec<store::Ext>),
     YtAdded(Result<store::Ext, String>),
+    /// a YouTube search's videos (what was searched)
+    YtFound(String, Result<Vec<store::Ext>, String>),
     YtTool(Result<PathBuf, String>),
     Sc(Result<Vec<store::Ext>, String>),
     ScSets(Result<Vec<(String, String)>, String>),
@@ -684,6 +688,10 @@ enum Action {
     Rescan,
     ForgetFolder(usize),
     AddYt,
+    /// search YouTube for what's in the YouTube page's box (this many videos)
+    YtSearch(usize),
+    /// a video in YouTube's search results clicked: kept in My Clips and played, as the phone does
+    YtPick(i64),
     ScGo,
     ScSets,
     ScOpenSet(String),
@@ -1426,6 +1434,14 @@ app_state! {
     /// the opened playlist's name, and whether its songs are shown (it starts folded up)
     yt_title: String,
     yt_cur: Option<String>,
+    /// YouTube search (the YouTube page's box): what was searched, how many videos were asked for, the ones found,
+    /// and whether their page is open (a grid of videos, `yt_browse::results_page`)
+    yt_q: String,
+    yt_n: usize,
+    yt_found: Vec<store::Ext>,
+    yt_browse: bool,
+    /// a new search's results: their page shown from the top
+    yt_scroll_top: bool,
     offline: bool,
     new_tune: String,
     tune_open: Option<usize>,

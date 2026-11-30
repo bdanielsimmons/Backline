@@ -522,10 +522,15 @@ pub fn sc_search(query: &str) -> Result<Vec<Ext>, String> {
 
 /// Search YouTube (no account needed): the first dozen videos.
 pub fn yt_search(query: &str) -> Result<Vec<Ext>, String> {
+    yt_search_n(query, 12)
+}
+
+/// Search YouTube: the first `n` videos (live streams left out: they can't be played back or looped).
+pub fn yt_search_n(query: &str, n: usize) -> Result<Vec<Ext>, String> {
     let exe = ytdlp_path().ok_or_else(|| "yt-dlp is not installed - press GET YT-DLP".to_string())?;
     let out = command(&exe)
         .args(["--no-warnings", "--flat-playlist", "--dump-json"])
-        .arg(format!("ytsearch12:{}", query))
+        .arg(format!("ytsearch{}:{}", n.clamp(1, 100), query))
         .timed("YouTube search")
         .map_err(|e| format!("could not run yt-dlp: {}", e))?;
     let mut list: Vec<Ext> = Vec::new();
@@ -533,6 +538,9 @@ pub fn yt_search(query: &str) -> Result<Vec<Ext>, String> {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let Some(vid) = v["id"].as_str().filter(|s| valid_id(s)) else { continue };
         if list.iter().any(|e| e.src == vid) {
+            continue;
+        }
+        if v["live_status"].as_str().is_some_and(|s| s == "is_live" || s == "is_upcoming") {
             continue;
         }
         list.push(Ext {

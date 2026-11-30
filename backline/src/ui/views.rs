@@ -1230,6 +1230,10 @@ impl App {
 
     // -------------------------------------------------------------- YOUTUBE
     pub(crate) fn yt_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
+        // (a new search's videos: the page from its top, the search box in view)
+        if std::mem::take(&mut self.yt_scroll_top) {
+            ui.scroll_to_cursor(Some(Align::TOP));
+        }
         ui.add_space(6.0);
         title_line(ui, "YOUTUBE", 3.0, pal().ink);
         title_line(ui, "audio only, for practice", 2.0, pal().ink2);
@@ -1250,8 +1254,9 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let w = (ui.available_width() - 78.0).max(80.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
-            let o = field(ui, &mut self.ed, F_YT, &mut self.yt_in, rect, "Paste a YouTube link or playlist", false);
-            if o.enter || retro_btn_w(ui, "ADD", 70.0, false).clicked() {
+            // (words search YouTube; a link adds that video or playlist)
+            let o = field(ui, &mut self.ed, F_YT, &mut self.yt_in, rect, "Search YouTube, or paste a link", false);
+            if o.enter || retro_btn_w(ui, "GO", 70.0, false).tip("Search, or add the link").clicked() {
                 acts.push(Action::AddYt);
             }
         });
@@ -1272,6 +1277,12 @@ impl App {
             }
             para(ui, &msg, col);
         }
+        // a search's videos: their own page (back to the rest with the arrow)
+        if self.yt_browse && !self.yt_found.is_empty() {
+            self.yt_results_page(ui, acts);
+            ui.add_space(20.0);
+            return;
+        }
         // a playlist open: its own page (back to the rest with the arrow)
         if self.yt_cur.is_some() && !self.yt_results.is_empty() {
             self.list_page(ui, acts, "yt");
@@ -1280,7 +1291,11 @@ impl App {
         }
         self.saved_lists(ui, acts, "yt");
         if self.store.yt.is_empty() {
-            para(ui, "Press GET YT-DLP once, then paste a link and press ADD.", pal().ink2);
+            para(
+                ui,
+                if have { "Search for a song above, or paste a link." } else { "Press GET YT-DLP once, then search for a song or paste a link." },
+                pal().ink2,
+            );
             if practice_tools() {
                 para(ui, "Play-alongs, lessons and live takes to loop and slow down.", pal().ink2);
             }

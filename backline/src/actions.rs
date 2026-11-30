@@ -1043,8 +1043,9 @@ impl App {
                     });
                     return;
                 }
+                // (not a link: words to search YouTube for)
                 let Some(vid) = sources::yt_video_id(&self.yt_in) else {
-                    self.yt_msg = "THAT DOESN'T LOOK LIKE A YOUTUBE LINK".to_string();
+                    self.apply(Action::YtSearch(24));
                     return;
                 };
                 if sources::ytdlp_path().is_none() {
@@ -1625,8 +1626,42 @@ impl App {
                     self.drop_unused_copies(&ids);
                 }
             }
+            Action::YtSearch(n) => {
+                if self.yt_busy {
+                    return;
+                }
+                // (MORE RESULTS: the same words again, more of them)
+                let q = if n > 24 && !self.yt_q.is_empty() { self.yt_q.clone() } else { self.yt_in.trim().to_string() };
+                if q.is_empty() {
+                    return;
+                }
+                if sources::ytdlp_path().is_none() {
+                    self.yt_msg = "PRESS GET YT-DLP FIRST (ONE-TIME SETUP)".to_string();
+                    return;
+                }
+                self.yt_busy = true;
+                self.yt_n = n;
+                self.yt_msg = "SEARCHING YOUTUBE...".to_string();
+                self.bg(move |_| {
+                    let r = sources::yt_search_n(&q, n);
+                    Msg::YtFound(q, r)
+                });
+            }
+            Action::YtPick(id) => {
+                let Some(e) = self.yt_found.iter().find(|e| e.id == id).cloned() else { return };
+                self.register(&e.to_version());
+                // (kept in My Clips, at the top, and played from there: next plays your next clip)
+                if !self.store.yt.iter().any(|x| x.id == id) {
+                    self.here.insert(id);
+                    self.store.yt.insert(0, e);
+                    self.store_dirty = true;
+                }
+                let tracks: Vec<Track> = self.store.yt.iter().map(|x| x.to_track()).collect();
+                let at = self.store.yt.iter().position(|x| x.id == id).unwrap_or(0);
+                self.apply(Action::Play(tracks, at));
+            }
             Action::YtKeep(id) => {
-                if let Some(e) = self.yt_results.iter().find(|e| e.id == id).cloned() {
+                if let Some(e) = self.yt_results.iter().chain(self.yt_found.iter()).find(|e| e.id == id).cloned() {
                     if !self.store.yt.iter().any(|x| x.id == id) {
                         self.register(&e.to_version());
                         self.here.insert(id);

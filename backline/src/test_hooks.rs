@@ -184,6 +184,12 @@ Second line: comp lighter here.", m.1.note);
             }
             Ok("mine") => app.sec = Sec::Mine,
             Ok("yt") => app.sec = Sec::Yt,
+            // YouTube searched for BACKLINE_YT_Q (its videos' page once they're in)
+            Ok("ytsearch") => {
+                app.sec = Sec::Yt;
+                app.yt_in = std::env::var("BACKLINE_YT_Q").unwrap_or_else(|_| "wes montgomery four on six".to_string());
+                app.apply(Action::AddYt);
+            }
             // EDIT INFO open for the first YouTube song
             Ok("editinfo") => {
                 app.sec = Sec::Yt;
