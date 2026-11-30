@@ -1,10 +1,103 @@
 //! MY TRACKS > LISTS: your playlists from Backline on your computer (pickup.rs copies them over Wi-Fi). The playlists
 //! on the phone first (tap one for its songs), then FROM YOUR COMPUTER: the code to type the first time, then the
-//! computer's playlists to pick from and COPY TO PHONE (again later for what's new).
+//! computer's playlists to pick from and COPY TO PHONE. Once on the phone they keep up with the computer by themselves
+//! (`pickup_tick`), the loops and bookmarks on their songs too.
 
 use crate::*;
 
 impl App {
+    /// Each frame: the playlists from your computer kept up with it (a look a few seconds after start, when the app
+    /// comes back, and every few minutes while it's open), the computer's loops and bookmarks put on the songs that
+    /// came, and copies nothing here uses any more taken off the phone.
+    pub(crate) fn pickup_tick(&mut self) {
+        self.pick.take();
+        if std::mem::take(&mut self.pick.tidy) {
+            self.drop_unused_copies();
+        }
+        let marks = self.pick.take_marks();
+        if !marks.is_empty() {
+            self.put_computer_marks(marks);
+        }
+        if self.pick.busy() {
+            // (what it's doing shows, and what it brings is put in place, without a touch)
+            self.ctx.request_repaint_after(Duration::from_millis(500));
+        } else if self.pick.comp.linked() && self.pick.checked.map_or(true, |t| t.elapsed() >= crate::pickup::CHECK_EVERY) {
+            self.pick.checked = Some(Instant::now());
+            self.pick.refresh();
+        }
+    }
+
+    /// The computer's loops and bookmarks on the songs that came from it, each put in place of the ones it sent before
+    /// (the phone's own stay: `pickup::put_marks`).
+    fn put_computer_marks(&mut self, marks: Vec<crate::pickup::SongMarks>) {
+        let cur = self.cur.as_ref().map(|c| c.vid.clone());
+        let mut changed = false;
+        for m in marks {
+            if !self.kept.contains_key(&m.song.vid) && m.loops.is_empty() && m.marks.is_empty() {
+                continue;
+            }
+            let k = self.kept.entry(m.song.vid.clone()).or_default();
+            if k.song.vid.is_empty() {
+                k.song = m.song.clone();
+            }
+            if crate::pickup::put_marks(k, &m.loops, &m.marks) {
+                changed = true;
+                if k.at == 0 {
+                    k.at = now_secs();
+                }
+                // (the song open: the loop or bookmark picked to delete may have moved)
+                if cur.as_deref() == Some(m.song.vid.as_str()) {
+                    self.sec_del = None;
+                    self.mark_del = None;
+                }
+            }
+        }
+        if changed {
+            self.save_kept();
+        }
+    }
+
+    /// Songs copied from the computer that nothing here uses any more (taken out of their playlists there, or the
+    /// playlist gone): off the phone, with the computer's loops and bookmarks on them. A song in Your Songs, liked,
+    /// playing, or with loops, bookmarks or notes of your own keeps its copy.
+    fn drop_unused_copies(&mut self) {
+        let dir = crate::pickup::files_dir();
+        let own = |k: &Kept| k.loops.iter().any(|l| !l.pc) || k.marks.iter().any(|m| !m.pc) || !k.notes.trim().is_empty();
+        let used: std::collections::HashSet<&str> = self
+            .pick
+            .lists
+            .iter()
+            .flat_map(|l| l.songs.iter())
+            .chain(self.songs.iter())
+            .chain(self.liked.iter())
+            .chain(self.cur.iter())
+            .chain(self.kept.values().filter(|k| own(k)).map(|k| &k.song))
+            .map(|s| s.path.as_str())
+            .collect();
+        let gone: std::collections::BTreeSet<String> =
+            self.pick.comp.copied.values().filter(|h| !used.contains(h.as_str()) && std::path::Path::new(h).starts_with(&dir)).cloned().collect();
+        if gone.is_empty() {
+            return;
+        }
+        for h in &gone {
+            let _ = std::fs::remove_file(h);
+        }
+        api::log(&format!("pickup: {} copies no playlist uses any more taken off the phone", gone.len()));
+        self.pick.comp.copied.retain(|_, h| !gone.contains(h));
+        save_json("computer.json", &self.pick.comp);
+        let mut changed = false;
+        for k in self.kept.values_mut().filter(|k| gone.contains(&k.song.path)) {
+            k.loops.retain(|l| !l.pc);
+            k.marks.retain(|m| !m.pc);
+            k.gone_loops.clear();
+            k.gone_marks.clear();
+            changed = true;
+        }
+        if changed {
+            self.save_kept();
+        }
+    }
+
     pub(crate) fn lists_ui(&mut self, ui: &mut egui::Ui) {
         self.pick.take();
         // ---- a playlist open: its songs
@@ -66,7 +159,16 @@ impl App {
                 }
             });
         } else {
-            dim_line(ui, &format!("Linked with {}", self.pick.comp.name), 1.0, pal().ink2);
+            // (the playlists here keep up with it by themselves: when they last were seen to)
+            let ago = now_secs().saturating_sub(self.pick.comp.checked);
+            let when = match ago {
+                _ if self.pick.comp.checked == 0 || !self.pick.lists.iter().any(|l| l.from == self.pick.comp.name) => String::new(),
+                0..=89 => " · up to date".to_string(),
+                90..=5399 => format!(" · up to date {} min ago", (ago + 30) / 60),
+                5400..=129_599 => format!(" · up to date {} h ago", (ago + 1800) / 3600),
+                _ => format!(" · up to date {} days ago", (ago + 43_200) / 86_400),
+            };
+            dim_line(ui, &format!("Linked with {}{}", self.pick.comp.name, when), 1.0, pal().ink2);
             match &pr.there {
                 Some(there) if there.is_empty() => crate::mine::hint(ui, "No playlists in Backline on your computer yet."),
                 Some(there) => {
@@ -82,7 +184,7 @@ impl App {
                         }
                     }
                     let chosen = self.pick.chosen.clone().unwrap_or_default();
-                    crate::mine::hint(ui, "Pick the playlists to put on this phone. Nothing is copied until you press COPY TO PHONE.");
+                    crate::mine::hint(ui, "Pick playlists and press COPY TO PHONE. After that they keep up with your computer by themselves, loops and bookmarks too.");
                     // each of the computer's playlists: its name, how many songs, and how much room they take
                     let mut flip = None;
                     for l in there.iter() {
@@ -121,7 +223,7 @@ impl App {
                     let bytes = self.pick.new_bytes(picked.iter().copied());
                     let songs: usize = picked.iter().map(|l| l.songs.len()).sum();
                     let free = crate::pickup::free_space();
-                    let too_big = free.is_some_and(|f| bytes > f.saturating_sub(500_000_000));
+                    let too_big = free.is_some_and(|f| bytes > f.saturating_sub(crate::pickup::ROOM));
                     let mut line = String::new();
                     if !picked.is_empty() {
                         line = format!(
@@ -182,6 +284,9 @@ impl App {
         }
         if !pr.err.is_empty() {
             crate::mine::hint(ui, &pr.err);
+        }
+        if !pr.note.is_empty() {
+            crate::mine::hint(ui, &pr.note);
         }
     }
 

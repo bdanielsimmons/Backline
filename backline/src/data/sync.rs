@@ -32,9 +32,10 @@
 //! A phone (Backline's phone app) links with the same code (`Wire::PhoneJoin`: it gets a key of its own, kept in
 //! `Saved::phones`; the computer stays free to link with another computer) and then asks, over a call proven the same
 //! way (`Wire::PhoneHello`), for the playlists here (`share_lists`: each song a file here it may copy, a YouTube
-//! video, or one to look for on YouTube by name) and the files in them. A Tidal or YouTube song not here yet is got
-//! here first, as the app plays it, and sent the same way (`Wire::Fetch`); only when it can't be does the phone look
-//! for it on YouTube. Nothing goes the other way.
+//! video, or one to look for on YouTube by name, with the loops and bookmarks saved on it) and the files in them. A
+//! Tidal or YouTube song not here yet is got here first, as the app plays it, and sent the same way (`Wire::Fetch`);
+//! only when it can't be does the phone look for it on YouTube. The phone asks again now and then, so the playlists
+//! on it keep up with the ones here. Nothing goes the other way.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -128,6 +129,28 @@ pub(crate) struct PhoneSong {
     /// a Tidal or YouTube song (its number in the library): the phone may ask for it (`Fetch`), and this computer
     /// gets it if it isn't here (0: none; an older phone goes by `kind` alone)
     pub id: i64,
+    /// the loops and bookmarks saved on it here: the phone puts them on its copy (an older phone leaves them)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<PhoneLoop>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<PhoneMark>,
+}
+
+/// A loop saved on a song here, as a phone gets it: its name, where it starts and ends (seconds).
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct PhoneLoop {
+    pub name: String,
+    pub a: f32,
+    pub b: f32,
+}
+
+/// A bookmark on a song here, as a phone gets it: where (seconds), its name.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct PhoneMark {
+    pub t: f32,
+    pub name: String,
 }
 
 /// How a song not on this computer is got for a phone (a Tidal song, or a YouTube one: its video): its audio, as the

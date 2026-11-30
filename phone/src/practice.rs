@@ -662,7 +662,11 @@ impl App {
                 if retro_btn(ui, "DELETE", false).clicked() {
                     if let Some(kp) = self.kept_mut() {
                         if i < kp.loops.len() {
-                            kp.loops.remove(i);
+                            let l = kp.loops.remove(i);
+                            // (one from your computer: it doesn't come back with the next look)
+                            if l.pc {
+                                kp.gone_loops.push([l.a, l.b]);
+                            }
                         }
                     }
                     self.sec_del = None;
@@ -688,7 +692,7 @@ impl App {
                 let typed = self.sec_name.trim().to_string();
                 let Some(k) = self.kept_mut() else { return };
                 let name = if typed.is_empty() { format!("Loop {}", k.loops.len() + 1) } else { typed };
-                k.loops.push(Loop { name, a, b });
+                k.loops.push(Loop { name, a, b, pc: false });
                 let n = k.loops.len();
                 self.sec_name.clear();
                 self.sec_del = Some(n - 1);
@@ -892,7 +896,7 @@ impl App {
             } else {
                 let mut at = 0;
                 if let Some(k) = self.kept_mut() {
-                    k.marks.push(Mark { t: pos, name: String::new() });
+                    k.marks.push(Mark { t: pos, name: String::new(), pc: false });
                     k.marks.sort_by(|a, b| a.t.total_cmp(&b.t));
                     at = k.marks.iter().position(|m| m.t == pos).unwrap_or(0);
                 }
@@ -945,6 +949,8 @@ impl App {
             if let Some(kp) = self.kept_mut() {
                 if let Some(m) = kp.marks.get_mut(i) {
                     m.name = names[i].clone();
+                    // (named here: the phone's own, the computer's name doesn't come back over it)
+                    m.pc = false;
                 }
             }
             self.save_kept();
@@ -952,7 +958,10 @@ impl App {
         if let Some(i) = drop {
             if let Some(kp) = self.kept_mut() {
                 if i < kp.marks.len() {
-                    kp.marks.remove(i);
+                    let m = kp.marks.remove(i);
+                    if m.pc {
+                        kp.gone_marks.push(m.t);
+                    }
                 }
             }
             self.mark_del = None;

@@ -1146,6 +1146,7 @@ impl App {
         self.apply_pending();
         self.save_in_background();
         self.rec_tick();
+        self.pickup_tick();
         // the screen stays on while a song plays (a phone on the music stand), and while songs come from the computer
         // (a phone that locks stops the copy)
         let playing = (self.cur.is_some() && !self.stopped && !self.paused) || self.pick.busy();
@@ -1385,6 +1386,10 @@ impl eframe::App for App {
         let focused = ctx.input(|i| i.focused);
         if focused && !self.focused {
             self.clip_check = 3;
+            // (and the playlists from your computer look for changes, if they haven't just)
+            if self.pick.checked.is_some_and(|t| t.elapsed() > Duration::from_secs(30)) {
+                self.pick.checked = None;
+            }
         }
         self.focused = focused;
         if self.clip_check > 0 {

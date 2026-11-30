@@ -284,7 +284,8 @@ impl App {
     /// Keep the playlists a linked phone may copy in step with yours (looked at every couple of seconds, while SYNC
     /// is on). Each song goes as a file here, a YouTube video, or one for the phone to look for on YouTube by name: a
     /// Tidal or YouTube song saved here goes as its file (a Tidal one as the copy you play it from, if you've picked
-    /// one); one that isn't is got here when the phone asks, as you'd play it, and sent the same way.
+    /// one); one that isn't is got here when the phone asks, as you'd play it, and sent the same way. Each goes with
+    /// the loops and bookmarks you saved on it (on the song, or on your copy of it).
     pub(crate) fn share_lists(&mut self) {
         static AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
         static SIG: AtomicU64 = AtomicU64::new(0);
@@ -298,10 +299,37 @@ impl App {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (self.prefer_lossless, self.keep_cache).hash(&mut h);
+        // (a song's loops and bookmarks: its own, then your copy's not already among them)
+        let practice_of = |item: &store::Version| -> (Vec<sync::PhoneLoop>, Vec<sync::PhoneMark>) {
+            let mut ids = vec![item.id];
+            ids.extend(self.store.my_copies.get(&item.id).filter(|_| item.kind == "tidal").map(|c| c.id));
+            let near = |x: f32, y: f32| (x - y).abs() < 0.05;
+            let (mut loops, mut marks): (Vec<sync::PhoneLoop>, Vec<sync::PhoneMark>) = (Vec::new(), Vec::new());
+            for id in ids {
+                for s in self.store.sections.get(&id).into_iter().flatten() {
+                    if !loops.iter().any(|l| near(l.a, s.a) && near(l.b, s.b)) {
+                        loops.push(sync::PhoneLoop { name: s.name.clone(), a: s.a, b: s.b });
+                    }
+                }
+                for m in self.store.marks.get(&id).into_iter().flatten() {
+                    if !marks.iter().any(|x| near(x.t, m.t)) {
+                        marks.push(sync::PhoneMark { t: m.t, name: m.name.clone() });
+                    }
+                }
+            }
+            (loops, marks)
+        };
         for p in &self.store.playlists {
             p.name.hash(&mut h);
             for v in &p.items {
                 (v.id, &v.src).hash(&mut h);
+                let (loops, marks) = practice_of(v);
+                for l in &loops {
+                    (&l.name, l.a.to_bits(), l.b.to_bits()).hash(&mut h);
+                }
+                for m in &marks {
+                    (&m.name, m.t.to_bits()).hash(&mut h);
+                }
             }
         }
         let sig = h.finish();
@@ -311,10 +339,11 @@ impl App {
         let playable = |p: &Path| {
             p.extension().is_some_and(|x| ["mp3", "m4a", "flac", "wav", "ogg"].contains(&x.to_string_lossy().to_lowercase().as_str()))
         };
-        let song = |v: &store::Version| -> sync::PhoneSong {
-            let v = match self.store.my_copies.get(&v.id) {
-                Some(c) if v.kind == "tidal" => c,
-                _ => v,
+        let song = |item: &store::Version| -> sync::PhoneSong {
+            let (loops, marks) = practice_of(item);
+            let v = match self.store.my_copies.get(&item.id) {
+                Some(c) if item.kind == "tidal" => c,
+                _ => item,
             };
             // (a Tidal or YouTube song saved here goes as its file; else it's got here when the phone asks)
             let saved = || crate::cache::file_of(v.id).filter(|p| playable(p)).map(|p| p.to_string_lossy().to_string());
@@ -330,7 +359,7 @@ impl App {
                 },
                 _ => ("find", String::new(), 0),
             };
-            sync::PhoneSong { kind: kind.to_string(), src, title: v.title.clone(), artist: v.artist.clone(), dur: v.dur, size: 0, id }
+            sync::PhoneSong { kind: kind.to_string(), src, title: v.title.clone(), artist: v.artist.clone(), dur: v.dur, size: 0, id, loops, marks }
         };
         let lists = self
             .store

@@ -7,12 +7,18 @@
 //! artist. The playlists are kept in lists.json and MY TRACKS > LISTS shows them; COPY again brings what's new (songs
 //! already here aren't copied twice).
 //!
+//! Once here, a playlist keeps up with the computer by itself (`refresh`: a look when the app opens or comes back, and
+//! every few minutes while it's open; nothing said when the computer isn't around): songs added there come over,
+//! songs taken out go (their copies too, unless something else here has them), and a playlist renamed or deleted there
+//! is renamed or deleted here. The loops and bookmarks saved on a song there come with it (`put_marks`): kept apart
+//! from the phone's own, so the phone's stay, and one of the computer's removed here doesn't come back.
+//!
 //! The computer is found by trying each address on the phone's own network for Backline's port (a phone can't hear
 //! the computers' announcements: an iPhone lets only apps Apple approves hear broadcasts), the last place it was
 //! first. An iPhone asks once to let Backline find devices on the network.
 
 use crate::api;
-use crate::yt::{hash_str, load_json, save_json, Song};
+use crate::yt::{hash_str, load_json, save_json, Kept, Loop, Mark, Song};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hasher;
@@ -20,12 +26,16 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The computer's sync port, how long a step may take, and the most one message may carry (as the computer has them).
 const SYNC_PORT: u16 = 47391;
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX: usize = 64 << 20;
+/// How often the playlists here look for changes on the computer while the app is open, and the room a copy always
+/// leaves on the phone.
+pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(180);
+pub(crate) const ROOM: u64 = 500_000_000;
 
 /// The computer this phone is linked with (computer.json).
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -40,6 +50,15 @@ pub(crate) struct Computer {
     pub copied: BTreeMap<String, String>,
     /// the songs found on YouTube instead of copied (USE YOUTUBE: little room on the phone)
     pub youtube_only: bool,
+    /// each song looked for on YouTube ("artist title"): the video found (none found: empty), so the next look
+    /// doesn't search again (COPY looks again for the ones not found)
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub found: BTreeMap<String, Song>,
+    /// when the playlists here were last seen to be as the computer has them (seconds since 1970)
+    pub checked: u64,
+    /// the songs the computer couldn't send (`key`): a look by itself doesn't ask for them again, COPY does
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub no: BTreeSet<String>,
 }
 
 impl Computer {
@@ -48,13 +67,16 @@ impl Computer {
     }
 }
 
-/// A playlist kept on the phone (lists.json): its name, the computer it came from, its songs.
+/// A playlist kept on the phone (lists.json): its name, the computer it came from, its songs (and each one as the
+/// computer knows it, `song_key`: a playlist renamed there is known by them).
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub(crate) struct List {
     pub name: String,
     pub from: String,
     pub songs: Vec<Song>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 /// A playlist as the computer lists it.
@@ -77,6 +99,35 @@ pub(crate) struct PhoneSong {
     pub dur: f32,
     pub size: u64,
     pub id: i64,
+    /// the loops and bookmarks saved on it there
+    pub loops: Vec<PhoneLoop>,
+    pub marks: Vec<PhoneMark>,
+}
+
+/// A loop saved on a song on the computer: its name, where it starts and ends (seconds).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct PhoneLoop {
+    pub name: String,
+    pub a: f32,
+    pub b: f32,
+}
+
+/// A bookmark on a song on the computer: where (seconds), its name.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct PhoneMark {
+    pub t: f32,
+    pub name: String,
+}
+
+/// The computer's loops and bookmarks on a song that came from it (its copy here, or the very recording), to put on
+/// it (`put_marks`, on the screen's thread: practice.json is the app's).
+#[derive(Clone)]
+pub(crate) struct SongMarks {
+    pub song: Song,
+    pub loops: Vec<PhoneLoop>,
+    pub marks: Vec<PhoneMark>,
 }
 
 /// The messages this side uses, named and shaped as the computer's (sync.rs `Wire`).
@@ -113,6 +164,10 @@ pub(crate) struct Progress {
     pub comp: Option<Computer>,
     /// the copy finished: lists.json to read again
     pub copied: bool,
+    /// the computer's loops and bookmarks for the songs that came, to put on them
+    pub marks: Vec<SongMarks>,
+    /// what a look by itself has to say (new songs that don't fit)
+    pub note: String,
 }
 
 /// MY TRACKS > LISTS: the computer, the playlists here, the code being typed, the playlist open, the picks.
@@ -131,6 +186,10 @@ pub(crate) struct Pickup {
     /// (a test copy: COPY pressed by itself once the computer's playlists are in; every playlist picked)
     pub auto_copy: bool,
     pub auto_pick: bool,
+    /// when the playlists here last looked for changes on the computer (the first look a few seconds after start)
+    pub checked: Option<Instant>,
+    /// playlists or songs gone from here: copies nothing uses any more to take off the phone (`drop_unused_copies`)
+    pub tidy: bool,
 }
 
 impl Pickup {
@@ -140,7 +199,20 @@ impl Pickup {
             comp.me = random().max(1);
             save_json("computer.json", &comp);
         }
-        Pickup { comp, lists: load_json("lists.json"), code: String::new(), open: None, chosen: None, prog: Default::default(), asked: false, del_ask: false, auto_copy: false, auto_pick: false }
+        Pickup {
+            comp,
+            lists: load_json("lists.json"),
+            code: String::new(),
+            open: None,
+            chosen: None,
+            prog: Default::default(),
+            asked: false,
+            del_ask: false,
+            auto_copy: false,
+            auto_pick: false,
+            checked: Instant::now().checked_sub(CHECK_EVERY.saturating_sub(Duration::from_secs(4))),
+            tidy: false,
+        }
     }
 
     pub(crate) fn progress(&self) -> Progress {
@@ -151,23 +223,32 @@ impl Pickup {
         lock(&self.prog).busy
     }
 
-    /// What the background work left: the computer to keep, the playlists to read again.
+    /// What the background work left: the computer to keep, the playlists to read again (the one open stays open; the
+    /// picks made again from what's here, so a playlist renamed on the computer is picked by its new name).
     pub(crate) fn take(&mut self) {
         let mut p = lock(&self.prog);
         if let Some(c) = p.comp.take() {
             self.comp = c;
         }
         if std::mem::take(&mut p.copied) {
+            let open = self.open.and_then(|i| self.lists.get(i)).map(|l| (l.name.clone(), l.from.clone()));
             self.lists = load_json("lists.json");
-            self.open = None;
+            self.open = open.and_then(|(name, from)| self.lists.iter().position(|l| l.name == name && l.from == from));
+            self.chosen = None;
+            self.tidy = true;
         }
+    }
+
+    /// The computer's loops and bookmarks for the songs that came (once).
+    pub(crate) fn take_marks(&self) -> Vec<SongMarks> {
+        std::mem::take(&mut lock(&self.prog).marks)
     }
 
     /// Link with the computer showing this code, then look at its playlists.
     pub(crate) fn link(&self, code: &str) {
         let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
         let comp = self.comp.clone();
-        self.work(move |p| {
+        self.work(false, move |p| {
             say(p, "Looking for your computer...");
             let comp = link_with(&comp, &code, p)?;
             lock(p).comp = Some(comp.clone());
@@ -178,7 +259,7 @@ impl Pickup {
     /// Look at the computer's playlists again.
     pub(crate) fn look(&self) {
         let comp = self.comp.clone();
-        self.work(move |p| look_at(&comp, p));
+        self.work(false, move |p| look_at(&comp, p));
     }
 
     /// Copy the computer's playlists picked to the phone (USE YOUTUBE: their songs not copied yet found on YouTube
@@ -187,33 +268,52 @@ impl Pickup {
         let comp = self.comp.clone();
         let chosen = self.chosen.clone().unwrap_or_default();
         let Some(there) = self.progress().there else { return };
-        let lists: Vec<PhoneList> = there
-            .iter()
-            .filter(|l| chosen.contains(&l.name))
-            .map(|l| {
-                let mut l = l.clone();
-                if comp.youtube_only {
-                    for s in l.songs.iter_mut().filter(|s| have(&comp, s).is_none()) {
-                        if s.kind == "file" {
-                            s.kind = "find".to_string();
-                        }
-                        s.id = 0;
+        let lists = prepared(&comp, there.iter().filter(|l| chosen.contains(&l.name)).cloned().collect());
+        self.work(false, move |p| copy_lists(comp, lists, false, p));
+    }
+
+    /// The playlists here from the linked computer brought up to date with it, quietly (nothing said when it isn't
+    /// around): songs added there copied, songs taken out dropped, a playlist renamed or deleted there renamed or
+    /// deleted here, the loops and bookmarks on the songs as the computer has them. New songs that don't fit: nothing
+    /// changes, and that's said.
+    pub(crate) fn refresh(&self) {
+        let comp = self.comp.clone();
+        let here: Vec<List> = self.lists.iter().filter(|l| l.from == comp.name).cloned().collect();
+        if !comp.linked() || here.is_empty() {
+            return;
+        }
+        self.work(true, move |p| {
+            say(p, &format!("Checking {} for changes...", comp.name));
+            let there = ask_lists(&comp, p, true)?;
+            lock(p).there = Some(Arc::new(there.clone()));
+            let (keep, renamed, gone) = follow(&here, &there);
+            let lists = prepared(&comp, keep);
+            let bytes = bytes_to_copy(&comp, lists.iter(), true);
+            if free_space().is_some_and(|f| bytes > f.saturating_sub(ROOM)) {
+                let n = crate::yt::fmt_size(bytes);
+                lock(p).note = format!("New songs on {} need {}, more than this phone has room for.", comp.name, n);
+                return Ok(());
+            }
+            if !renamed.is_empty() || !gone.is_empty() {
+                let mut kept: Vec<List> = load_json("lists.json");
+                kept.retain(|k| !(k.from == comp.name && gone.contains(&k.name)));
+                for (old, new) in &renamed {
+                    if let Some(k) = kept.iter_mut().find(|k| k.from == comp.name && &k.name == old) {
+                        k.name = new.clone();
                     }
                 }
-                l
-            })
-            .collect();
-        self.work(move |p| copy_lists(comp, lists, p));
+                save_json("lists.json", &kept);
+                api::log(&format!("pickup: renamed {:?}, gone {:?}", renamed, gone));
+                lock(p).copied = true;
+            }
+            copy_lists(comp, lists, true, p)
+        });
     }
 
     /// How much a copy of these playlists would bring onto the phone: the songs not here yet, each once (none with
     /// USE YOUTUBE).
     pub(crate) fn new_bytes<'a>(&self, lists: impl Iterator<Item = &'a PhoneList>) -> u64 {
-        if self.comp.youtube_only {
-            return 0;
-        }
-        let mut seen = BTreeSet::new();
-        lists.flat_map(|l| l.songs.iter()).filter(|s| to_copy(&self.comp, s) && seen.insert(key(s))).map(|s| s.size).sum()
+        bytes_to_copy(&self.comp, lists, false)
     }
 
     /// Unlink: the code is typed again to copy more (the playlists here stay).
@@ -224,33 +324,31 @@ impl Pickup {
         self.chosen = None;
     }
 
-    /// A playlist taken off the phone (its copied files too, unless another playlist has them).
+    /// A playlist taken off the phone (its copied files too, unless something else here has them: the app's
+    /// `drop_unused_copies`). Not while a copy or a look is under way (it writes the playlists too).
     pub(crate) fn remove(&mut self, i: usize) {
-        if i >= self.lists.len() {
+        if i >= self.lists.len() || self.busy() {
             return;
         }
-        let gone = self.lists.remove(i);
-        let kept: BTreeSet<&str> = self.lists.iter().flat_map(|l| l.songs.iter()).map(|s| s.path.as_str()).collect();
-        let dir = files_dir();
-        for s in gone.songs.iter().filter(|s| !s.path.is_empty() && !kept.contains(s.path.as_str())) {
-            if std::path::Path::new(&s.path).starts_with(&dir) {
-                let _ = std::fs::remove_file(&s.path);
-                self.comp.copied.retain(|_, here| here != &s.path);
-            }
-        }
+        self.lists.remove(i);
         save_json("lists.json", &self.lists);
-        save_json("computer.json", &self.comp);
         self.open = None;
+        self.tidy = true;
     }
 
-    fn work(&self, f: impl FnOnce(&Arc<Mutex<Progress>>) -> Result<(), String> + Send + 'static) {
+    /// Work in the background (one piece at a time). `quiet`: a look by itself, whose failures (the computer not
+    /// around) are only written to the log.
+    fn work(&self, quiet: bool, f: impl FnOnce(&Arc<Mutex<Progress>>) -> Result<(), String> + Send + 'static) {
         {
             let mut p = lock(&self.prog);
             if p.busy {
                 return;
             }
             p.busy = true;
-            p.err.clear();
+            if !quiet {
+                p.err.clear();
+            }
+            p.note.clear();
             p.done = 0.0;
         }
         let prog = self.prog.clone();
@@ -261,10 +359,103 @@ impl Pickup {
             p.step.clear();
             if let Err(e) = r {
                 api::log(&format!("pickup: {}", e));
-                p.err = e;
+                if !quiet {
+                    p.err = e;
+                }
             }
         });
     }
+}
+
+/// The playlists as they're copied: with USE YOUTUBE, their songs not on the phone yet are found on YouTube.
+fn prepared(comp: &Computer, lists: Vec<PhoneList>) -> Vec<PhoneList> {
+    let mut lists = lists;
+    if comp.youtube_only {
+        for s in lists.iter_mut().flat_map(|l| l.songs.iter_mut()).filter(|s| have(comp, s).is_none()) {
+            if s.kind == "file" {
+                s.kind = "find".to_string();
+            }
+            s.id = 0;
+        }
+    }
+    lists
+}
+
+/// How much a copy of these playlists would bring onto the phone: the songs not here yet, each once (none with USE
+/// YOUTUBE; `quiet`, a look by itself: not the ones the computer couldn't send).
+fn bytes_to_copy<'a>(comp: &Computer, lists: impl Iterator<Item = &'a PhoneList>, quiet: bool) -> u64 {
+    if comp.youtube_only {
+        return 0;
+    }
+    let mut seen = BTreeSet::new();
+    lists.flat_map(|l| l.songs.iter()).filter(|s| to_copy(comp, s) && !(quiet && comp.no.contains(&key(s))) && seen.insert(key(s))).map(|s| s.size).sum()
+}
+
+/// The computer's playlists the phone's (from it) keep up with: the one of the same name, else (renamed there) the one
+/// with the most of its songs, at least half, that no playlist here is named for. And the phone's that are gone there
+/// (none when the computer has no playlists at all: more likely a fresh start there than every one deleted).
+fn follow(here: &[List], there: &[PhoneList]) -> (Vec<PhoneList>, Vec<(String, String)>, Vec<String>) {
+    let (mut keep, mut renamed, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+    let mut taken: BTreeSet<&str> = here.iter().map(|h| h.name.as_str()).collect();
+    for h in here {
+        if let Some(t) = there.iter().find(|t| t.name == h.name) {
+            keep.push(t.clone());
+            continue;
+        }
+        // (a playlist copied before the keys were kept: its songs' names here, as the computer named the ones copied)
+        let mine: BTreeSet<String> = match h.keys.is_empty() {
+            true => h.songs.iter().map(|s| format!("{}|{}", s.title, s.channel)).collect(),
+            false => h.keys.iter().cloned().collect(),
+        };
+        let best = there
+            .iter()
+            .filter(|t| !taken.contains(t.name.as_str()))
+            .map(|t| (t.songs.iter().filter(|s| mine.contains(&song_key(s))).count(), t))
+            .filter(|(n, t)| *n > 0 && n * 2 >= mine.len().min(t.songs.len()))
+            .max_by_key(|(n, _)| *n);
+        match best {
+            Some((_, t)) => {
+                taken.insert(t.name.as_str());
+                renamed.push((h.name.clone(), t.name.clone()));
+                keep.push(t.clone());
+            }
+            None if !there.is_empty() => gone.push(h.name.clone()),
+            None => {}
+        }
+    }
+    (keep, renamed, gone)
+}
+
+/// The computer's loops and bookmarks on a song put in place of the ones it sent before. The phone's own stay; one of
+/// the computer's removed here stays removed (while the computer still has it); one where the phone has its own isn't
+/// doubled. The computer's come first, as it has them. True when anything changed.
+pub(crate) fn put_marks(k: &mut Kept, loops: &[PhoneLoop], marks: &[PhoneMark]) -> bool {
+    let near = |x: f32, y: f32| (x - y).abs() < 0.05;
+    let before = (k.loops.clone(), k.marks.clone(), k.gone_loops.len(), k.gone_marks.len());
+    k.gone_loops.retain(|g| loops.iter().any(|l| near(l.a, g[0]) && near(l.b, g[1])));
+    k.gone_marks.retain(|g| marks.iter().any(|m| near(m.t, *g)));
+    let own: Vec<Loop> = k.loops.iter().filter(|l| !l.pc).cloned().collect();
+    let mut out: Vec<Loop> = Vec::new();
+    for (i, l) in loops.iter().enumerate().filter(|(_, l)| l.b > l.a) {
+        let mine = own.iter().any(|o| near(o.a, l.a) && near(o.b, l.b));
+        let gone = k.gone_loops.iter().any(|g| near(g[0], l.a) && near(g[1], l.b));
+        if !mine && !gone {
+            let name = if l.name.trim().is_empty() { format!("Loop {}", i + 1) } else { l.name.clone() };
+            out.push(Loop { name, a: l.a, b: l.b, pc: true });
+        }
+    }
+    out.extend(own);
+    k.loops = out;
+    let own: Vec<Mark> = k.marks.iter().filter(|m| !m.pc).cloned().collect();
+    let mut out: Vec<Mark> = marks
+        .iter()
+        .filter(|m| !own.iter().any(|o| near(o.t, m.t)) && !k.gone_marks.iter().any(|g| near(*g, m.t)))
+        .map(|m| Mark { t: m.t, name: m.name.clone(), pc: true })
+        .collect();
+    out.extend(own);
+    out.sort_by(|a, b| a.t.total_cmp(&b.t));
+    k.marks = out;
+    (k.loops.clone(), k.marks.clone(), k.gone_loops.len(), k.gone_marks.len()) != before
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -424,11 +615,16 @@ fn link_with(comp: &Computer, code: &str, p: &Arc<Mutex<Progress>>) -> Result<Co
     })
 }
 
-/// A call to the linked computer, proven (it holds the key): where it was last, else wherever it is now.
-fn call(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(Conn, Computer), String> {
+/// A call to the linked computer, proven (it holds the key): where it was last, else wherever it is now (`quiet`: one
+/// look over the network, no waiting for it).
+fn call(comp: &Computer, p: &Arc<Mutex<Progress>>, quiet: bool) -> Result<(Conn, Computer), String> {
     let mut tried = Vec::new();
     for round in 0..2 {
-        let addrs: Vec<SocketAddr> = if round == 0 { comp.addr.parse().into_iter().collect() } else { find("", p) };
+        let addrs: Vec<SocketAddr> = match round {
+            0 => comp.addr.parse().into_iter().collect(),
+            _ if quiet => open_ports(""),
+            _ => find("", p),
+        };
         for a in addrs {
             if tried.contains(&a) {
                 continue;
@@ -465,13 +661,17 @@ fn call(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(Conn, Computer), S
 /// The computer's playlists, into the progress (to pick from and copy).
 fn look_at(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
     say(p, &format!("Asking {} for its playlists...", comp.name));
-    let (mut c, _) = call(comp, p)?;
+    let lists = ask_lists(comp, p, false)?;
+    lock(p).there = Some(Arc::new(lists));
+    Ok(())
+}
+
+/// The computer's playlists as it has them now.
+fn ask_lists(comp: &Computer, p: &Arc<Mutex<Progress>>, quiet: bool) -> Result<Vec<PhoneList>, String> {
+    let (mut c, _) = call(comp, p, quiet)?;
     c.send(&Wire::Lists)?;
     match c.recv()? {
-        Wire::ListsAre { lists, .. } => {
-            lock(p).there = Some(Arc::new(lists));
-            Ok(())
-        }
+        Wire::ListsAre { lists, .. } => Ok(lists),
         Wire::No { why } => Err(why),
         _ => Err("an unexpected answer".to_string()),
     }
@@ -480,14 +680,18 @@ fn look_at(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
 // ---------------------------------------------------------------- copying
 
 /// The playlists to the phone: files copied (each once), YouTube songs as they are, the rest looked for on YouTube.
-/// The phone's playlists of the same names are replaced; the others stay.
-fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
+/// The phone's playlists of the same names are replaced (only written when they change); the others stay. The
+/// computer's loops and bookmarks go with the songs (`Progress::marks`). `quiet`: a look by itself.
+fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, quiet: bool, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
+    // (computer.json written when it changes: when it was last checked alone isn't worth a write)
+    let unchecked = |c: &Computer| serde_json::to_string(&Computer { checked: 0, ..c.clone() }).unwrap_or_default();
+    let comp_before = unchecked(&comp);
     let dir = files_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // the songs to copy (each once, however many playlists have it), and how much (a song the computer gets first:
     // about)
     let mut want: Vec<&PhoneSong> = Vec::new();
-    for s in lists.iter().flat_map(|l| l.songs.iter()).filter(|s| to_copy(&comp, s)) {
+    for s in lists.iter().flat_map(|l| l.songs.iter()).filter(|s| to_copy(&comp, s) && !(quiet && comp.no.contains(&key(s)))) {
         if !want.iter().any(|w| key(w) == key(s)) {
             want.push(s);
         }
@@ -495,7 +699,7 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>
     let total: u64 = want.iter().map(|s| s.size).sum::<u64>().max(1);
     let mut got = 0u64;
     if !want.is_empty() {
-        let (mut c, now) = call(&comp, p)?;
+        let (mut c, now) = call(&comp, p, quiet)?;
         comp.addr = now.addr;
         for (i, s) in want.iter().enumerate() {
             say(p, &format!("Copying {} of {}: {}", i + 1, want.len(), s.title));
@@ -522,9 +726,13 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>
                     if s.id != 0 {
                         comp.copied.insert(id_key(s.id), here);
                     }
+                    comp.no.remove(&key(s));
                 }
                 // (that one can't be had: looked for by name instead)
-                Err(Fail::No(why)) => api::log(&format!("pickup: {}: {}", s.title, why)),
+                Err(Fail::No(why)) => {
+                    api::log(&format!("pickup: {}: {}", s.title, why));
+                    comp.no.insert(key(s));
+                }
                 Err(Fail::Net(why)) => {
                     save_json("computer.json", &comp);
                     return Err(format!("The copy stopped: {}", why));
@@ -536,41 +744,78 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, p: &Arc<Mutex<Progress>
         }
         save_json("computer.json", &comp);
     }
-    // each playlist as phone songs (the songs looked for on YouTube now, once each)
+    // each playlist as phone songs (the songs looked for on YouTube now, once each; one looked for before, as it was
+    // found then: COPY looks again for the ones not found)
     let mut found: BTreeMap<String, Option<Song>> = BTreeMap::new();
     let finds: Vec<&PhoneSong> = lists.iter().flat_map(|l| l.songs.iter()).filter(|s| (s.kind == "find" || s.kind == "file") && have(&comp, s).is_none()).collect();
     for (i, s) in finds.iter().enumerate() {
-        let q = format!("{} {}", s.artist, s.title).trim().to_string();
+        let q = query(s);
         if found.contains_key(&q) {
+            continue;
+        }
+        if let Some(f) = comp.found.get(&q).filter(|f| quiet || !f.vid.is_empty()) {
+            found.insert(q, (!f.vid.is_empty()).then(|| f.clone()));
             continue;
         }
         say(p, &format!("Finding {} of {} on YouTube: {}", i + 1, finds.len(), s.title));
         lock(p).done = (i + 1) as f32 / finds.len() as f32;
         let hit = crate::yt::yt_search(&q).ok().and_then(|v| best(s, v));
+        comp.found.insert(q.clone(), hit.clone().unwrap_or_default());
         found.insert(q, hit);
     }
     let mut kept: Vec<List> = load_json("lists.json");
+    let before = serde_json::to_string(&kept).unwrap_or_default();
     for l in &lists {
-        let songs: Vec<Song> = l
-            .songs
-            .iter()
-            .filter_map(|s| match (s.kind.as_str(), have(&comp, s)) {
-                (_, Some(here)) => Some(Song { vid: format!("file:{}", hash_str(&here)), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: here }),
-                ("yt", _) if s.src.len() == 11 => Some(Song { vid: s.src.clone(), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: String::new() }),
-                _ => found.get(format!("{} {}", s.artist, s.title).trim()).cloned().flatten(),
-            })
-            .collect();
-        let list = List { name: l.name.clone(), from: comp.name.clone(), songs };
+        let songs: Vec<Song> = l.songs.iter().filter_map(|s| phone_song(&comp, s, &found)).collect();
+        let list = List { name: l.name.clone(), from: comp.name.clone(), songs, keys: l.songs.iter().map(song_key).collect() };
         match kept.iter_mut().find(|k| k.name == l.name && k.from == comp.name) {
             Some(k) => *k = list,
             None => kept.push(list),
         }
     }
-    save_json("lists.json", &kept);
+    // the computer's loops and bookmarks, for the songs here that are its recording: its copy, the same video, or one
+    // found on YouTube as long as its own (within 2 s)
+    let mut marks: Vec<SongMarks> = Vec::new();
+    for s in lists.iter().flat_map(|l| l.songs.iter()) {
+        let Some(here) = phone_song(&comp, s, &found) else { continue };
+        let same = !here.path.is_empty() || (s.kind == "yt" && here.vid == s.src) || (s.dur > 0.0 && here.secs > 0.0 && (here.secs - s.dur).abs() <= 2.0);
+        if same && !marks.iter().any(|m| m.song.vid == here.vid) {
+            marks.push(SongMarks { song: here, loops: s.loops.clone(), marks: s.marks.clone() });
+        }
+    }
+    comp.checked = crate::yt::now_secs();
     let mut pr = lock(p);
-    pr.copied = true;
+    if serde_json::to_string(&kept).unwrap_or_default() != before {
+        save_json("lists.json", &kept);
+        pr.copied = true;
+    }
+    if unchecked(&comp) != comp_before {
+        save_json("computer.json", &comp);
+    }
+    pr.marks = marks;
     pr.comp = Some(comp);
     Ok(())
+}
+
+/// A song from the computer as it is on the phone: its copy here, the computer's YouTube video, or the one found on
+/// YouTube for it (none: not found).
+fn phone_song(comp: &Computer, s: &PhoneSong, found: &BTreeMap<String, Option<Song>>) -> Option<Song> {
+    match (s.kind.as_str(), have(comp, s)) {
+        (_, Some(here)) => Some(Song { vid: format!("file:{}", hash_str(&here)), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: here }),
+        ("yt", _) if s.src.len() == 11 => Some(Song { vid: s.src.clone(), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: String::new() }),
+        _ => found.get(&query(s)).cloned().flatten(),
+    }
+}
+
+/// What a song is looked for on YouTube by: its artist and title.
+fn query(s: &PhoneSong) -> String {
+    format!("{} {}", s.artist, s.title).trim().to_string()
+}
+
+/// A song as the computer names it (the same whether it's saved there or not, copied or found on YouTube): its title
+/// and artist.
+fn song_key(s: &PhoneSong) -> String {
+    format!("{}|{}", s.title, s.artist)
 }
 
 /// Where a song from the computer is on the phone, if it's been copied: a file by where it is there (the same size),
@@ -780,4 +1025,85 @@ fn session(key: [u64; 2], a: u64, b: u64) -> [u64; 2] {
 
 fn le(n: u64) -> [u8; 8] {
     n.to_le_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lp(name: &str, a: f32, b: f32) -> PhoneLoop {
+        PhoneLoop { name: name.into(), a, b }
+    }
+
+    fn mk(t: f32, name: &str) -> PhoneMark {
+        PhoneMark { t, name: name.into() }
+    }
+
+    #[test]
+    fn the_computers_loops_and_bookmarks_come_with_the_song() {
+        let mut k = Kept::default();
+        // the phone's own loop and bookmark are there first
+        k.loops.push(Loop { name: "mine".into(), a: 1.0, b: 2.0, pc: false });
+        k.marks.push(Mark { t: 50.0, name: "my spot".into(), pc: false });
+        // the computer's come in front of them; one the phone already has isn't doubled
+        assert!(put_marks(&mut k, &[lp("head", 10.0, 20.0), lp("same as mine", 1.01, 2.0), lp("", 30.0, 40.0)], &[mk(5.0, "solo"), mk(50.02, "")]));
+        let names: Vec<&str> = k.loops.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["head", "Loop 3", "mine"]);
+        assert_eq!(k.marks.iter().map(|m| (m.t, m.pc)).collect::<Vec<_>>(), [(5.0, true), (50.0, false)]);
+        // the same again: nothing changes
+        assert!(!put_marks(&mut k, &[lp("head", 10.0, 20.0), lp("same as mine", 1.01, 2.0), lp("", 30.0, 40.0)], &[mk(5.0, "solo"), mk(50.02, "")]));
+        // renamed on the computer: renamed here; one deleted there: gone here (the phone's own stays)
+        assert!(put_marks(&mut k, &[lp("the head", 10.0, 20.0)], &[]));
+        assert_eq!(k.loops.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["the head", "mine"]);
+        assert_eq!(k.marks.len(), 1);
+    }
+
+    #[test]
+    fn a_computer_loop_removed_on_the_phone_stays_removed() {
+        let mut k = Kept::default();
+        put_marks(&mut k, &[lp("head", 10.0, 20.0), lp("bridge", 30.0, 40.0)], &[mk(5.0, "solo")]);
+        // removed here (as practice.rs does)
+        let l = k.loops.remove(0);
+        k.gone_loops.push([l.a, l.b]);
+        let m = k.marks.remove(0);
+        k.gone_marks.push(m.t);
+        put_marks(&mut k, &[lp("head", 10.0, 20.0), lp("bridge", 30.0, 40.0)], &[mk(5.0, "solo")]);
+        assert_eq!(k.loops.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["bridge"]);
+        assert!(k.marks.is_empty());
+        // deleted on the computer too: forgotten, so one saved there again later does come
+        put_marks(&mut k, &[lp("bridge", 30.0, 40.0)], &[]);
+        assert!(k.gone_loops.is_empty() && k.gone_marks.is_empty());
+        put_marks(&mut k, &[lp("head again", 10.0, 20.0), lp("bridge", 30.0, 40.0)], &[]);
+        assert_eq!(k.loops.len(), 2);
+    }
+
+    fn song(title: &str) -> PhoneSong {
+        PhoneSong { kind: "find".into(), title: title.into(), artist: "Joe Henderson".into(), ..Default::default() }
+    }
+
+    fn there(name: &str, titles: &[&str]) -> PhoneList {
+        PhoneList { name: name.into(), songs: titles.iter().map(|t| song(t)).collect() }
+    }
+
+    fn here(name: &str, titles: &[&str]) -> List {
+        List { name: name.into(), from: "DESKTOP".into(), keys: titles.iter().map(|t| song_key(&song(t))).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn playlists_here_follow_renames_and_deletes_on_the_computer() {
+        let phone = [here("Gig", &["Blue Bossa", "Recorda Me", "Inner Urge"]), here("Old", &["Isotope"]), here("Same", &["Punjab"])];
+        // "Gig" renamed "Friday gig" (a song added), "Old" deleted, "Same" as it was; "New" there isn't picked
+        let comp = [there("Friday gig", &["Blue Bossa", "Recorda Me", "Inner Urge", "Serenity"]), there("Same", &["Punjab", "Mamacita"]), there("New", &["Isotope 2"])];
+        let (keep, renamed, gone) = follow(&phone, &comp);
+        assert_eq!(keep.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Friday gig", "Same"]);
+        assert_eq!(renamed, [("Gig".to_string(), "Friday gig".to_string())]);
+        assert_eq!(gone, ["Old"]);
+        // a computer with no playlists at all: nothing here is taken away
+        let (keep, renamed, gone) = follow(&phone, &[]);
+        assert!(keep.is_empty() && renamed.is_empty() && gone.is_empty());
+        // too few songs in common for a rename: gone
+        let (_, renamed, gone) = follow(&[here("Gig", &["A", "B", "C", "D"])], &[there("Other", &["A", "X", "Y", "Z"])]);
+        assert!(renamed.is_empty());
+        assert_eq!(gone, ["Gig"]);
+    }
 }

@@ -18,21 +18,25 @@ pub(crate) struct Song {
     pub path: String,
 }
 
-/// A saved loop.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+/// A saved loop (`pc`: one saved on your computer, kept as it has it: pickup.rs `put_marks`).
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Loop {
     pub name: String,
     pub a: f32,
     pub b: f32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pc: bool,
 }
 
-/// A bookmark: a spot in the song, and its name.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+/// A bookmark: a spot in the song, and its name (`pc`: from your computer; named here, it's the phone's own).
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Mark {
     pub t: f32,
     pub name: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pc: bool,
 }
 
 /// What you've kept for a song: its loops and bookmarks, and the speed, pitch and tempo you left it at.
@@ -50,6 +54,11 @@ pub(crate) struct Kept {
     /// the song itself (the Loops list shows it, a phone track too) and when you last practised it (seconds since 1970)
     pub song: Song,
     pub at: u64,
+    /// your computer's loops (where they start and end) and bookmarks you removed here: they don't come back
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gone_loops: Vec<[f32; 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gone_marks: Vec<f32>,
 }
 
 /// Seconds since 1970.
