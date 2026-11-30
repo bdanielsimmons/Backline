@@ -341,6 +341,8 @@ enum Msg {
     /// SYNC: files that came from your other computer (read them again), and library parts (put them in)
     SyncFiles(Vec<String>),
     SyncLibrary(Vec<(String, serde_json::Value)>),
+    /// loops and bookmarks made, renamed or removed on your phone, for songs in the playlists it copied
+    PhoneMarks(Vec<sync::PhoneMarks>),
     /// your own Tidal playlists, for adding to: (id, name)
     TidalLists(Result<Vec<(String, String)>, String>),
     /// a song put in a Tidal playlist: what to say
@@ -2266,6 +2268,7 @@ impl App {
                 let _ = tx.send(match inc {
                     sync::Incoming::Files(v) => Msg::SyncFiles(v),
                     sync::Incoming::Library(v) => Msg::SyncLibrary(v),
+                    sync::Incoming::PhoneMarks(v) => Msg::PhoneMarks(v),
                 });
                 ctx.request_repaint();
             }));

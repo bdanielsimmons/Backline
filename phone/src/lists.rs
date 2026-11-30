@@ -23,8 +23,30 @@ impl App {
             self.ctx.request_repaint_after(Duration::from_millis(500));
         } else if self.pick.comp.linked() && self.pick.checked.map_or(true, |t| t.elapsed() >= crate::pickup::CHECK_EVERY) {
             self.pick.checked = Some(Instant::now());
-            self.pick.refresh();
+            let mine = self.marks_for_computer();
+            self.pick.refresh(mine);
         }
+    }
+
+    /// What goes back to the computer with the next look: on each of its songs here, the loops and bookmarks made or
+    /// renamed on the phone, and its own removed here.
+    fn marks_for_computer(&self) -> Vec<crate::pickup::PhoneMarks> {
+        use crate::pickup::{PhoneLoop, PhoneMark, PhoneMarks};
+        let mut out = Vec::new();
+        for (vid, k) in &self.kept {
+            let Some(&tid) = self.pick.comp.tids.get(vid) else { continue };
+            let m = PhoneMarks {
+                tid,
+                loops: k.loops.iter().filter(|l| !l.pc).map(|l| PhoneLoop { name: l.name.clone(), a: l.a, b: l.b }).collect(),
+                marks: k.marks.iter().filter(|m| !m.pc).map(|m| PhoneMark { t: m.t, name: m.name.clone() }).collect(),
+                gone_loops: k.gone_loops.clone(),
+                gone_marks: k.gone_marks.clone(),
+            };
+            if !(m.loops.is_empty() && m.marks.is_empty() && m.gone_loops.is_empty() && m.gone_marks.is_empty()) {
+                out.push(m);
+            }
+        }
+        out
     }
 
     /// The computer's loops and bookmarks on the songs that came from it, each put in place of the ones it sent before

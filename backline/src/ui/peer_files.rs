@@ -359,7 +359,8 @@ impl App {
                 },
                 _ => ("find", String::new(), 0),
             };
-            sync::PhoneSong { kind: kind.to_string(), src, title: v.title.clone(), artist: v.artist.clone(), dur: v.dur, size: 0, id, loops, marks }
+            let (title, artist) = (v.title.clone(), v.artist.clone());
+            sync::PhoneSong { kind: kind.to_string(), src, title, artist, dur: v.dur, size: 0, id, loops, marks, tid: item.id }
         };
         let lists = self
             .store
@@ -374,6 +375,74 @@ impl App {
             crate::fetch_audio(&api, id, lossless, keep, vid.map(crate::sources::Src::Yt))
         });
         sync::share_lists(lists, fetch);
+    }
+
+    /// Loops and bookmarks from your phone, for songs in the playlists it copied: new ones saved on the song as if
+    /// saved here (the song kept for practice and listed in LOOPS), renamed ones renamed, and ones removed there
+    /// removed here (on your copy of a Tidal song too, where its loops can be).
+    pub(crate) fn phone_marks_in(&mut self, songs: Vec<sync::PhoneMarks>) {
+        let near = |x: f32, y: f32| (x - y).abs() < 0.05;
+        for m in songs {
+            let item = self.store.playlists.iter().flat_map(|p| p.items.iter()).find(|v| v.id == m.tid).cloned();
+            let mut ids = vec![m.tid];
+            ids.extend(item.as_ref().filter(|v| v.kind == "tidal").and_then(|v| self.store.my_copies.get(&v.id)).map(|c| c.id));
+            // removed and renamed, wherever they are
+            for id in &ids {
+                if let Some(l) = self.store.sections.get_mut(id) {
+                    l.retain(|s| !m.gone_loops.iter().any(|g| near(g[0], s.a) && near(g[1], s.b)));
+                    for x in &m.loops {
+                        if let Some(s) = l.iter_mut().find(|s| near(s.a, x.a) && near(s.b, x.b)) {
+                            s.name = x.name.clone();
+                        }
+                    }
+                }
+                if let Some(l) = self.store.marks.get_mut(id) {
+                    l.retain(|b| !m.gone_marks.iter().any(|g| near(*g, b.t)));
+                    for x in &m.marks {
+                        if let Some(b) = l.iter_mut().find(|b| near(b.t, x.t)) {
+                            b.name = x.name.clone();
+                        }
+                    }
+                }
+            }
+            // new ones, on the song itself
+            let has_loop = |app: &App, a: f32, b: f32| ids.iter().any(|id| app.store.sections.get(id).is_some_and(|l| l.iter().any(|s| near(s.a, a) && near(s.b, b))));
+            let has_mark = |app: &App, t: f32| ids.iter().any(|id| app.store.marks.get(id).is_some_and(|l| l.iter().any(|b| near(b.t, t))));
+            let new_loops: Vec<store::Section> = m
+                .loops
+                .iter()
+                .filter(|x| x.b > x.a && !has_loop(self, x.a, x.b))
+                .map(|x| store::Section { name: x.name.clone(), a: x.a, b: x.b, saved: store::today_str(), ..Default::default() })
+                .collect();
+            let new_marks: Vec<f32> = m.marks.iter().filter(|x| !has_mark(self, x.t)).map(|x| x.t).collect();
+            let added = !new_loops.is_empty() || !new_marks.is_empty();
+            self.store.sections.entry(m.tid).or_default().extend(new_loops);
+            for t in new_marks {
+                // (a colour not on the song yet, as a bookmark made here gets)
+                let used: Vec<[u8; 3]> = self.store.marks.get(&m.tid).map(|l| l.iter().map(|b| b.col).collect()).unwrap_or_default();
+                let col = crate::views::MARK_COLS.iter().copied().find(|c| !used.contains(c)).unwrap_or(crate::views::MARK_COLS[0]);
+                let name = m.marks.iter().find(|x| x.t == t).map(|x| x.name.clone()).unwrap_or_default();
+                let l = self.store.marks.entry(m.tid).or_default();
+                l.push(store::Bookmark { t, col, name, saved: store::today_str(), ..Default::default() });
+                l.sort_by(|a, b| a.t.total_cmp(&b.t));
+            }
+            for id in &ids {
+                if self.store.sections.get(id).is_some_and(|l| l.is_empty()) {
+                    self.store.sections.remove(id);
+                }
+                if self.store.marks.get(id).is_some_and(|l| l.is_empty()) {
+                    self.store.marks.remove(id);
+                }
+            }
+            if added {
+                if let Some(v) = item {
+                    self.store.songs.entry(m.tid).or_insert(v);
+                }
+                self.keep_for_practice(m.tid);
+            }
+        }
+        self.store_dirty = true;
+        self.serial += 1;
     }
 
     /// Ask the other computer for its songs.

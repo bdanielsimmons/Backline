@@ -35,7 +35,8 @@
 //! video, or one to look for on YouTube by name, with the loops and bookmarks saved on it) and the files in them. A
 //! Tidal or YouTube song not here yet is got here first, as the app plays it, and sent the same way (`Wire::Fetch`);
 //! only when it can't be does the phone look for it on YouTube. The phone asks again now and then, so the playlists
-//! on it keep up with the ones here. Nothing goes the other way.
+//! on it keep up with the ones here, and first sends the loops and bookmarks made on it for those songs, renamed, or
+//! removed (`Wire::Marks`: put in the app's library, `Incoming::PhoneMarks`). Nothing else goes the other way.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,6 +135,45 @@ pub(crate) struct PhoneSong {
     pub loops: Vec<PhoneLoop>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<PhoneMark>,
+    /// the song's number here (the one its loops are kept under): the phone's loops on it come back by it (`Marks`)
+    pub tid: i64,
+}
+
+/// A song's loops and bookmarks from a phone (`Wire::Marks`, by `tid`): ones made or renamed there (the same spot
+/// here: renamed), and ones of this computer's removed there (where they start and end; a bookmark's spot).
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct PhoneMarks {
+    pub tid: i64,
+    pub loops: Vec<PhoneLoop>,
+    pub marks: Vec<PhoneMark>,
+    pub gone_loops: Vec<[f32; 2]>,
+    pub gone_marks: Vec<f32>,
+}
+
+impl PhoneMarks {
+    /// Put into a song's loops and bookmarks as a phone sends them (this computer's shared playlists keep up at once;
+    /// the app does the same to its library: `App::phone_marks_in`). True when anything changed.
+    pub(crate) fn put_into(&self, loops: &mut Vec<PhoneLoop>, marks: &mut Vec<PhoneMark>) -> bool {
+        let near = |x: f32, y: f32| (x - y).abs() < 0.05;
+        let before = (loops.clone(), marks.clone());
+        loops.retain(|l| !self.gone_loops.iter().any(|g| near(g[0], l.a) && near(g[1], l.b)));
+        marks.retain(|m| !self.gone_marks.iter().any(|g| near(*g, m.t)));
+        for l in self.loops.iter().filter(|l| l.b > l.a) {
+            match loops.iter_mut().find(|x| near(x.a, l.a) && near(x.b, l.b)) {
+                Some(x) => x.name = l.name.clone(),
+                None => loops.push(l.clone()),
+            }
+        }
+        for m in &self.marks {
+            match marks.iter_mut().find(|x| near(x.t, m.t)) {
+                Some(x) => x.name = m.name.clone(),
+                None => marks.push(m.clone()),
+            }
+        }
+        marks.sort_by(|a, b| a.t.total_cmp(&b.t));
+        (loops.clone(), marks.clone()) != before
+    }
 }
 
 /// A loop saved on a song here, as a phone gets it: its name, where it starts and ends (seconds).
@@ -176,10 +216,12 @@ struct Peer {
     last: u64,
 }
 
-/// What the app is handed: files written (read them again), or library parts to put in (then `library_saved`).
+/// What the app is handed: files written (read them again), library parts to put in (then `library_saved`), or a
+/// phone's loops and bookmarks for songs in the playlists it copied.
 pub(crate) enum Incoming {
     Files(Vec<String>),
     Library(Vec<(String, Value)>),
+    PhoneMarks(Vec<PhoneMarks>),
 }
 
 pub(crate) type Sink = Box<dyn Fn(Incoming) + Send + Sync>;
@@ -1361,6 +1403,23 @@ impl Engine {
                     }
                 }
                 Wire::Fetch { id } => self.fetch_for_phone(&mut c, id)?,
+                Wire::Marks { songs } => {
+                    // (only songs in the playlists it may copy; the playlists here at once, the app's library after)
+                    let mut lists = lock(&self.lists);
+                    let songs: Vec<PhoneMarks> =
+                        songs.into_iter().filter(|m| m.tid != 0 && lists.iter().flat_map(|l| l.songs.iter()).any(|s| s.tid == m.tid)).collect();
+                    for m in &songs {
+                        for s in lists.iter_mut().flat_map(|l| l.songs.iter_mut()).filter(|s| s.tid == m.tid) {
+                            m.put_into(&mut s.loops, &mut s.marks);
+                        }
+                    }
+                    drop(lists);
+                    if !songs.is_empty() {
+                        log(&format!("phone: loops and bookmarks for {} songs", songs.len()));
+                        (self.sink)(Incoming::PhoneMarks(songs));
+                    }
+                    c.send(&Wire::Took)?;
+                }
                 _ => return Err("an unexpected message".to_string()),
             }
         }
@@ -1922,6 +1981,10 @@ enum Wire {
     /// got here, then it comes as Get's file does (or No)
     Fetch { id: i64 },
     Wait,
+    /// a phone's loops and bookmarks for songs in the playlists (`PhoneMarks`), answered with Took once they're in
+    /// the playlists it gets next
+    Marks { songs: Vec<PhoneMarks> },
+    Took,
 }
 
 /// The logs a linked computer may ask for: this run's and the last (log.txt, log.old.txt), and the crashes Windows
@@ -2151,6 +2214,10 @@ mod tests {
         let slot: Arc<Mutex<Option<Arc<Engine>>>> = Arc::new(Mutex::new(None));
         let (d, s2) = (dir.to_path_buf(), slot.clone());
         let sink: Sink = Box::new(move |inc| {
+            // (a phone's loops and bookmarks: kept where the test can read them)
+            if let Incoming::PhoneMarks(songs) = &inc {
+                std::fs::write(d.join("phone_marks.json"), serde_json::to_string(songs).unwrap()).unwrap();
+            }
             if let Incoming::Library(parts) = inc {
                 let p = d.join("library.json");
                 let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_default()).unwrap_or(json!({}));
@@ -2331,6 +2398,44 @@ mod tests {
         c.send(&Wire::Lists).unwrap();
         assert!(matches!(c.recv().unwrap(), Wire::ListsAre { .. }));
         assert_eq!(*lock(&asked), [(9, None), (-5, Some("abcdefghijk".to_string())), (13, None)]);
+        drop(c);
+        a.gen.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_phones_loops_and_bookmarks_come_back_to_the_computer() {
+        let d = temp("phone_marks");
+        let a = computer(&d, 52, "PC");
+        let lp = |name: &str, a: f32, b: f32| PhoneLoop { name: name.into(), a, b };
+        let mk = |t: f32, name: &str| PhoneMark { t, name: name.into() };
+        *lock(&a.lists) = vec![PhoneList {
+            name: "Tunes".into(),
+            songs: vec![PhoneSong {
+                kind: "find".into(),
+                title: "Blue Bossa".into(),
+                id: 9,
+                tid: 9,
+                loops: vec![lp("Head", 10.0, 20.0), lp("Solo", 30.0, 40.0)],
+                marks: vec![mk(5.0, "")],
+                ..Default::default()
+            }],
+        }];
+        let code = lock(&a.saved).code.clone();
+        let key = phone_link(at(&a), 4, &code).unwrap();
+        let mut c = phone_call(at(&a), 4, key).unwrap();
+        // made on the phone: a loop, a name for the bookmark; removed there: "Solo"; and a song not in a playlist
+        let mine = PhoneMarks { tid: 9, loops: vec![lp("Bridge", 50.0, 60.0)], marks: vec![mk(5.01, "Intro")], gone_loops: vec![[30.0, 40.0]], ..Default::default() };
+        let stranger = PhoneMarks { tid: 77, loops: vec![lp("No", 1.0, 2.0)], ..Default::default() };
+        c.send(&Wire::Marks { songs: vec![mine.clone(), stranger] }).unwrap();
+        assert!(matches!(c.recv().unwrap(), Wire::Took));
+        // the playlists the phone gets next have them at once; the app is handed only the song in a playlist
+        c.send(&Wire::Lists).unwrap();
+        let Wire::ListsAre { lists, .. } = c.recv().unwrap() else { panic!("no lists") };
+        let s = &lists[0].songs[0];
+        assert_eq!(s.loops, [lp("Head", 10.0, 20.0), lp("Bridge", 50.0, 60.0)]);
+        assert_eq!(s.marks, [mk(5.0, "Intro")]);
+        let got: Vec<PhoneMarks> = serde_json::from_str(&std::fs::read_to_string(d.join("phone_marks.json")).unwrap()).unwrap();
+        assert_eq!(got, [mine]);
         drop(c);
         a.gen.fetch_add(1, Ordering::SeqCst);
     }

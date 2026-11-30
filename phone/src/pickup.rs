@@ -59,6 +59,10 @@ pub(crate) struct Computer {
     /// the songs the computer couldn't send (`key`): a look by itself doesn't ask for them again, COPY does
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub no: BTreeSet<String>,
+    /// each song here that's the computer's recording (by its id here): its number there, for the loops and bookmarks
+    /// made on it here to go back
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tids: BTreeMap<String, i64>,
 }
 
 impl Computer {
@@ -99,9 +103,22 @@ pub(crate) struct PhoneSong {
     pub dur: f32,
     pub size: u64,
     pub id: i64,
-    /// the loops and bookmarks saved on it there
+    /// the loops and bookmarks saved on it there, and its number there (the phone's loops on it go back by it)
     pub loops: Vec<PhoneLoop>,
     pub marks: Vec<PhoneMark>,
+    pub tid: i64,
+}
+
+/// A song's loops and bookmarks for the computer (`Wire::Marks`, by its number there): the ones made or renamed on the
+/// phone, and the computer's removed here (it removes them too).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct PhoneMarks {
+    pub tid: i64,
+    pub loops: Vec<PhoneLoop>,
+    pub marks: Vec<PhoneMark>,
+    pub gone_loops: Vec<[f32; 2]>,
+    pub gone_marks: Vec<f32>,
 }
 
 /// A loop saved on a song on the computer: its name, where it starts and ends (seconds).
@@ -148,6 +165,8 @@ enum Wire {
     ListsAre { name: String, lists: Vec<PhoneList> },
     Fetch { id: i64 },
     Wait,
+    Marks { songs: Vec<PhoneMarks> },
+    Took,
 }
 
 /// What the work in the background is doing, for the screen.
@@ -273,10 +292,11 @@ impl Pickup {
     }
 
     /// The playlists here from the linked computer brought up to date with it, quietly (nothing said when it isn't
-    /// around): songs added there copied, songs taken out dropped, a playlist renamed or deleted there renamed or
-    /// deleted here, the loops and bookmarks on the songs as the computer has them. New songs that don't fit: nothing
-    /// changes, and that's said.
-    pub(crate) fn refresh(&self) {
+    /// around): first the loops and bookmarks made, renamed or removed here on its songs (`mine`) go to it, then songs
+    /// added there are copied, songs taken out dropped, a playlist renamed or deleted there renamed or deleted here, and
+    /// the loops and bookmarks on the songs are as the computer has them. New songs that don't fit: nothing changes,
+    /// and that's said.
+    pub(crate) fn refresh(&self, mine: Vec<PhoneMarks>) {
         let comp = self.comp.clone();
         let here: Vec<List> = self.lists.iter().filter(|l| l.from == comp.name).cloned().collect();
         if !comp.linked() || here.is_empty() {
@@ -284,7 +304,17 @@ impl Pickup {
         }
         self.work(true, move |p| {
             say(p, &format!("Checking {} for changes...", comp.name));
-            let there = ask_lists(&comp, p, true)?;
+            let (mut c, _) = call(&comp, p, true)?;
+            if !mine.is_empty() {
+                // (an older Backline there doesn't know them and hangs up: called again for the playlists)
+                let took = c.send(&Wire::Marks { songs: mine }).is_ok() && matches!(c.recv(), Ok(Wire::Took));
+                if !took {
+                    api::log("pickup: the computer didn't take the phone's loops and bookmarks (an older Backline?)");
+                    c = call(&comp, p, true)?.0;
+                }
+            }
+            let there = lists_on(&mut c)?;
+            drop(c);
             lock(p).there = Some(Arc::new(there.clone()));
             let (keep, renamed, gone) = follow(&here, &there);
             let lists = prepared(&comp, keep);
@@ -426,33 +456,31 @@ fn follow(here: &[List], there: &[PhoneList]) -> (Vec<PhoneList>, Vec<(String, S
     (keep, renamed, gone)
 }
 
-/// The computer's loops and bookmarks on a song put in place of the ones it sent before. The phone's own stay; one of
-/// the computer's removed here stays removed (while the computer still has it); one where the phone has its own isn't
-/// doubled. The computer's come first, as it has them. True when anything changed.
+/// The computer's loops and bookmarks on a song put in place of the ones it sent before. One of the computer's removed
+/// here stays removed while the computer still has it. The phone's own stay, unless the computer has one at the same
+/// spot: it took the phone's (sent first: `refresh`), so from now on it's the computer's, kept as it has it (removed
+/// here, removed there). The computer's come first, as it has them. True when anything changed.
 pub(crate) fn put_marks(k: &mut Kept, loops: &[PhoneLoop], marks: &[PhoneMark]) -> bool {
     let near = |x: f32, y: f32| (x - y).abs() < 0.05;
     let before = (k.loops.clone(), k.marks.clone(), k.gone_loops.len(), k.gone_marks.len());
     k.gone_loops.retain(|g| loops.iter().any(|l| near(l.a, g[0]) && near(l.b, g[1])));
     k.gone_marks.retain(|g| marks.iter().any(|m| near(m.t, *g)));
-    let own: Vec<Loop> = k.loops.iter().filter(|l| !l.pc).cloned().collect();
     let mut out: Vec<Loop> = Vec::new();
     for (i, l) in loops.iter().enumerate().filter(|(_, l)| l.b > l.a) {
-        let mine = own.iter().any(|o| near(o.a, l.a) && near(o.b, l.b));
-        let gone = k.gone_loops.iter().any(|g| near(g[0], l.a) && near(g[1], l.b));
-        if !mine && !gone {
+        if !k.gone_loops.iter().any(|g| near(g[0], l.a) && near(g[1], l.b)) {
             let name = if l.name.trim().is_empty() { format!("Loop {}", i + 1) } else { l.name.clone() };
             out.push(Loop { name, a: l.a, b: l.b, pc: true });
         }
     }
-    out.extend(own);
+    let theirs = |a: f32, b: f32| loops.iter().any(|l| near(l.a, a) && near(l.b, b));
+    out.extend(k.loops.iter().filter(|l| !l.pc && !theirs(l.a, l.b)).cloned());
     k.loops = out;
-    let own: Vec<Mark> = k.marks.iter().filter(|m| !m.pc).cloned().collect();
     let mut out: Vec<Mark> = marks
         .iter()
-        .filter(|m| !own.iter().any(|o| near(o.t, m.t)) && !k.gone_marks.iter().any(|g| near(*g, m.t)))
+        .filter(|m| !k.gone_marks.iter().any(|g| near(*g, m.t)))
         .map(|m| Mark { t: m.t, name: m.name.clone(), pc: true })
         .collect();
-    out.extend(own);
+    out.extend(k.marks.iter().filter(|m| !m.pc && !marks.iter().any(|x| near(x.t, m.t))).cloned());
     out.sort_by(|a, b| a.t.total_cmp(&b.t));
     k.marks = out;
     (k.loops.clone(), k.marks.clone(), k.gone_loops.len(), k.gone_marks.len()) != before
@@ -669,6 +697,11 @@ fn look_at(comp: &Computer, p: &Arc<Mutex<Progress>>) -> Result<(), String> {
 /// The computer's playlists as it has them now.
 fn ask_lists(comp: &Computer, p: &Arc<Mutex<Progress>>, quiet: bool) -> Result<Vec<PhoneList>, String> {
     let (mut c, _) = call(comp, p, quiet)?;
+    lists_on(&mut c)
+}
+
+/// The computer's playlists, asked on a call made.
+fn lists_on(c: &mut Conn) -> Result<Vec<PhoneList>, String> {
     c.send(&Wire::Lists)?;
     match c.recv()? {
         Wire::ListsAre { lists, .. } => Ok(lists),
@@ -780,6 +813,9 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, quiet: bool, p: &Arc<Mu
         let Some(here) = phone_song(&comp, s, &found) else { continue };
         let same = !here.path.is_empty() || (s.kind == "yt" && here.vid == s.src) || (s.dur > 0.0 && here.secs > 0.0 && (here.secs - s.dur).abs() <= 2.0);
         if same && !marks.iter().any(|m| m.song.vid == here.vid) {
+            if s.tid != 0 {
+                comp.tids.insert(here.vid.clone(), s.tid);
+            }
             marks.push(SongMarks { song: here, loops: s.loops.clone(), marks: s.marks.clone() });
         }
     }
@@ -1042,20 +1078,22 @@ mod tests {
     #[test]
     fn the_computers_loops_and_bookmarks_come_with_the_song() {
         let mut k = Kept::default();
-        // the phone's own loop and bookmark are there first
-        k.loops.push(Loop { name: "mine".into(), a: 1.0, b: 2.0, pc: false });
+        // the phone's own loops and bookmark are there first
+        k.loops.push(Loop { name: "sent".into(), a: 1.0, b: 2.0, pc: false });
+        k.loops.push(Loop { name: "not yet".into(), a: 70.0, b: 80.0, pc: false });
         k.marks.push(Mark { t: 50.0, name: "my spot".into(), pc: false });
-        // the computer's come in front of them; one the phone already has isn't doubled
-        assert!(put_marks(&mut k, &[lp("head", 10.0, 20.0), lp("same as mine", 1.01, 2.0), lp("", 30.0, 40.0)], &[mk(5.0, "solo"), mk(50.02, "")]));
-        let names: Vec<&str> = k.loops.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["head", "Loop 3", "mine"]);
-        assert_eq!(k.marks.iter().map(|m| (m.t, m.pc)).collect::<Vec<_>>(), [(5.0, true), (50.0, false)]);
+        // the computer's come in front; the phone's it has too (it took them) are its own now, as it has them
+        let theirs = [lp("head", 10.0, 20.0), lp("sent", 1.01, 2.0), lp("", 30.0, 40.0)];
+        assert!(put_marks(&mut k, &theirs, &[mk(5.0, "solo"), mk(50.02, "my spot")]));
+        let got: Vec<(&str, bool)> = k.loops.iter().map(|l| (l.name.as_str(), l.pc)).collect();
+        assert_eq!(got, [("head", true), ("sent", true), ("Loop 3", true), ("not yet", false)]);
+        assert_eq!(k.marks.iter().map(|m| (m.t, m.pc)).collect::<Vec<_>>(), [(5.0, true), (50.02, true)]);
         // the same again: nothing changes
-        assert!(!put_marks(&mut k, &[lp("head", 10.0, 20.0), lp("same as mine", 1.01, 2.0), lp("", 30.0, 40.0)], &[mk(5.0, "solo"), mk(50.02, "")]));
-        // renamed on the computer: renamed here; one deleted there: gone here (the phone's own stays)
+        assert!(!put_marks(&mut k, &theirs, &[mk(5.0, "solo"), mk(50.02, "my spot")]));
+        // renamed on the computer: renamed here; deleted there: gone here (the phone's own not sent yet stays)
         assert!(put_marks(&mut k, &[lp("the head", 10.0, 20.0)], &[]));
-        assert_eq!(k.loops.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["the head", "mine"]);
-        assert_eq!(k.marks.len(), 1);
+        assert_eq!(k.loops.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["the head", "not yet"]);
+        assert!(k.marks.is_empty());
     }
 
     #[test]

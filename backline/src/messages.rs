@@ -420,6 +420,7 @@ impl App {
             Msg::ShareIn(Ok(s)) => self.share_view = Some((true, s)),
             Msg::SyncFiles(names) => self.sync_files(names),
             Msg::SyncLibrary(parts) => self.sync_library(parts),
+            Msg::PhoneMarks(songs) => self.phone_marks_in(songs),
             Msg::PackIn(Ok(p)) => {
                 if p.parts.is_empty() && p.share.is_none() {
                     self.set_note("NOTHING NEW IN THAT PACK: YOU HAVE IT ALL ALREADY");
