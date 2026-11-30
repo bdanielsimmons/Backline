@@ -144,6 +144,8 @@ impl App {
                 acts.push(Action::Volume((self.volume + wheel * 0.002).clamp(0.0, 1.0)));
             }
         }
+        // (right-click: where the sound goes, as Classic's volume has it)
+        vh.context_menu(|ui| self.output_menu(ui, acts));
         if vol.width() > 20.0 {
             blocks(&p, vol, self.volume);
         }

@@ -733,6 +733,8 @@ impl App {
                     acts.push(Action::Volume(((pp.x - line.min.x) / line.width()).clamp(0.0, 1.0)));
                 }
             }
+            // (right-click: where the sound goes, as Classic's volume has it)
+            h.context_menu(|ui| self.output_menu(ui, acts));
             crate::studio::blocks(&p, line, self.volume);
             return;
         }
@@ -744,6 +746,7 @@ impl App {
                 acts.push(Action::Volume(((pp.x - line.min.x) / line.width()).clamp(0.0, 1.0)));
             }
         }
+        h.context_menu(|ui| self.output_menu(ui, acts));
         p.rect_filled(line, 2.0, wash(75));
         p.rect_filled(Rect::from_min_size(line.min, Vec2::new(line.width() * self.volume.clamp(0.0, 1.0), line.height())), 2.0, if h.hovered() { pal().accent } else { fg() });
     }
@@ -1055,9 +1058,11 @@ impl App {
                     crate::row_text(p, Pos2::new(row.min.x + 14.0, row.center().y - 9.0), Align::Min, &tr.title, room, col);
                     crate::row_text(p, Pos2::new(row.min.x + 14.0, row.center().y + 10.0), Align::Min, &tr.artist_album(), room, fg2().gamma_multiply(dim));
                 }
-                if h.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let h = h.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if h.clicked() {
                     acts.push(Action::PlayIndex(i));
                 }
+                self.queue_row_menu(&h, acts, i, tr);
             }
             self.q_jump = false;
             if cur.is_none() {
@@ -1609,6 +1614,24 @@ impl App {
         }
     }
 
+    /// A queue row's right-click menu, as Classic's playlist has it: play next / move, every song's items (album,
+    /// artist, My Tracks, tunes, playlists), its link, remove from the queue.
+    fn queue_row_menu(&self, h: &egui::Response, acts: &mut Vec<Action>, i: usize, tr: &Track) {
+        let tidal = self.ext_of(tr.id).is_none();
+        let link = track_link(tr, self.ext_of(tr.id).as_ref());
+        let liked = self.liked.contains(&tr.id);
+        let cur = self.cur;
+        h.context_menu(|ui| {
+            crate::player_win::queue_moves(ui, acts, i, cur);
+            crate::song_items(ui, acts, tr, liked, tidal);
+            link_item(ui, acts, link.clone());
+            if menu_item(ui, "Remove from the Queue") {
+                acts.push(Action::Remove(i));
+                ui.close_menu();
+            }
+        });
+    }
+
     /// Streaming's column under the deck: the next few songs in roomy rows (a click plays one), and the way to the
     /// whole queue, which slides in over the page.
     fn next_up(&mut self, ui: &mut egui::Ui, r: Rect, acts: &mut Vec<Action>) {
@@ -1663,6 +1686,7 @@ impl App {
             if hr.clicked() {
                 acts.push(Action::PlayIndex(i));
             }
+            self.queue_row_menu(&hr, acts, i, tr);
             y += rh;
         }
         // a song being moved: a line where it will land, moved on release

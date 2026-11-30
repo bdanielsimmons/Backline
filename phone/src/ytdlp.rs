@@ -243,8 +243,8 @@ pub(crate) fn search(q: &str) -> Result<Vec<Song>, String> {
         .collect())
 }
 
-/// A video's audio into `out` (AAC in an m4a, which the player reads): `pct` follows the download (0-100).
-pub(crate) fn audio(vid: &str, out: &Path, pct: &std::sync::atomic::AtomicU32) -> Result<(), String> {
+/// A video's audio into `out` (AAC in an m4a, which the player reads): `pct` told how far along it is (0-100).
+pub(crate) fn audio(vid: &str, out: &Path, pct: &dyn Fn(u32)) -> Result<(), String> {
     let url = format!("https://www.youtube.com/watch?v={}", vid);
     let part = out.with_extension("download");
     let _ = std::fs::remove_file(&part);
@@ -256,7 +256,7 @@ pub(crate) fn audio(vid: &str, out: &Path, pct: &std::sync::atomic::AtomicU32) -
     let got = run(&args, |l| {
         // [download]  45.3% of    7.96MiB at ...
         if let Some(p) = l.strip_prefix("[download]").and_then(|r| r.split_whitespace().next()).and_then(|t| t.strip_suffix('%')).and_then(|t| t.parse::<f32>().ok()) {
-            pct.store(p.clamp(0.0, 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
+            pct(p.clamp(0.0, 100.0) as u32);
         }
     });
     match got {

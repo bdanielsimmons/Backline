@@ -1031,6 +1031,8 @@ impl App {
             if vr.hovered() && wheel != 0.0 {
                 acts.push(Action::Volume((self.volume + wheel * 0.002).clamp(0.0, 1.0)));
             }
+            // (right-click: where the sound goes, as Classic's volume has it)
+            vr.context_menu(|ui| self.output_menu(ui, acts));
             let vl = Rect::from_center_size(vol.center(), Vec2::new(vol.width(), 4.0));
             soft_spot(&p, vl, 8.0, 0.22);
             p.rect_filled(vl, 2.0, Color32::from_rgba_premultiplied(60, 60, 60, 60));

@@ -31,6 +31,9 @@ pub fn scan() {
                 if let Ok(id) = stem.parse::<i64>() {
                     if !name.ends_with(".part") {
                         found.insert(id);
+                    } else if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 3600) {
+                        // (a save cut off by a crash)
+                        let _ = std::fs::remove_file(e.path());
                     }
                 }
             }
@@ -56,6 +59,31 @@ pub fn file_of(id: i64) -> Option<PathBuf> {
     path_for(id).filter(|p| p.exists())
 }
 
+/// One download of a song at a time: the player, the saver and the next song read ahead can all ask for the same
+/// song at once, and two downloads of it writing at once leave a damaged copy. A second asker waits here for the
+/// first to finish (its copy is then usually stored, to be taken from the disk).
+pub struct Fetching(i64);
+static FETCHING: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+static FETCHED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// The song's download to this caller alone, once no one else is fetching it (held till the guard is dropped).
+pub fn fetching(id: i64) -> Fetching {
+    let mut f = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
+    while f.contains(&id) {
+        f = FETCHED.wait(f).unwrap_or_else(|e| e.into_inner());
+    }
+    f.push(id);
+    Fetching(id)
+}
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        let mut f = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|x| *x != self.0);
+        FETCHED.notify_all();
+    }
+}
+
 pub fn get(id: i64) -> Option<Vec<u8>> {
     let p = path_for(id)?;
     match std::fs::read(&p) {
@@ -76,7 +104,10 @@ pub fn put(id: i64, bytes: &[u8]) -> Option<PathBuf> {
     };
     let d = dir();
     std::fs::create_dir_all(&d).ok()?;
-    let tmp = d.join(format!("{}.{}.part", id, ext));
+    // (a temporary name of its own: two saves of one song never write into the same file)
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = d.join(format!("{}.{}.{}.part", id, ext, n));
     let fin = d.join(format!("{}.{}", id, ext));
     std::fs::write(&tmp, bytes).ok()?;
     std::fs::rename(&tmp, &fin).ok()?;
@@ -386,5 +417,32 @@ mod tests {
         assert_eq!(fmt_size(1536), "1 KB");
         assert_eq!(fmt_size(5 << 20), "5 MB");
         assert_eq!(fmt_size(3 << 29), "1.5 GB");
+    }
+
+    /// A song asked for twice at once is fetched by one asker at a time: the second waits for the first to finish.
+    #[test]
+    fn one_download_of_a_song_at_a_time() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        let (busy, most) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+        let runs: Vec<_> = (0..4)
+            .map(|_| {
+                let (busy, most) = (busy.clone(), most.clone());
+                std::thread::spawn(move || {
+                    let _one = fetching(-77);
+                    let now = busy.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    busy.fetch_sub(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        // (another song is never held up by it)
+        let other = fetching(-78);
+        drop(other);
+        for r in runs {
+            r.join().unwrap();
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 1);
     }
 }

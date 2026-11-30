@@ -3,6 +3,8 @@
 
 use crate::api;
 use crate::decode;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// A song in your list: a YouTube video.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -180,6 +182,39 @@ pub(crate) fn fmt_size(b: u64) -> String {
     }
 }
 
+/// One download of a video at a time: two at once (the song played while the saver fetches it) wrote into one file
+/// and left a damaged copy that stopped partway. The videos being fetched, each with how far along it is.
+static FETCHING: Mutex<Vec<(String, Arc<AtomicU32>)>> = Mutex::new(Vec::new());
+static FETCHED: Condvar = Condvar::new();
+
+/// A video's download to this caller alone (till it's dropped).
+struct Turn {
+    vid: String,
+    pct: Arc<AtomicU32>,
+}
+
+impl Turn {
+    /// Once no one else is fetching the video: meanwhile `pct` follows the download under way.
+    fn wait(vid: &str, pct: &AtomicU32) -> Turn {
+        let mut f = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some(other) = f.iter().find(|(v, _)| v == vid).map(|(_, p)| p.clone()) {
+            pct.store(other.load(Ordering::Relaxed), Ordering::Relaxed);
+            f = FETCHED.wait_timeout(f, std::time::Duration::from_millis(250)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        let mine = Arc::new(AtomicU32::new(0));
+        f.push((vid.to_string(), mine.clone()));
+        Turn { vid: vid.to_string(), pct: mine }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut f = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|(v, _)| *v != self.vid);
+        FETCHED.notify_all();
+    }
+}
+
 /// A video's audio (AAC in an m4a, which the player reads): the saved copy, else fetched by yt-dlp (the old direct
 /// way when yt-dlp can't). `keep`: saved for next time (SAVING on); else gone once it's read. `pct` follows the
 /// download.
@@ -190,12 +225,24 @@ pub(crate) fn yt_audio(vid: &str, keep: bool, pct: &std::sync::atomic::AtomicU32
             return Ok(b);
         }
     }
-    let got = match crate::ytdlp::audio(vid, &file, pct) {
+    // (played while the saver is fetching it: one download - the other waits, then takes the saved copy)
+    let turn = Turn::wait(vid, pct);
+    if let Ok(b) = std::fs::read(&file) {
+        if !b.is_empty() {
+            pct.store(100, Ordering::Relaxed);
+            return Ok(b);
+        }
+    }
+    let tell = |p: u32| {
+        pct.store(p, Ordering::Relaxed);
+        turn.pct.store(p, Ordering::Relaxed);
+    };
+    let got = match crate::ytdlp::audio(vid, &file, &tell) {
         Ok(()) => std::fs::read(&file).map_err(|e| e.to_string()),
         Err(e) => {
             crate::api::log(&format!("yt-dlp couldn't get {}: {}", vid, e));
             // (yt-dlp out of date is the usual reason: brought up to date, then once more)
-            let again = crate::ytdlp::update_due() && crate::ytdlp::update().is_ok() && crate::ytdlp::audio(vid, &file, pct).is_ok();
+            let again = crate::ytdlp::update_due() && crate::ytdlp::update().is_ok() && crate::ytdlp::audio(vid, &file, &tell).is_ok();
             if again {
                 std::fs::read(&file).map_err(|e| e.to_string())
             } else {
@@ -467,5 +514,28 @@ mod tests {
         assert_eq!(video_id("wayne shorter juju"), None);
         assert_eq!(video_id("Coltranesss"), None);
         assert_eq!(tidy("Wayne S\u{332}h\u{332}orter  \u{2013} Juju"), "Wayne Shorter \u{2013} Juju");
+    }
+
+    /// A video asked for twice at once (played while the saver fetches it) is fetched by one at a time, and the one
+    /// waiting sees how far the other's download is.
+    #[test]
+    fn one_download_of_a_video_at_a_time() {
+        let first = Turn::wait("racetestvid", &AtomicU32::new(0));
+        first.pct.store(40, Ordering::Relaxed);
+        let seen = Arc::new(AtomicU32::new(0));
+        let (seen2, got) = (seen.clone(), Arc::new(AtomicU32::new(0)));
+        let got2 = got.clone();
+        let second = std::thread::spawn(move || {
+            let _t = Turn::wait("racetestvid", &seen2);
+            got2.store(1, Ordering::SeqCst);
+        });
+        // (another video isn't held up)
+        drop(Turn::wait("othervideo", &AtomicU32::new(0)));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert_eq!(got.load(Ordering::SeqCst), 0, "waits while the first is fetching");
+        assert_eq!(seen.load(Ordering::Relaxed), 40, "follows the first's progress");
+        drop(first);
+        second.join().unwrap();
+        assert_eq!(got.load(Ordering::SeqCst), 1);
     }
 }

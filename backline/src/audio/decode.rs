@@ -64,6 +64,9 @@ pub struct SymSource {
     tb: Option<TimeBase>,
     /// samples still to discard after a coarse seek, so seeks land on the exact frame
     skip: usize,
+    /// packets that wouldn't decode (heard as silence): in all, and in a row just now
+    pub bad: u32,
+    bad_run: u32,
 }
 
 impl SymSource {
@@ -130,6 +133,8 @@ impl SymSource {
             dur,
             tb: params.time_base,
             skip: 0,
+            bad: 0,
+            bad_run: 0,
         })
     }
 }
@@ -162,16 +167,35 @@ impl Iterator for SymSource {
             }));
             match res {
                 Ok(Ok(samples)) => {
+                    self.bad_run = 0;
                     self.buf = samples;
-                    self.idx = 0;
-                    if self.skip > 0 {
-                        let n = self.skip.min(self.buf.len());
-                        self.idx = n;
-                        self.skip -= n;
-                    }
                 }
-                Ok(Err(SErr::DecodeError(_))) => continue,
-                _ => return None,
+                // a damaged stretch (a download that went wrong): heard as silence its length, so the song's time
+                // stays true and it plays on past it; only a file damaged from here on (some 10 s of nothing but
+                // bad packets) ends the song
+                _ => {
+                    self.bad += 1;
+                    self.bad_run += 1;
+                    if self.bad_run > 430 {
+                        return None;
+                    }
+                    self.decoder.reset();
+                    let frames = self.tb.map_or(0.0, |tb| {
+                        let t = tb.calc_time(pkt.dur());
+                        (t.seconds as f64 + t.frac) * self.rate as f64
+                    });
+                    let n = (frames.round() as usize).min(self.rate as usize) * self.channels as usize;
+                    if n == 0 {
+                        continue;
+                    }
+                    self.buf = vec![0; n];
+                }
+            }
+            self.idx = 0;
+            if self.skip > 0 {
+                let n = self.skip.min(self.buf.len());
+                self.idx = n;
+                self.skip -= n;
             }
         }
     }
@@ -215,19 +239,64 @@ impl Source for SymSource {
 mod tests {
     use super::*;
 
-    /// A song from the cache decoded start to end (run by hand: BACKLINE_DECODE=<file>): how far it gets.
+    /// Songs from the cache decoded start to end (run by hand: BACKLINE_DECODE=<a song, a folder, or a .txt listing
+    /// songs one a line>): how far each gets, and how many packets wouldn't decode (a damaged download).
     #[test]
     #[ignore]
     fn decodes_a_cached_song() {
         let Ok(path) = std::env::var("BACKLINE_DECODE") else { return };
-        let bytes = std::fs::read(&path).unwrap();
-        let mut s = SymSource::new(bytes).unwrap();
-        let (rate, ch) = (s.sample_rate() as f64, s.channels() as f64);
-        let dur = s.total_duration();
+        let path = std::path::PathBuf::from(path);
+        let files: Vec<std::path::PathBuf> = if path.extension().is_some_and(|x| x == "txt") {
+            std::fs::read_to_string(&path).unwrap().lines().filter(|l| !l.trim().is_empty()).map(|l| l.trim().into()).collect()
+        } else if path.is_dir() {
+            let mut v: Vec<_> = std::fs::read_dir(&path).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "m4a" || x == "mp3" || x == "flac")).collect();
+            v.sort();
+            v
+        } else {
+            vec![path]
+        };
+        for f in files {
+            let Ok(mut s) = SymSource::new(std::fs::read(&f).unwrap()) else {
+                eprintln!("{}: won't open", f.display());
+                continue;
+            };
+            let (rate, ch) = (s.sample_rate() as f64, s.channels() as f64);
+            let dur = s.total_duration().map_or(0.0, |d| d.as_secs_f64());
+            let mut n = 0u64;
+            while s.next().is_some() {
+                n += 1;
+            }
+            let got = n as f64 / rate / ch;
+            let flag = if s.bad > 0 || got < dur - 2.0 { "  <-- DAMAGED" } else { "" };
+            eprintln!("{}: decoded {:.1} s of {:.1} s, {} bad packets{}", f.display(), got, dur, s.bad, flag);
+        }
+    }
+
+    /// A damaged stretch in the middle of a song (bytes overwritten, as two downloads into one file left it) plays as
+    /// silence its length: the song still runs its whole time (run by hand: BACKLINE_DECODE_SONG=<a good m4a>).
+    #[test]
+    #[ignore]
+    fn plays_on_past_a_damaged_stretch() {
+        let Ok(path) = std::env::var("BACKLINE_DECODE_SONG") else { return };
+        let song = std::fs::read(path).unwrap();
+        let mut whole = SymSource::new(song.clone()).unwrap();
+        let (rate, ch) = (whole.sample_rate() as f64, whole.channels() as f64);
+        let mut n_whole = 0u64;
+        while whole.next().is_some() {
+            n_whole += 1;
+        }
+        let mut hurt = song;
+        let (a, b) = (hurt.len() * 2 / 5, hurt.len() * 2 / 5 + 40_000);
+        for (i, x) in hurt[a..b].iter_mut().enumerate() {
+            *x = (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[1];
+        }
+        let mut s = SymSource::new(hurt).unwrap();
         let mut n = 0u64;
         while s.next().is_some() {
             n += 1;
         }
-        eprintln!("decoded {:.1} s of {:?}", n as f64 / rate / ch, dur);
+        let (got, want) = (n as f64 / rate / ch, n_whole as f64 / rate / ch);
+        assert!(s.bad > 0, "the damage was noticed");
+        assert!((got - want).abs() < 1.0, "played {:.1} s of {:.1} s", got, want);
     }
 }

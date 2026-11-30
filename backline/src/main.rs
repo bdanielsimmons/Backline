@@ -2164,6 +2164,13 @@ pub(crate) fn fetch_audio(api: &Api, id: i64, lossless: bool, keep: bool, src: O
                 return Ok(b);
             }
             crate::api::guard()?;
+            // (asked for twice at once - played while the saver fetches it - one download; the other waits and
+            // takes the stored copy)
+            let _one = cache::fetching(id);
+            if let Some(b) = cache::get(id) {
+                crate::api::log(&format!("youtube {}: playing from disk ({} bytes)", vid, b.len()));
+                return Ok(b);
+            }
             let t0 = Instant::now();
             let b = sources::yt_fetch(&vid)?;
             crate::api::log(&format!("youtube {}: {} bytes in {:.1} s", vid, b.len(), t0.elapsed().as_secs_f32()));

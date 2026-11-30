@@ -812,9 +812,14 @@ pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
     let _ = std::fs::create_dir_all(&tmp);
     let stem = file_stem(src);
     let vid = stem.as_str();
+    // (each run its own file name, so two runs for one clip never write into the same file - that left damaged
+    // copies that stopped partway; leftovers of a run cut off by a crash cleared once they're an hour old)
+    static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let run = format!("{}~{}", vid, RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     if let Ok(rd) = std::fs::read_dir(&tmp) {
         for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with(vid) {
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 3600);
+            if old && e.file_name().to_string_lossy().starts_with(vid) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -822,10 +827,10 @@ pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
     let url = media_url(src);
     let t0 = Instant::now();
     let mut child = command(&exe)
-        .args(["--no-playlist", "--no-progress", "-f", "140/http_mp3_1_0/http_mp3_0_0/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio"])
+        .args(["--no-playlist", "--no-progress", "--no-continue", "-f", "140/http_mp3_1_0/http_mp3_0_0/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio"])
         .args(if url.contains("soundcloud.com") { cookie_args() } else { Vec::new() })
         .arg("-o")
-        .arg(tmp.join(format!("{}.%(ext)s", vid)))
+        .arg(tmp.join(format!("{}.%(ext)s", run)))
         .arg(&url)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -868,16 +873,24 @@ pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
         t0.elapsed().as_secs_f32(),
         if said.is_empty() { String::new() } else { format!(" (it said: {})", said.join(" | ")) }
     ));
-    if !status.success() {
-        return Err(last_line(&stderr));
-    }
+    // (this run's file: not a part-file or a leftover of another; whatever else this run left, cleared)
     let mut found: Option<PathBuf> = None;
+    let mine = format!("{}.", run);
     if let Ok(rd) = std::fs::read_dir(&tmp) {
         for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with(vid) {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.starts_with(&mine) {
+                continue;
+            }
+            if status.success() && found.is_none() && !name.ends_with(".part") && !name.ends_with(".ytdl") && !name.contains(".temp.") {
                 found = Some(e.path());
+            } else {
+                let _ = std::fs::remove_file(e.path());
             }
         }
+    }
+    if !status.success() {
+        return Err(last_line(&stderr));
     }
     let path = found.ok_or_else(|| "yt-dlp finished but the file is missing".to_string())?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -1436,6 +1449,20 @@ mod tests {
         let line = log.lines().rev().find(|l| l.contains("youtube aqz-KE-bpKQ")).unwrap().to_string();
         println!("LOGGED {}", line);
         assert!(line.contains("found the audio after") && line.contains("done after"));
+    }
+
+    /// Two runs for one clip at once each get the whole clip, the same bytes (they once wrote into one file and left
+    /// a damaged copy). Run by hand: BACKLINE_HOME with yt-dlp in its bin folder.
+    #[test]
+    #[ignore]
+    fn two_runs_for_one_clip_at_once() {
+        let runs: Vec<_> = (0..2).map(|_| std::thread::spawn(|| yt_fetch("aqz-KE-bpKQ").expect("fetched"))).collect();
+        let got: Vec<Vec<u8>> = runs.into_iter().map(|r| r.join().unwrap()).collect();
+        assert!(got[0].len() > 1_000_000);
+        assert!(got[0] == got[1], "{} and {} bytes", got[0].len(), got[1].len());
+        let mut s = SymSource::new(got[0].clone()).unwrap();
+        while s.next().is_some() {}
+        assert_eq!(s.bad, 0);
     }
 
     use super::*;
