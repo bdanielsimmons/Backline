@@ -6,6 +6,8 @@ Pages swaps the whole site in on each deploy, so the folder holds everything the
   builds/<n>/<file>  the newest build of each file. A file not built this time (the Mac one, when it's built less
                often) is fetched from the live site and checked against its SHA-256 so it stays; a file the same as the
                site's (the phone app, built on the PC only when it changes) keeps its build number and place.
+  latest/<file>  the same newest build of each file, always at this one address: a link to share that never goes
+               out of date (the app goes by builds/<n>/, which a cache can't mix up with an older build).
   latest.json  the newest build of each file, with its path, SHA-256 and size. The app reads this to update, and
                checks the download against the SHA-256.
   notes.json   the latest 30 releases' notes, newest first (the app's WHAT'S NEW).
@@ -212,6 +214,11 @@ def main():
     if not latest["files"]:
         sys.exit("nothing to publish")
     latest["build"] = max(e["build"] for e in latest["files"].values())
+
+    # each file again at an address that never changes, to share (latest/backline-phone.apk: the newest phone app)
+    os.makedirs(os.path.join(out, "latest"), exist_ok=True)
+    for name, e in latest["files"].items():
+        shutil.copyfile(os.path.join(out, e["path"]), os.path.join(out, "latest", name))
 
     notes = read_json(site, "notes.json", [])
     if notes_md and os.path.exists(notes_md):
