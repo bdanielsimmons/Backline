@@ -228,6 +228,55 @@ public class Bridge {
         return b.build();
     }
 
+    /** A download going (Saving keeps the app's network while it's out of sight), with what it is. */
+    static boolean workOn;
+    static String workText = "";
+
+    /** Downloads going (`text`: what, for the notification), or none left (null). */
+    public static void working(Context ctx, final String text) {
+        final Context c = ctx.getApplicationContext();
+        main.post(new Runnable() {
+            public void run() {
+                try {
+                    if (text == null) {
+                        workOn = false;
+                        if (Saving.on != null) Saving.on.end();
+                        return;
+                    }
+                    workText = text;
+                    workOn = true;
+                    if (Saving.on == null) {
+                        c.startForegroundService(new Intent(c, Saving.class));
+                    } else {
+                        c.getSystemService(NotificationManager.class).notify(Saving.ID, workNote(c));
+                    }
+                } catch (Throwable e) {
+                    // (Android won't start it from the background: the download goes on while it can)
+                    workOn = false;
+                    android.util.Log.w("Backline", "working: " + e);
+                }
+            }
+        });
+    }
+
+    static Notification workNote(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm.getNotificationChannel("work") == null) {
+            NotificationChannel ch = new NotificationChannel("work", "Saving songs", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+        Notification.Builder b = new Notification.Builder(c, "work")
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(workText)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setProgress(0, 0, true);
+        if (open != null) b.setContentIntent(PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        return b.build();
+    }
+
     static PendingIntent act(Context c, String a, int n) {
         return PendingIntent.getService(c, n, new Intent(c, Playback.class).setAction(a), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }

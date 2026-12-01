@@ -286,3 +286,46 @@ pub(crate) fn session(now: Option<Now>) {
     #[cfg(not(target_os = "android"))]
     let _ = now;
 }
+
+/// A download going (a song from YouTube, songs copied from the computer), kept for as long as it runs: while any is,
+/// the phone shows `what` in a notification and the app keeps its network out of sight (Android cuts an app's network
+/// soon after it leaves the screen unless a service of it is in front: a save stopped partway when the phone went to
+/// another app). Held by the download itself, since the screens don't run while the app is out of sight.
+pub(crate) struct Busy;
+
+static BUSY: Mutex<u32> = Mutex::new(0);
+
+pub(crate) fn busy(what: &str) -> Busy {
+    let mut n = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    *n += 1;
+    working(Some(what));
+    Busy
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut n = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            working(None);
+        }
+    }
+}
+
+fn working(what: Option<&str>) {
+    #[cfg(target_os = "android")]
+    {
+        use jni::objects::JObject;
+        let _ = with_env(|env, app| {
+            let cls: &jni::objects::JClass = CLASS.get()?.as_obj().into();
+            let text = match what {
+                Some(w) => JObject::from(env.new_string(w).ok()?),
+                None => JObject::null(),
+            };
+            env.call_static_method(cls, "working", "(Landroid/content/Context;Ljava/lang/String;)V", &[app.into(), (&text).into()]).ok()?;
+            Some(())
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = what;
+}

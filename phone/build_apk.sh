@@ -45,8 +45,8 @@ JC="$S/phone_java"; rm -rf "$JC"; mkdir -p "$JC/classes" "$JC/dex"
 (cd "$JC/classes" && "$JBR/bin/jar.exe" cf "$JC/classes.jar" .) || { echo "couldn't build the Java side"; exit 1; }
 powershell.exe -NoProfile -Command "\$env:JAVA_HOME='$JBR'; & '$BT/d8.bat' --release --min-api 26 --lib '$AJAR' --output '$JC/dex' '$JC/classes.jar'" 2>&1 | grep -v "^$"
 [ -f "$JC/dex/classes.dex" ] || { echo "no classes.dex"; exit 1; }
-# cargo-apk's manifest with the Java side on and the playback service in, packaged with the app's pictures
-sed -e 's/android:hasCode="false"/android:hasCode="true"/'     -e 's#</application>#<service android:name="com.v9studio.backline.practice.Playback" android:exported="false" android:foregroundServiceType="mediaPlayback"/></application>#'     "$APK_DIR/AndroidManifest.xml" > "$JC/AndroidManifest.xml"
+# cargo-apk's manifest with the Java side on and the playback and saving services in, packaged with the app's pictures
+sed -e 's/android:hasCode="false"/android:hasCode="true"/'     -e 's#</application>#<service android:name="com.v9studio.backline.practice.Playback" android:exported="false" android:foregroundServiceType="mediaPlayback"/><service android:name="com.v9studio.backline.practice.Saving" android:exported="false" android:foregroundServiceType="dataSync"/></application>#'     "$APK_DIR/AndroidManifest.xml" > "$JC/AndroidManifest.xml"
 rm -f "$S/phone_unsigned.apk"
 "$BT/aapt.exe" package -f -M "$JC/AndroidManifest.xml" -S "$(cygpath -m "$P/res")" -I "$AJAR" -F "$S/phone_unsigned.apk" || { echo "couldn't package the app"; exit 1; }
 (cd "$APK_DIR" && "$BT/aapt.exe" add "$S/phone_unsigned.apk" lib/$ABI/libbackline_phone.so >/dev/null) || { echo "couldn't add the app's library"; exit 1; }

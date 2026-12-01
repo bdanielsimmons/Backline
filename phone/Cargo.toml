@@ -99,6 +99,10 @@ name = "android.permission.FOREGROUND_SERVICE"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
 
+# (downloads keep going out of sight: java/.../Saving.java)
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+
 [[package.metadata.android.uses_permission]]
 name = "android.permission.POST_NOTIFICATIONS"
 

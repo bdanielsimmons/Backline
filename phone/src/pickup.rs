@@ -732,6 +732,8 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, quiet: bool, p: &Arc<Mu
     let total: u64 = want.iter().map(|s| s.size).sum::<u64>().max(1);
     let mut got = 0u64;
     if !want.is_empty() {
+        // (goes on when the phone shows another app)
+        let _busy = crate::bridge::busy("Copying songs from your computer");
         let (mut c, now) = call(&comp, p, quiet)?;
         comp.addr = now.addr;
         for (i, s) in want.iter().enumerate() {

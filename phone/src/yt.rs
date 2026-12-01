@@ -246,6 +246,8 @@ pub(crate) fn yt_audio(vid: &str, keep: bool, pct: &std::sync::atomic::AtomicU32
         pct.store(p, Ordering::Relaxed);
         turn.pct.store(p, Ordering::Relaxed);
     };
+    // (goes on when the phone shows another app)
+    let _busy = crate::bridge::busy("Getting a song from YouTube");
     let got = match crate::ytdlp::audio(vid, &file, &tell) {
         Ok(()) => std::fs::read(&file).map_err(|e| e.to_string()),
         Err(e) => {
