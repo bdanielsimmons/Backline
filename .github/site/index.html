@@ -147,7 +147,8 @@ BLTry($('room'));
 /* ---- downloads: a key per device, the steps for the one picked (your device's to start with) ---- */
 const F = (window.SITE && window.SITE.files) || {};
 const mb = (n) => Math.round(n / 1048576) + ' MB';
-const file = (name) => F[name] ? { href: F[name].path, size: mb(F[name].size) } : null;
+// (latest/: the address that always gives the newest build, so a copied link never goes out of date)
+const file = (name) => F[name] ? { href: 'latest/' + name, size: mb(F[name].size) } : null;
 const exe = file('backline-practice.exe');
 const DEV = [
   { os: 'Windows', f: file('backline-setup.msi'), what: 'Installer', steps: (f) => `<ol>
