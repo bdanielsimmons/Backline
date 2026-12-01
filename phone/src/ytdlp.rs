@@ -98,6 +98,34 @@ fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// yt-dlp, ready to be given its arguments.
+/// yt-dlp started through this (Python's -c, yt-dlp's path first): YouTube's player code, once QuickJS has worked
+/// it over, is kept in yt-dlp's cache (`SOLVED`), so each later song skips most of that (on a phone 15-25 s of a
+/// half-minute download; a switch yt-dlp has but leaves off, since it doesn't clear old ones: `tidy_cache` does).
+/// Any yt-dlp without that switch just runs as before.
+#[cfg(target_os = "android")]
+const BOOT: &str = "import sys
+sys.path.insert(0, sys.argv.pop(1))
+try:
+    from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+    EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+except Exception:
+    pass
+import yt_dlp
+yt_dlp.main()";
+
+/// Where yt-dlp keeps the worked-over player code (one ~4 MB file per player version).
+const SOLVED: &str = "challenge-solver";
+
+/// Only the newest few worked-over players kept (YouTube brings out a new one every few days).
+fn tidy_cache() {
+    let Ok(rd) = std::fs::read_dir(ytdlp_dir().join("cache").join(SOLVED)) else { return };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd.filter_map(Result::ok).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in files.into_iter().skip(3) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 fn command() -> Result<Command, String> {
     #[cfg(target_os = "android")]
     {
@@ -106,7 +134,9 @@ fn command() -> Result<Command, String> {
         let tmp = api::config_dir().join("tmp");
         let _ = std::fs::create_dir_all(&tmp);
         let mut c = Command::new(python);
-        c.arg(ytdlp)
+        c.arg("-c")
+            .arg(BOOT)
+            .arg(ytdlp)
             .env("LD_LIBRARY_PATH", py.join("lib"))
             .env("SSL_CERT_FILE", py.join("etc/tls/cert.pem"))
             .env("PYTHONHOME", &py)
@@ -251,6 +281,7 @@ pub(crate) fn audio(vid: &str, out: &Path, pct: &dyn Fn(u32)) -> Result<(), Stri
     if let Some(d) = out.parent() {
         let _ = std::fs::create_dir_all(d);
     }
+    tidy_cache();
     let part_s = part.to_string_lossy().to_string();
     let args = ["-f", "140/139/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]", "--no-playlist", "--no-part", "--no-mtime", "--newline", "--no-warnings", "-o", &part_s, &url];
     let got = run(&args, |l| {

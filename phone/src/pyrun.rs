@@ -355,6 +355,12 @@ def patch():
             raise JsChallengeProviderError(out[18:])
         return out
     QuickJSJCP._run_js_runtime = run
+    # the player code, once worked over, kept for the next song (see BOOT in ytdlp.rs)
+    try:
+        from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+        EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+    except Exception:
+        pass
     patched = True
 
 def reload():
