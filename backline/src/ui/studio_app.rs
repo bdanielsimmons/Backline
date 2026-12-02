@@ -432,8 +432,19 @@ impl App {
                             ui.painter().rect_filled(row, 0.0, key_col());
                         }
                         let col = if now { scr() } else if played { ink().gamma_multiply(0.42) } else { ink() };
-                        let nr = Rect::from_min_max(Pos2::new(row.min.x + 4.0, row.min.y), Pos2::new(row.max.x - 64.0 * s, row.max.y));
-                        marquee(ui, nr, &format!("{} · {}", n.title.to_uppercase(), n.artist_album().to_uppercase()), 15.0, col);
+                        let mut nr = Rect::from_min_max(Pos2::new(row.min.x + 4.0, row.min.y), Pos2::new(row.max.x - 64.0 * s, row.max.y));
+                        let song = format!("{} · {}", n.title.to_uppercase(), n.artist_album().to_uppercase());
+                        // (a song with lyrics: a small microphone after it, as in every song list; at the end of
+                        // its room when the song scrolls)
+                        if crate::lyrics_known::shown(n.id) {
+                            let mh = crate::MIC_H * s;
+                            let mw = crate::mic_w(mh);
+                            let tw = crate::studio::dot_w(ui.ctx(), &song, 15.0);
+                            let x = if tw + mw <= nr.width() { nr.min.x + tw } else { nr.max.x - mw };
+                            nr.max.x = nr.max.x.min(x);
+                            crate::mic_mark(ui, ui.painter(), x, row.center().y, mh, col.gamma_multiply(0.7), ui.id().with(("np_mic", i)));
+                        }
+                        marquee(ui, nr, &song, 15.0, col);
                         dot(ui.painter(), Pos2::new(row.max.x - 4.0, row.center().y), egui::Align2::RIGHT_CENTER, &fmt_time(n.duration), 15.0, col);
                         if h.clicked() {
                             acts.push(Action::PlayIndex(i));

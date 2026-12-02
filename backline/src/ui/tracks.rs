@@ -20,6 +20,7 @@ pub(crate) fn list_row(
     let split = ROW_STEMS.with(|s| s.take());
     let art = ROW_ART.with(|a| a.borrow_mut().take());
     let gutter = ROW_GUTTER.with(|g| g.take());
+    let mic_id = ROW_MIC.with(|m| m.take());
     let w = ui.available_width();
     // (a list too narrow for the cover goes without, as its header does)
     let fit = row_fit(w, num.is_some(), art.is_some());
@@ -47,6 +48,8 @@ pub(crate) fn list_row(
         flush(ui);
         return None;
     }
+    // (asked only for rows on screen: a song not known yet is looked up)
+    let mic = mic_id.is_some_and(crate::lyrics_known::shown);
     let sense = if drag { Sense::click_and_drag() } else { Sense::click() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), sense);
     flush(ui);
@@ -141,7 +144,14 @@ pub(crate) fn list_row(
         let mut x = tx;
         for (i, c) in cells.iter().enumerate().take(3) {
             if cw[i] > 0.0 {
-                row_text(p, Pos2::new(x, cy), Align::Min, c, (cw[i] - 12.0).max(20.0), if i == 0 { fg } else { fg2 });
+                let room = (cw[i] - 12.0).max(20.0);
+                if i == 0 && mic {
+                    let mh = MIC_H * font::ui_scale();
+                    let tw = row_text(p, Pos2::new(x, cy), Align::Min, c, (room - mic_w(mh)).max(20.0), fg);
+                    mic_mark(ui, p, x + tw, cy, mh, fg2, ui.id().with(("mic", idx, rect.min.y as i32)));
+                } else {
+                    row_text(p, Pos2::new(x, cy), Align::Min, c, room, if i == 0 { fg } else { fg2 });
+                }
                 x += cw[i];
             }
         }
@@ -157,7 +167,13 @@ pub(crate) fn list_row(
         }
     } else {
         let avail = (rect.max.x - 10.0 - rw - 16.0) - tx;
-        row_text(p, Pos2::new(tx, cy), Align::Min, &lraw, avail.max(20.0), fg);
+        if mic {
+            let mh = MIC_H * font::ui_scale();
+            let tw = row_text(p, Pos2::new(tx, cy), Align::Min, &lraw, (avail - mic_w(mh)).max(20.0), fg);
+            mic_mark(ui, p, tx + tw, cy, mh, fg2, ui.id().with(("mic", idx, rect.min.y as i32)));
+        } else {
+            row_text(p, Pos2::new(tx, cy), Align::Min, &lraw, avail.max(20.0), fg);
+        }
     }
     Some(resp.on_hover_cursor(egui::CursorIcon::PointingHand))
 }
@@ -515,6 +531,8 @@ thread_local! {
     static ROW_ART: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// set just before `list_row`: without a cover, the row still starts after the header's covers switch
     static ROW_GUTTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// set just before `list_row`: the row's song, for its microphone when it has lyrics
+    static ROW_MIC: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
     /// the rows' covers asked for this frame (on screen, or a screen away), and from last frame's, those ready to
     /// draw (None: there is no picture)
     pub(crate) static ART_WANT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -571,6 +589,27 @@ pub(crate) fn picture_icon(p: &egui::Painter, c: Pos2, col: Color32) {
 /// Mark the next `list_row` when its song has stems.
 pub(crate) fn row_stems(id: i64) {
     ROW_STEMS.with(|s| s.set(stems::is_split(id)));
+}
+
+/// Give the next `list_row` its song, for a microphone after the title when the song has lyrics.
+pub(crate) fn row_lyrics(id: i64) {
+    ROW_MIC.with(|m| m.set(Some(id)));
+}
+
+/// How tall a song's microphone is next to row text (points, before the zoom).
+pub(crate) const MIC_H: f32 = 12.0;
+
+/// The room a song's microphone takes after its title, the gap before it too (`h`: its height).
+pub(crate) fn mic_w(h: f32) -> f32 {
+    h * 1.45
+}
+
+/// The small microphone after a song's title in every song list, for a song with lyrics (`lyrics_known::shown`):
+/// `h` tall, its middle at `cy`, starting a gap after `x`; "Has lyrics" on hover. The same in every look.
+pub(crate) fn mic_mark(ui: &egui::Ui, p: &egui::Painter, x: f32, cy: f32, h: f32, col: Color32, id: egui::Id) {
+    let r = Rect::from_min_size(Pos2::new(x + h * 0.45, cy - h / 2.0), Vec2::splat(h));
+    pixmap(p, r.min, h / 9.0, &IC_MIC[..], col);
+    let _ = ui.interact(r, id, Sense::hover()).tip("Has lyrics");
 }
 
 /// Give the next `list_row` a heart: filled when the song is liked, a faint outline when not.
@@ -913,6 +952,7 @@ pub(crate) fn tracks_list(
         };
         row_heart(liked.contains(&t.id));
         row_stems(t.id);
+        row_lyrics(t.id);
         if art {
             row_art(&t.cover);
         }

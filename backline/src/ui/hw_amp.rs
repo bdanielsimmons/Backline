@@ -322,7 +322,14 @@ impl App {
             let tw = crate::styles::screen_w(&lp, &len, 1.2 * s);
             let tx = cr.max.x + m.v(10.0);
             let room = row.max.x - tx - tw - m.v(16.0);
-            crate::styles::screen_text(&lp, Pos2::new(tx, row.center().y - m.v(7.0)), Align::Min, &tr.title, 1.25 * s, room, col);
+            // (a song with lyrics: a small microphone after its name, as in every song list)
+            let (mic, mh) = (crate::lyrics_known::shown(tr.id), m.v(12.0));
+            let room_t = if mic { room - crate::mic_w(mh) } else { room };
+            crate::styles::screen_text(&lp, Pos2::new(tx, row.center().y - m.v(7.0)), Align::Min, &tr.title, 1.25 * s, room_t, col);
+            if mic {
+                let nw = crate::styles::screen_w(&lp, &tr.title, 1.25 * s).min(room_t);
+                crate::mic_mark(&cu, &lp, tx + nw, row.center().y - m.v(7.0), mh, col.gamma_multiply(0.6), ui.id().with(("hw_mic", *i)));
+            }
             crate::styles::screen_text(&lp, Pos2::new(tx, row.center().y + m.v(8.0)), Align::Min, &tr.artist_album(), 1.05 * s, room, col.gamma_multiply(0.6));
             crate::styles::screen_text(&lp, Pos2::new(row.max.x - m.v(6.0), row.center().y), Align::Max, &len, 1.2 * s, tw + 4.0, col);
             if h.clicked() {

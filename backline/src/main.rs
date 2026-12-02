@@ -56,6 +56,8 @@ mod music_app;
 mod genskin;
 #[path = "data/lines.rs"]
 mod lines;
+#[path = "data/lyrics_known.rs"]
+mod lyrics_known;
 #[path = "data/meta.rs"]
 mod meta;
 #[path = "data/pack.rs"]
@@ -3747,6 +3749,10 @@ impl eframe::App for App {
             1000
         });
         ctx.request_repaint_after(wait);
+        // (songs on screen whose lyrics aren't known yet: Tidal asked about them, one at a time, for their rows' microphones)
+        if self.auth == Auth::In && !self.offline && !self.net_down {
+            crate::lyrics_known::tick(&self.api, ctx);
+        }
         // (a test copy with BACKLINE_SCAN: this frame looked over for text cut off or drawn over)
         crate::test_hooks::scan_layout(ctx);
     }

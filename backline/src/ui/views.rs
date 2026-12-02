@@ -898,6 +898,7 @@ impl App {
             let stored = if yt { cache::has(e.id) } else { true };
             crate::row_heart(self.liked.contains(&e.id));
             crate::row_stems(e.id);
+            crate::row_lyrics(e.id);
             if art {
                 crate::row_art(&store::file_cover(&e.kind, &e.src, &e.cover));
             }
@@ -1960,6 +1961,7 @@ impl App {
             let stored = v.kind == "file" || cache::has(v.id);
             crate::row_heart(self.liked.contains(&v.id));
             crate::row_stems(v.id);
+            crate::row_lyrics(v.id);
             if art {
                 crate::row_art(&store::file_cover(&v.kind, &v.src, &v.cover));
             }

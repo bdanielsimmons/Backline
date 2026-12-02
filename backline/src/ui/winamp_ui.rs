@@ -1292,11 +1292,22 @@ impl App {
                 let tx = cr.max.x + 7.0 * tk;
                 let room = r.max.x - dw - 8.0 * tk - tx;
                 let name = if self.queued(i) { format!("QUEUED  {}", tr.title) } else { tr.title.clone() };
-                pl_text(&clip, Pos2::new(tx, r.center().y - 6.0 * tk), Align::Min, &name, tk, room, col);
                 let by = if now { col.gamma_multiply(0.75) } else { pal().ink2 };
+                // (a song with lyrics: a small microphone after its name, as in every song list)
+                let (mic, mh) = (crate::lyrics_known::shown(tr.id), 9.0 * tk);
+                let nw = pl_text(&clip, Pos2::new(tx, r.center().y - 6.0 * tk), Align::Min, &name, tk, if mic { room - crate::mic_w(mh) } else { room }, col);
+                if mic {
+                    crate::mic_mark(&heart_ui, &clip, tx + nw, r.center().y - 6.0 * tk, mh, by, id.with(("mic", i)));
+                }
                 pl_text(&clip, Pos2::new(tx, r.center().y + 6.0 * tk), Align::Min, &tr.artist_album(), tk, room, by);
             } else {
-                pl_text(&clip, Pos2::new(r.min.x + 3.0 * tk, r.center().y), Align::Min, &label, tk, r.width() - dw - 10.0 * tk, col);
+                let (mic, mh) = (crate::lyrics_known::shown(tr.id), 9.0 * tk);
+                let room = r.width() - dw - 10.0 * tk;
+                let lx = r.min.x + 3.0 * tk;
+                let lw = pl_text(&clip, Pos2::new(lx, r.center().y), Align::Min, &label, tk, if mic { room - crate::mic_w(mh) } else { room }, col);
+                if mic {
+                    crate::mic_mark(&heart_ui, &clip, lx + lw, r.center().y, mh, if now { col.gamma_multiply(0.75) } else { pal().ink2 }, id.with(("mic", i)));
+                }
             }
             if h.clicked() {
                 acts.push(Action::PlayIndex(i));

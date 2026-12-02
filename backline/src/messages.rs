@@ -282,6 +282,7 @@ impl App {
                 }
                 Msg::Prefetched(id, b) => self.prefetched = Some((id, b)),
                 Msg::Lyrics(id, r) => {
+                    crate::lyrics_known::learn(id, &r);
                     if let Some(l) = self.lyrics.as_mut() {
                         if l.id == id {
                             match r {

@@ -588,6 +588,7 @@ impl App {
                 _ => "",
             };
             crate::row_stems(id);
+            crate::row_lyrics(id);
             let r = list_row(
                 ui,
                 vi,
@@ -673,6 +674,7 @@ impl App {
             for (k, t) in found.iter().enumerate() {
                 let state = if playing == Some(t.id) { RowState::Playing } else { RowState::Normal };
                 crate::row_stems(t.id);
+                crate::row_lyrics(t.id);
                 let r = list_row(
                     ui,
                     k,

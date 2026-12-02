@@ -1019,6 +1019,8 @@ impl App {
                 }
                 let row = Rect::from_min_max(Pos2::new(cr.max.x + 2.0, row0.min.y), row0.max);
                 let w = row.width();
+                // (a song with lyrics: a small microphone after its name, as in every song list)
+                let (mic, mh) = (crate::lyrics_known::shown(tr.id), crate::MIC_H);
                 let p = ui.painter();
                 if studio {
                     // (Studio: the song playing inverted, the ones played faded, the pointer's row shaded)
@@ -1032,7 +1034,10 @@ impl App {
                     let col2 = if now { glass.gamma_multiply(0.75) } else { crate::studio::dim().gamma_multiply(dim) };
                     let dw = ptext(p, Pos2::new(row.max.x - 6.0, row.center().y), Align::Max, &dur, 1.5, col2);
                     let room = w - dw - 24.0;
-                    crate::row_text(p, Pos2::new(row.min.x + 8.0, row.center().y - 8.0), Align::Min, &tr.title, room, col);
+                    let tw = crate::row_text(p, Pos2::new(row.min.x + 8.0, row.center().y - 8.0), Align::Min, &tr.title, if mic { room - crate::mic_w(mh) } else { room }, col);
+                    if mic {
+                        crate::mic_mark(ui, p, row.min.x + 8.0 + tw, row.center().y - 8.0, mh, col2, ui.id().with(("q_mic", i)));
+                    }
                     crate::row_text(p, Pos2::new(row.min.x + 8.0, row.center().y + 9.0), Align::Min, &tr.artist_album(), room, col2);
                 } else if hw {
                     // (Hardware: the song over its artist on the screen, as every look has it; the length at the right)
@@ -1043,7 +1048,12 @@ impl App {
                     let dw = screen_w(p, &dur, 1.2);
                     screen_text(p, Pos2::new(row.max.x - 6.0, row.center().y), Align::Max, &dur, 1.2, dw + 4.0, col);
                     let room = w - dw - 22.0;
-                    screen_text(p, Pos2::new(row.min.x + 6.0, row.center().y - 8.0), Align::Min, &tr.title, 1.25, room, col);
+                    let room_t = if mic { room - crate::mic_w(mh) } else { room };
+                    screen_text(p, Pos2::new(row.min.x + 6.0, row.center().y - 8.0), Align::Min, &tr.title, 1.25, room_t, col);
+                    if mic {
+                        let tw = screen_w(p, &tr.title, 1.25).min(room_t);
+                        crate::mic_mark(ui, p, row.min.x + 6.0 + tw, row.center().y - 8.0, mh, col.gamma_multiply(0.6), ui.id().with(("q_mic", i)));
+                    }
                     screen_text(p, Pos2::new(row.min.x + 6.0, row.center().y + 9.0), Align::Min, &tr.artist_album(), 1.05, room, col.gamma_multiply(0.6));
                 } else {
                     if now || h.hovered() {
@@ -1055,7 +1065,10 @@ impl App {
                     let col = if now { fg() } else { fg().gamma_multiply(0.88 * dim) };
                     let dw = ptext(p, Pos2::new(row.max.x - 8.0, row.center().y), Align::Max, &dur, 1.6, fg2().gamma_multiply(dim));
                     let room = w - dw - 30.0;
-                    crate::row_text(p, Pos2::new(row.min.x + 14.0, row.center().y - 9.0), Align::Min, &tr.title, room, col);
+                    let tw = crate::row_text(p, Pos2::new(row.min.x + 14.0, row.center().y - 9.0), Align::Min, &tr.title, if mic { room - crate::mic_w(mh) } else { room }, col);
+                    if mic {
+                        crate::mic_mark(ui, p, row.min.x + 14.0 + tw, row.center().y - 9.0, mh, fg2().gamma_multiply(dim), ui.id().with(("q_mic", i)));
+                    }
                     crate::row_text(p, Pos2::new(row.min.x + 14.0, row.center().y + 10.0), Align::Min, &tr.artist_album(), room, fg2().gamma_multiply(dim));
                 }
                 let h = h.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1682,7 +1695,12 @@ impl App {
             let tx = cr.max.x + 12.0;
             let dw = ptext(&p, Pos2::new(row.max.x - 6.0, row.center().y), Align::Max, &fmt_time(tr.duration), 1.6, fg2());
             let room = row.max.x - dw - 18.0 - tx;
-            crate::row_text(&p, Pos2::new(tx, row.center().y - 9.0), Align::Min, &tr.title, room, fg());
+            // (a song with lyrics: a small microphone after its name, as in every song list)
+            let (mic, mh) = (crate::lyrics_known::shown(tr.id), crate::MIC_H);
+            let tw = crate::row_text(&p, Pos2::new(tx, row.center().y - 9.0), Align::Min, &tr.title, if mic { room - crate::mic_w(mh) } else { room }, fg());
+            if mic {
+                crate::mic_mark(ui, &p, tx + tw, row.center().y - 9.0, mh, fg2(), ui.id().with(("next_mic", i)));
+            }
             crate::row_text(&p, Pos2::new(tx, row.center().y + 10.0), Align::Min, &tr.artist_album(), room, fg2());
             if hr.clicked() {
                 acts.push(Action::PlayIndex(i));
