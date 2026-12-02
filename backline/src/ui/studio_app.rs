@@ -804,10 +804,13 @@ impl App {
                 continue;
             }
             let row = &rows[j];
-            // (far rows are narrow on the screen: every 2nd point in the back half, every 4th far back; always the
-            // ends, and every 8th from the land's own edge, where the lines run back)
+            // (far rows are narrow on the screen: where their points come closer than a pixel and a half, every 2nd
+            // or 4th, so a row looks the same as it moves back - thinned by depth alone, peaks you could see dropped
+            // out and the waves changed shape as they went back; always the ends, and every 8th from the land's own
+            // edge, where the lines run back)
             let z = 1.0 - d / (n_rows - 1) as f32;
-            let step = if z < 0.2 { 4 } else if z < 0.5 { 2 } else { 1 };
+            let gap = r.width() * 1.05 * cam.spread * (0.28 + 0.72 * z) / (n - 1) as f32 / feather;
+            let step = if gap * 4.0 <= 1.5 { 4 } else if gap * 2.0 <= 1.5 { 2 } else { 1 };
             let last = cols.len() - 1;
             let idx: Vec<usize> = (0..cols.len()).filter(|&i| i == 0 || i == last || (i as i32 - ext).rem_euclid(step) == 0).collect();
             let flats: Vec<Pos2> = idx
@@ -832,14 +835,16 @@ impl App {
                 m.add_triangle(a + 1, a + 2, a + 3);
             }
             let near = 1.0 - d / n_rows as f32;
-            soft_line(&mut m, &pts, 0.5 + 1.3 * near, ink().gamma_multiply(0.45 + 0.55 * near), feather);
+            // (the last rows fade into the distance, so the one at the back goes gently instead of blinking out)
+            let fade = ((n_rows - 1) as f32 - d).clamp(0.0, 8.0) / 8.0;
+            soft_line(&mut m, &pts, 0.5 + 1.3 * near, ink().gamma_multiply((0.45 + 0.55 * near) * fade), feather);
             // (the lines running back, to the row behind, every eighth point)
             let mut here: Vec<Option<Pos2>> = vec![None; cols.len()];
             for (k, &i) in idx.iter().enumerate() {
                 here[i] = Some(pts[k]);
                 if (i as i32 - ext).rem_euclid(8) == 0 {
                     if let Some(b) = prev[i] {
-                        soft_line(&mut m, &[pts[k], b], 0.5, ink().gamma_multiply(0.45), feather);
+                        soft_line(&mut m, &[pts[k], b], 0.5, ink().gamma_multiply(0.45 * fade), feather);
                     }
                 }
             }
