@@ -230,10 +230,12 @@ public class Bridge {
 
     /** A download going (Saving keeps the app's network while it's out of sight), with what it is. */
     static boolean workOn;
-    static String workText = "";
+    static String workText = "", workSub = "";
+    static int workPct = -1;
 
-    /** Downloads going (`text`: what, for the notification), or none left (null). */
-    public static void working(Context ctx, final String text) {
+    /** Downloads going (`text`: what, for the notification; `sub` a line under it; `pct` how far, below 1 not known),
+     *  or none left (null). */
+    public static void working(Context ctx, final String text, final String sub, final int pct) {
         final Context c = ctx.getApplicationContext();
         main.post(new Runnable() {
             public void run() {
@@ -244,6 +246,8 @@ public class Bridge {
                         return;
                     }
                     workText = text;
+                    workSub = sub == null ? "" : sub;
+                    workPct = pct;
                     workOn = true;
                     if (Saving.on == null) {
                         c.startForegroundService(new Intent(c, Saving.class));
@@ -271,8 +275,10 @@ public class Bridge {
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle(workText)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setShowWhen(false)
-                .setProgress(0, 0, true);
+                .setProgress(100, Math.max(0, Math.min(100, workPct)), workPct < 1);
+        if (!workSub.isEmpty()) b.setContentText(workSub);
         if (open != null) b.setContentIntent(PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         return b.build();
     }

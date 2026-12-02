@@ -288,18 +288,30 @@ pub(crate) fn session(now: Option<Now>) {
 }
 
 /// A download going (a song from YouTube, songs copied from the computer), kept for as long as it runs: while any is,
-/// the phone shows `what` in a notification and the app keeps its network out of sight (Android cuts an app's network
-/// soon after it leaves the screen unless a service of it is in front: a save stopped partway when the phone went to
-/// another app). Held by the download itself, since the screens don't run while the app is out of sight.
+/// the phone shows `what` in a notification and the app keeps going out of sight (Android cuts an app's network soon
+/// after it leaves the screen unless a service of it is in front: a save stopped partway when the phone went to
+/// another app; an iPhone lets an app finish what it's doing for a little while). Held by the download itself, since
+/// the screens don't run while the app is out of sight.
 pub(crate) struct Busy;
 
 static BUSY: Mutex<u32> = Mutex::new(0);
 
+/// The first download going names the notification (`say` changes it).
 pub(crate) fn busy(what: &str) -> Busy {
     let mut n = BUSY.lock().unwrap_or_else(|e| e.into_inner());
     *n += 1;
-    working(Some(what));
+    if *n == 1 {
+        working(Some((what, "", -1)));
+    }
     Busy
+}
+
+impl Busy {
+    /// The notification's words: what (`title`), a line under it, how far (0-100; below 1: not known yet).
+    pub(crate) fn say(&self, title: &str, sub: &str, pct: i32) {
+        let _n = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        working(Some((title, sub, pct)));
+    }
 }
 
 impl Drop for Busy {
@@ -312,20 +324,22 @@ impl Drop for Busy {
     }
 }
 
-fn working(what: Option<&str>) {
+fn working(what: Option<(&str, &str, i32)>) {
     #[cfg(target_os = "android")]
     {
-        use jni::objects::JObject;
+        use jni::objects::{JObject, JValue};
         let _ = with_env(|env, app| {
             let cls: &jni::objects::JClass = CLASS.get()?.as_obj().into();
-            let text = match what {
-                Some(w) => JObject::from(env.new_string(w).ok()?),
-                None => JObject::null(),
+            let (title, sub, pct) = match what {
+                Some((t, s, p)) => (JObject::from(env.new_string(t).ok()?), JObject::from(env.new_string(s).ok()?), p),
+                None => (JObject::null(), JObject::null(), -1),
             };
-            env.call_static_method(cls, "working", "(Landroid/content/Context;Ljava/lang/String;)V", &[app.into(), (&text).into()]).ok()?;
+            env.call_static_method(cls, "working", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;I)V", &[app.into(), (&title).into(), (&sub).into(), JValue::Int(pct)]).ok()?;
             Some(())
         });
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    crate::ios::keep_running(what.is_some());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = what;
 }

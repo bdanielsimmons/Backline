@@ -171,7 +171,13 @@ when last practised, `Kept.song` / `Kept.at`, set by `kept_mut`; `takes.json`) i
 0.92, the practice tabs and the A/B row a little smaller to keep to one row; explanations go through `mine::hint`
 (the desktop's `para` keeps one line with a skin worn and puts the rest in a hover tip, which a phone can't show);
 songs come through yt-dlp on the phone (`ytdlp.rs`: Python, QuickJS and yt-dlp for Android packed as lib*.so by
-`fetch_libs.sh`, Python unpacked on first use, `-U` daily; search and link details try RustyPipe first). Build:
+`fetch_libs.sh`, Python unpacked on first use, `-U` daily; search and link details try RustyPipe first). Saving
+songs on the phone is `saver.rs`: one thread works through `saver::Line` (SAVE presses in order, then with Saving on
+your songs not on the phone, handed over every 3 s by `save_in_background`), waits while a song loads to play
+(`saver::LOADING`), stops after 3 failures in a row (`stalled`, TRY AGAIN), and keeps going out of sight because it
+holds one `bridge::busy` for the whole line (Android: the `Saving` dataSync service and its notification, kept up with
+`Busy::say`: the song, how far, how many wait; iPhone: `ios::keep_running`, beginBackgroundTask). My Tracks > Saved
+shows the line on top (`save_line_ui`: X takes a song out, `unsave`). Test hook PHONE_SAVE=<id>:<title>,... Build:
 `phone/build_apk.sh [arm] [build]` (signs with ~/.android/backline-phone.jks: keep it, updates need it). One of the
 phone's players (`bridge.rs` with the Java in `phone/java`: `Bridge.java` audio focus, the media session and its
 notification, `Playback.java` the media playback service): other players pause when it plays and it pauses when

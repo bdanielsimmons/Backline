@@ -33,7 +33,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if retro_btn(ui, if self.keep { "SAVING: ON" } else { "SAVING: OFF" }, self.keep).clicked() {
                     self.keep = !self.keep;
-                    self.saver_failed.clear();
+                    self.retry_saves();
                     self.save_settings();
                     let unsaved = self.songs.iter().filter(|s| !saved(&s.vid)).count();
                     self.set_note(&if !self.keep {
@@ -48,7 +48,7 @@ impl App {
                     if retro_btn(ui, "DELETE THEM", true).clicked() {
                         clear_saved();
                         self.ask_clear = false;
-                        self.saver_failed.clear();
+                        self.retry_saves();
                         self.stats_at = -10.0;
                         self.set_note("Saved songs deleted (your songs, loops and bookmarks stay)");
                     }
@@ -60,9 +60,13 @@ impl App {
                 }
             });
             let (n, bytes) = self.stats;
-            let busy = if self.saver_busy { " Saving another now." } else { "" };
             let held = if n == 1 { "1 song".to_string() } else { format!("{} songs", n) };
-            crate::mine::hint(ui, &format!("{} saved on this phone, {} used.{}", held, fmt_size(bytes), busy));
+            crate::mine::hint(ui, &format!("{} saved on this phone, {} used.", held, fmt_size(bytes)));
+            // (songs saving: the line is in My Tracks > Saved)
+            if self.saver_busy && retro_btn(ui, "SEE WHAT'S SAVING", false).clicked() {
+                self.mine_tab = 1;
+                self.show(3);
+            }
 
             ui.add_space(8.0);
             // (an iPhone has no yt-dlp: songs come straight from YouTube, and your own files through the Files app)

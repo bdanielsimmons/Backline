@@ -11,7 +11,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send, msg_send_id};
 use objc2_foundation::NSString;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -355,6 +355,43 @@ fn playing_now(play: bool) {
 
 fn ui_app() -> Option<Retained<AnyObject>> {
     unsafe { msg_send_id![class!(UIApplication), sharedApplication] }
+}
+
+/// The iPhone's grant to finish a download out of sight (0: none): it gives an app a little while (about half a
+/// minute) after it leaves the screen, and all the time a song plays.
+static GRANT: AtomicUsize = AtomicUsize::new(0);
+
+/// Downloads going (`on`): the iPhone asked to let the app finish them out of sight; none left: the grant given back.
+/// (Either thread: the iPhone takes these from any.)
+pub(crate) fn keep_running(on: bool) {
+    let Some(app) = ui_app() else { return };
+    if !on {
+        end_grant(&app);
+        return;
+    }
+    if GRANT.load(Ordering::SeqCst) != 0 {
+        return;
+    }
+    unsafe {
+        let name = NSString::from_str("Saving songs");
+        // (time up: given back, as the iPhone asks; the download picks up when the app is back)
+        let block = RcBlock::new(|| {
+            if let Some(app) = ui_app() {
+                end_grant(&app);
+            }
+        });
+        let id: usize = msg_send![&app, beginBackgroundTaskWithName: &*name, expirationHandler: &*block];
+        GRANT.store(id, Ordering::SeqCst);
+    }
+}
+
+fn end_grant(app: &AnyObject) {
+    let id = GRANT.swap(0, Ordering::SeqCst);
+    if id != 0 {
+        unsafe {
+            let _: () = msg_send![app, endBackgroundTask: id];
+        }
+    }
 }
 
 /// The screen's size in its points (portrait). On the main thread.

@@ -55,6 +55,7 @@ mod practice;
 mod pyrun;
 #[cfg(any(target_os = "ios", windows))]
 pub mod qjs;
+mod saver;
 mod settings;
 mod songs;
 mod takes;
@@ -159,8 +160,8 @@ pub(crate) enum Msg {
     Beats(String, Option<beats::BeatInfo>),
     /// the music on the phone, read
     DeviceTracks(Result<Vec<Song>, String>),
-    /// a song saved in the background (SAVING on)
-    Saved(String, Result<(), String>),
+    /// a song saved (the line in saver.rs): whether SAVE was pressed on it
+    Saved(String, bool, Result<(), String>),
     /// yt-dlp's version, and what its update said
     YtdlpVersion(Result<String, String>),
     YtdlpUpdated(Result<String, String>),
@@ -234,16 +235,17 @@ pub(crate) struct App {
     pub loops_pick: Option<String>,
     /// SAVING on: songs kept on the phone (each song as it's played, and your other songs in the background)
     pub keep: bool,
-    /// how far the song's download is (0-100), and the background saving: busy, songs that wouldn't come this run,
-    /// when it last looked
+    /// how far the song's download is (0-100)
     pub dl_pct: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    pub saver_busy: bool,
-    pub saver_failed: HashSet<String>,
+    /// the songs being saved on the phone, on a thread of their own (saver.rs), how far the one saving now is, and when
+    /// your songs not on the phone were last handed to it (Saving on)
+    pub saver: std::sync::Arc<std::sync::Mutex<saver::Line>>,
+    pub save_pct: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub saver_at: f64,
-    /// songs asked to be saved (SAVE on a song: first in line, Saving on or off), the one saving now and how far
+    /// (as the line was this frame, for the rows: running, the songs asked for, the one saving now)
+    pub saver_busy: bool,
     pub save_queue: Vec<String>,
     pub saving: Option<String>,
-    pub save_pct: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// yt-dlp's version and update (Settings), the saved songs' count and size (read now and then), Clear asked
     pub ytdlp_ver: Option<Result<String, String>>,
     pub ytdlp_note: String,
@@ -436,9 +438,9 @@ impl App {
             loops_pick: None,
             keep: st.keep,
             dl_pct: Default::default(),
+            saver: Default::default(),
             saver_busy: false,
-            saver_failed: HashSet::new(),
-            saver_at: 0.0,
+            saver_at: -10.0,
             save_queue: Vec::new(),
             saving: None,
             save_pct: Default::default(),
@@ -690,10 +692,16 @@ impl App {
         let song = s.clone();
         let (keep, pct) = (self.keep, self.dl_pct.clone());
         pct.store(0, Ordering::Relaxed);
-        self.spawn(move || Msg::Audio(g, song_audio(&song, keep, &pct).map(|b| {
-            let (d, w) = wave(&b);
-            (b, d, w)
-        })));
+        // (the saver waits while a song comes in to play)
+        saver::LOADING.fetch_add(1, Ordering::Relaxed);
+        self.spawn(move || {
+            let got = song_audio(&song, keep, &pct);
+            saver::LOADING.fetch_sub(1, Ordering::Relaxed);
+            Msg::Audio(g, got.map(|b| {
+                let (d, w) = wave(&b);
+                (b, d, w)
+            }))
+        });
     }
 
     /// The loop, speed, pitch, ear mode and count-off, to the player.
@@ -994,12 +1002,8 @@ impl App {
                         Err(e) => self.device_err = e,
                     }
                 }
-                Msg::Saved(vid, r) => {
-                    self.saver_busy = false;
-                    self.saving = None;
+                Msg::Saved(vid, asked, r) => {
                     self.stats_at = -10.0;
-                    let asked = self.save_queue.contains(&vid);
-                    self.save_queue.retain(|v| *v != vid);
                     match r {
                         Ok(()) if asked => self.set_note("Saved on this phone. It plays with no connection"),
                         Ok(()) => {}
@@ -1008,7 +1012,6 @@ impl App {
                             if asked {
                                 self.set_note(&format!("Couldn't save it: {}", e));
                             }
-                            self.saver_failed.insert(vid);
                         }
                     }
                 }
@@ -1157,42 +1160,29 @@ impl App {
         }
     }
 
-    /// SAVING on: your songs not on the phone yet, saved one at a time in the background (never while a song is
-    /// coming in).
+    /// The line of songs to save (saver.rs) kept fed and going: SAVE presses go in as they come; with Saving on, your
+    /// songs not on the phone yet are handed to it every few seconds. What it's doing, read for the rows.
     fn save_in_background(&mut self) {
-        if self.saver_busy || self.loading {
-            return;
-        }
         let now = self.ctx.input(|i| i.time);
-        if now - self.saver_at < 3.0 && self.save_queue.is_empty() {
-            return;
+        let look = now - self.saver_at >= 3.0;
+        if look {
+            self.saver_at = now;
+            let rest: Vec<Song> = if self.keep { self.songs.iter().filter(|s| !device::is_file(&s.vid) && !saved(&s.vid)).cloned().collect() } else { Vec::new() };
+            saver::lock(&self.saver).rest = rest;
         }
-        self.saver_at = now;
-        // the songs asked for first (SAVE on a song), then (Saving on) the rest of your songs
-        self.save_queue.retain(|v| !saved(v));
-        let next = self.save_queue.first().cloned().or_else(|| {
-            self.keep
-                .then(|| self.songs.iter().find(|s| !device::is_file(&s.vid) && !self.saver_failed.contains(&s.vid) && !saved(&s.vid)).map(|s| s.vid.clone()))
-                .flatten()
-        });
-        let Some(vid) = next else { return };
-        // (the song playing is here whole already: written straight to the phone)
-        if let (Some(c), Some(b)) = (&self.cur, &self.audio) {
-            if c.vid == vid {
-                let file = audio_file(&vid);
-                let r = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&file, &b[..])).map_err(|e| e.to_string());
-                let _ = self.tx.send(Msg::Saved(vid, r));
-                return;
-            }
+        {
+            let l = saver::lock(&self.saver);
+            self.saver_busy = l.running;
+            self.saving = l.now.as_ref().map(|s| s.vid.clone());
+            self.save_queue = l.asked.iter().map(|s| s.vid.clone()).collect();
         }
-        self.saver_busy = true;
-        self.saving = Some(vid.clone());
-        let pct = self.save_pct.clone();
-        pct.store(0, Ordering::Relaxed);
-        self.spawn(move || Msg::Saved(vid.clone(), yt_audio(&vid, true, &pct).map(|_| ())));
+        if look || (!self.save_queue.is_empty() && !self.saver_busy) {
+            saver::kick(&self.saver, &self.save_pct, &self.tx, &self.ctx);
+        }
     }
 
-    /// SAVE on a song: put on your songs (if it isn't) and saved on the phone next, Saving on or off.
+    /// SAVE on a song: put on your songs (if it isn't) and in the line to be saved on the phone (after the others
+    /// asked for), Saving on or off. The song playing is here whole already: written straight to the phone.
     pub(crate) fn save_song(&mut self, s: &Song) {
         if device::is_file(&s.vid) {
             return;
@@ -1205,12 +1195,50 @@ impl App {
             self.songs.insert(0, s.clone());
             save_json("songs.json", &self.songs);
         }
-        self.saver_failed.remove(&s.vid);
+        let (_, name) = parts(s);
+        if let (Some(c), Some(b), false) = (&self.cur, &self.audio, self.loading) {
+            if c.vid == s.vid {
+                let file = audio_file(&s.vid);
+                let r = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&file, &b[..])).map_err(|e| e.to_string());
+                let _ = self.tx.send(Msg::Saved(s.vid.clone(), true, r));
+                return;
+            }
+        }
+        {
+            let mut l = saver::lock(&self.saver);
+            l.failed.remove(&s.vid);
+            l.skip.remove(&s.vid);
+            l.stalled = None;
+            if !l.has(&s.vid) {
+                l.asked.push(s.clone());
+            }
+        }
         if !self.save_queue.contains(&s.vid) {
             self.save_queue.push(s.vid.clone());
         }
-        let (_, name) = parts(s);
+        saver::kick(&self.saver, &self.save_pct, &self.tx, &self.ctx);
         self.set_note(&format!("Saving {} on this phone", name));
+    }
+
+    /// A song taken out of the line to save (X in My Tracks > Saved). The one saving now finishes.
+    pub(crate) fn unsave(&mut self, vid: &str) {
+        let mut l = saver::lock(&self.saver);
+        l.asked.retain(|s| s.vid != vid);
+        l.rest.retain(|s| s.vid != vid);
+        // (Saving on: not saved by itself this run)
+        l.skip.insert(vid.to_string());
+        drop(l);
+        self.save_queue.retain(|v| v != vid);
+    }
+
+    /// The line going again after it stopped (and songs that wouldn't save, tried once more).
+    pub(crate) fn retry_saves(&mut self) {
+        {
+            let mut l = saver::lock(&self.saver);
+            l.failed.clear();
+            l.stalled = None;
+        }
+        self.saver_at = -10.0;
     }
 
     /// A saved loop (or, `b` below `a`, a bookmark's spot) from Loops: its song played on the practice screen and
@@ -1912,6 +1940,14 @@ impl App {
         if let Some(vid) = env("PHONE_SONG") {
             let s = self.songs.iter().find(|s| s.vid == vid).cloned().unwrap_or(Song { vid: vid.clone(), title: vid.clone(), ..Default::default() });
             self.load(s, env("PHONE_PLAY").is_some());
+        }
+        // (SAVE pressed on songs, PHONE_SAVE=<id>:<title>,...: the line to save, in My Tracks > Saved)
+        if let Some(v) = env("PHONE_SAVE") {
+            for one in v.split(',') {
+                let (vid, title) = one.split_once(':').unwrap_or((one, one));
+                let s = self.songs.iter().find(|s| s.vid == vid).cloned().unwrap_or(Song { vid: vid.to_string(), title: title.to_string(), ..Default::default() });
+                self.save_song(&s);
+            }
         }
         if let Some((a, b)) = env("PHONE_LOOP").and_then(|l| {
             let (a, b) = l.split_once('-')?;

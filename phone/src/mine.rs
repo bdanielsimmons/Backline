@@ -29,6 +29,9 @@ impl App {
             self.lists_ui(ui);
             return;
         }
+        if self.mine_tab == 1 {
+            self.save_line_ui(ui);
+        }
         // ---- the list picked
         let files = self.mine_tab == 2;
         let list: Vec<Song> = match self.mine_tab {
@@ -79,6 +82,72 @@ impl App {
             return;
         }
         self.song_rows(ui, shown, ("mine_scroll", self.mine_tab), !files);
+    }
+
+    /// SAVED's top while songs are saving (they go on with the phone showing another app): the one saving now and
+    /// how far, the ones waiting in order (X takes one out of the line), how many of your other songs come after
+    /// (Saving on), the computer's copy if one is going. The line stopped: why, and TRY AGAIN.
+    fn save_line_ui(&mut self, ui: &mut egui::Ui) {
+        let (now, asked, rest, stalled, failed) = {
+            let l = crate::saver::lock(&self.saver);
+            (l.now.clone(), l.waiting_asked(), l.waiting_rest().len(), l.stalled.clone(), l.failed.len())
+        };
+        let copying = self.pick.busy().then(|| self.pick.progress()).filter(|p| !p.step.is_empty());
+        if now.is_none() && asked.is_empty() && rest == 0 && stalled.is_none() && failed == 0 && copying.is_none() {
+            return;
+        }
+        let w = ui.available_width();
+        let n = now.iter().count() + asked.len() + rest;
+        crate::songs::heading(ui, &if n > 1 { format!("SAVING {} SONGS", n) } else { "SAVING".to_string() }, w);
+        let cur = self.cur.as_ref().map(|c| c.vid.clone());
+        let (mut tapped, mut out) = (None, None);
+        if let Some(s) = &now {
+            let pct = crate::songs::pct_word(self.save_pct.load(Ordering::Relaxed));
+            if self.song_row(ui, s, cur.as_deref() == Some(s.vid.as_str()), &pct, false, false).tap {
+                tapped = Some(s.clone());
+            }
+        }
+        if !asked.is_empty() {
+            // (a long line scrolls in a few rows' room, so your saved songs still show under it)
+            egui::ScrollArea::vertical().id_salt("save_line").max_height(48.0 * 3.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
+                for s in &asked {
+                    let hit = self.song_row(ui, s, cur.as_deref() == Some(s.vid.as_str()), "X", false, false);
+                    if hit.side {
+                        out = Some(s.vid.clone());
+                    } else if hit.tap {
+                        tapped = Some(s.clone());
+                    }
+                }
+            });
+        }
+        if rest > 0 {
+            let then = if now.is_none() && asked.is_empty() { "" } else { "Then " };
+            let n = if rest == 1 { "1 other song".to_string() } else { format!("{} other songs", rest) };
+            hint(ui, &format!("{}your {}, one by one (Saving is on in Settings).", then, n));
+        }
+        if let Some(why) = &stalled {
+            hint(ui, &format!("Saving stopped: {}", why));
+        } else if failed > 0 && now.is_none() {
+            hint(ui, &format!("{} wouldn't save.", if failed == 1 { "1 song".to_string() } else { format!("{} songs", failed) }));
+        }
+        if stalled.is_some() || (failed > 0 && now.is_none()) {
+            if retro_btn(ui, "TRY AGAIN", false).clicked() {
+                self.retry_saves();
+            }
+        }
+        if let Some(p) = &copying {
+            hint(ui, &format!("From your computer: {} ({}%)", p.step, (p.done * 100.0).round() as u32));
+        }
+        ui.add_space(6.0);
+        if let Some(v) = out {
+            self.unsave(&v);
+        }
+        if let Some(s) = tapped {
+            self.play_list = vec![s.clone()];
+            self.load(s, true);
+            self.save_settings();
+        }
     }
 
     /// Songs as rows (only the rows in view are drawn: a phone can hold thousands); tap one to practise it, Previous

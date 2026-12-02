@@ -289,7 +289,7 @@ pub(crate) struct RowHit {
 }
 
 /// How far a song's saving is, on its key ("Saving" while yt-dlp gets ready, before the download starts).
-fn pct_word(p: u32) -> String {
+pub(crate) fn pct_word(p: u32) -> String {
     if p == 0 {
         "Saving".to_string()
     } else {
