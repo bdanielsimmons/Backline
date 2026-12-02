@@ -554,7 +554,8 @@ impl App {
         }
         let body = Rect::from_min_max(Pos2::new(r.min.x, r.min.y + 34.0 * s), r.max);
         let playing = self.cur.is_some() && !self.stopped && !self.paused;
-        if playing {
+        // (the terrain keeps its own pace)
+        if playing && cur != 2 {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         match cur {
@@ -658,6 +659,7 @@ impl App {
     /// sway or glide between angles, the ground roll in slow waves, and the mouse ripple it or turn the view
     /// (`hover`: where the mouse is over it; `clicked`: a big ripple there).
     fn studio_terrain(&mut self, p: &egui::Painter, r: Rect, hover: Option<Pos2>, clicked: bool) {
+        let started = std::time::Instant::now();
         // (many rows close together, each sliding back a little every frame, and many points across: the wave smooth
         // and moving gently, the owner's ask)
         // (straight from the analysis, as fine as it's asked for here, not through the visualizer's bar count)
@@ -791,19 +793,15 @@ impl App {
             .collect();
         let cp = p.with_clip_rect(r);
         let rows = &self.studio_terr;
-        let below = r.height() * 1.5;
-        // (everything in one mesh, back to front: each row's ground, its line, the lines running back; plain strips,
-        // not the painter's smoothed lines, which cost far more to make every frame)
         let feather = 1.0 / p.ctx().pixels_per_point().max(0.1);
-        let mut m = egui::Mesh::default();
-        // (each row's point by column, for the lines running back from the row in front)
-        let mut prev: Vec<Option<Pos2>> = vec![None; cols.len()];
-        for j in (0..rows.len()).rev() {
+        let last = cols.len() - 1;
+        // every row's points first, front to back, before the roll: (how deep, the columns drawn, their points)
+        let mut land: Vec<(f32, Vec<usize>, Vec<Pos2>)> = Vec::with_capacity(rows.len());
+        for (j, row) in rows.iter().enumerate() {
             let d = j as f32 + frac;
             if d > (n_rows - 1) as f32 {
-                continue;
+                break;
             }
-            let row = &rows[j];
             // (far rows are narrow on the screen: where their points come closer than a pixel and a half, every 2nd
             // or 4th, so a row looks the same as it moves back - thinned by depth alone, peaks you could see dropped
             // out and the waves changed shape as they went back; always the ends, and every 8th from the land's own
@@ -811,7 +809,6 @@ impl App {
             let z = 1.0 - d / (n_rows - 1) as f32;
             let gap = r.width() * 1.05 * cam.spread * (0.28 + 0.72 * z) / (n - 1) as f32 / feather;
             let step = if gap * 4.0 <= 1.5 { 4 } else if gap * 2.0 <= 1.5 { 2 } else { 1 };
-            let last = cols.len() - 1;
             let idx: Vec<usize> = (0..cols.len()).filter(|&i| i == 0 || i == last || (i as i32 - ext).rem_euclid(step) == 0).collect();
             let flats: Vec<Pos2> = idx
                 .iter()
@@ -820,39 +817,62 @@ impl App {
                     flat(u, d, height(u, d, row.get(s).copied().unwrap_or(0.0)))
                 })
                 .collect();
-            let pts: Vec<Pos2> = flats.iter().map(|q| rot(*q, sn)).collect();
-            // (the ground under the line, in the glass's colour, hides the rows behind: down to a little under the
-            // row in front, which hides the rest; the front row to the foot)
-            let base = m.vertices.len() as u32;
-            for (k, q) in pts.iter().enumerate() {
-                m.colored_vertex(*q, scr());
-                let foot = if j == 0 { Pos2::new(flats[k].x, flats[k].y + below) } else { flat(cols[idx[k]].0, d - 1.0, -0.3) };
-                m.colored_vertex(rot(Pos2::new(foot.x, foot.y.max(flats[k].y)), sn), scr());
+            land.push((d, idx, flats));
+        }
+        // (drawn front to back, each line only where it shows above the rows in front of it - the highest they reach
+        // kept for each pixel across, a skyline - so nothing hidden is drawn and no ground is filled in under the rows:
+        // half the triangles, kinder to a laptop with no graphics card of its own; the skyline before the roll, wide
+        // enough for the turned corners)
+        let margin = 0.25 * (r.width() + r.height());
+        let mut sky = Sky::new(r.min.x - margin, r.max.x + margin, feather);
+        // (room for it all at once: grown a bit at a time, the mesh was copied over and over)
+        let pts_n: usize = land.iter().map(|l| l.2.len()).sum();
+        let mut m = egui::Mesh::default();
+        m.vertices.reserve(pts_n * 4);
+        m.indices.reserve(pts_n * 18);
+        let mut runs: Vec<Vec<Pos2>> = Vec::new();
+        let line = |m: &mut egui::Mesh, runs: &mut Vec<Vec<Pos2>>, w: f32, col: Color32| {
+            for mut run in runs.drain(..) {
+                if sn != 0.0 {
+                    for q in run.iter_mut() {
+                        *q = rot(*q, sn);
+                    }
+                }
+                soft_line(m, &run, w, col, feather);
             }
-            for i in 0..pts.len() as u32 - 1 {
-                let a = base + 2 * i;
-                m.add_triangle(a, a + 2, a + 1);
-                m.add_triangle(a + 1, a + 2, a + 3);
-            }
+        };
+        for (j, (d, idx, flats)) in land.iter().enumerate() {
             let near = 1.0 - d / n_rows as f32;
             // (the last rows fade into the distance, so the one at the back goes gently instead of blinking out)
             let fade = ((n_rows - 1) as f32 - d).clamp(0.0, 8.0) / 8.0;
-            soft_line(&mut m, &pts, 0.5 + 1.3 * near, ink().gamma_multiply((0.45 + 0.55 * near) * fade), feather);
+            sky.clip(flats, true, &mut runs);
+            line(&mut m, &mut runs, 0.5 + 1.3 * near, ink().gamma_multiply((0.45 + 0.55 * near) * fade));
             // (the lines running back, to the row behind, every eighth point)
-            let mut here: Vec<Option<Pos2>> = vec![None; cols.len()];
-            for (k, &i) in idx.iter().enumerate() {
-                here[i] = Some(pts[k]);
-                if (i as i32 - ext).rem_euclid(8) == 0 {
-                    if let Some(b) = prev[i] {
-                        soft_line(&mut m, &[pts[k], b], 0.5, ink().gamma_multiply(0.45 * fade), feather);
+            if let Some((_, idx2, flats2)) = land.get(j + 1) {
+                for (k, &i) in idx.iter().enumerate() {
+                    if (i as i32 - ext).rem_euclid(8) == 0 {
+                        if let Ok(k2) = idx2.binary_search(&i) {
+                            sky.clip(&[flats[k], flats2[k2]], false, &mut runs);
+                        }
                     }
                 }
+                line(&mut m, &mut runs, 0.5, ink().gamma_multiply(0.45 * fade));
             }
-            prev = here;
+            // (this row now hides what's behind it)
+            sky.settle();
         }
         cp.add(m);
-        // (at most 60 frames a second: smooth, without drawing flat out; paused or playing, it keeps moving)
-        p.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+        // (at most 60 frames a second, paused or playing; a computer slow to work it out draws fewer, down to 30, each
+        // frame three times what working it out took, so it never takes all its time; egui takes a frame's time
+        // (16 ms) off any wait asked for - 16 ms became none, and it drew as fast as the screen goes, 144 times a
+        // second on a fast one - so that's put back; the next frame a little early, so a 60 Hz screen never waits a
+        // whole extra one)
+        let took = started.elapsed().as_secs_f32();
+        self.studio_terr_cost += (took - self.studio_terr_cost) * 0.05;
+        let every = (3.0 * self.studio_terr_cost).clamp(1.0 / 60.0, 1.0 / 30.0) as f64;
+        let pd = p.ctx().input(|i| i.predicted_dt) as f64;
+        let wait = (every - 0.003 - started.elapsed().as_secs_f64()).max(0.0) + pd;
+        p.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
     }
 
     /// Over the visuals, while the mouse moves (and a few seconds after): the song in a card at the bottom left, its
@@ -1062,6 +1082,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sky_hides_what_is_behind() {
+        let mut sky = Sky::new(0.0, 100.0, 1.0);
+        let mut runs = Vec::new();
+        // a line in front, level across the middle
+        sky.clip(&[Pos2::new(20.0, 50.0), Pos2::new(80.0, 50.0)], true, &mut runs);
+        assert_eq!(runs.len(), 1);
+        sky.settle();
+        runs.clear();
+        // one behind, rising to the left: above the front line until x 50, hidden behind it to x 80, then out past
+        // its end
+        sky.clip(&[Pos2::new(0.0, 40.0), Pos2::new(100.0, 60.0)], true, &mut runs);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0][0], Pos2::new(0.0, 40.0));
+        assert!((runs[0].last().unwrap().x - 50.0).abs() < 1.01);
+        assert!((runs[1][0].x - 80.5).abs() < 0.6);
+        assert_eq!(*runs[1].last().unwrap(), Pos2::new(100.0, 60.0));
+        // its own line doesn't hide itself, and lines running back don't hide anything
+        runs.clear();
+        sky.clip(&[Pos2::new(90.0, 10.0), Pos2::new(90.0, 70.0)], false, &mut runs);
+        assert_eq!(runs.len(), 1);
+    }
+
+    #[test]
     fn dither_keeps_the_tone() {
         // a mid grey comes out about half inked, white clear, black all ink, at the size asked
         let grey = |g: u8| egui::ColorImage::new([40, 30], Color32::from_gray(g));
@@ -1080,13 +1123,15 @@ mod tests {
 }
 
 /// A line through `pts`, `w` wide, into `m` as the painter draws one, smoothed over a pixel (`f`, in points) on each
-/// side: a line thinner than that, a pixel wide and fainter. A plain strip of triangles, far cheaper to make every
-/// frame than the painter's own lines.
+/// side: a line thinner than that, a pixel wide and fainter, one row of points down its middle. A plain strip of
+/// triangles, far cheaper to make every frame than the painter's own lines.
 fn soft_line(m: &mut egui::Mesh, pts: &[Pos2], w: f32, col: Color32, f: f32) {
     if pts.len() < 2 {
         return;
     }
-    let (inner, outer, col) = if w <= f { (0.0, f, col.gamma_multiply(w / f)) } else { (0.5 * (w - f), 0.5 * (w + f), col) };
+    let thin = w <= f;
+    let (inner, outer, col) = if thin { (0.0, f, col.gamma_multiply(w / f)) } else { (0.5 * (w - f), 0.5 * (w + f), col) };
+    let across: u32 = if thin { 3 } else { 4 };
     let base = m.vertices.len() as u32;
     let last = pts.len() - 1;
     // (each corner's push the two segments' own across-directions met, lengthened so a steep segment keeps its width,
@@ -1095,13 +1140,14 @@ fn soft_line(m: &mut egui::Mesh, pts: &[Pos2], w: f32, col: Color32, f: f32) {
         let d = (pts[i + 1] - pts[i]).normalized();
         Vec2::new(-d.y, d.x)
     };
+    // (each segment's across-direction worked out once, carried on to the next corner)
+    let mut before = seg(0);
     for i in 0..pts.len() {
-        let n = if i == 0 {
-            seg(0)
-        } else if i == last {
-            seg(last - 1)
+        let n = if i == 0 || i == last {
+            before
         } else {
-            let (a, b) = (seg(i - 1), seg(i));
+            let (a, b) = (before, seg(i));
+            before = b;
             let mid = a + b;
             let len = mid.length();
             if len < 1e-3 {
@@ -1112,16 +1158,123 @@ fn soft_line(m: &mut egui::Mesh, pts: &[Pos2], w: f32, col: Color32, f: f32) {
             }
         };
         m.colored_vertex(pts[i] + n * outer, Color32::TRANSPARENT);
-        m.colored_vertex(pts[i] + n * inner, col);
-        m.colored_vertex(pts[i] - n * inner, col);
+        if thin {
+            m.colored_vertex(pts[i], col);
+        } else {
+            m.colored_vertex(pts[i] + n * inner, col);
+            m.colored_vertex(pts[i] - n * inner, col);
+        }
         m.colored_vertex(pts[i] - n * outer, Color32::TRANSPARENT);
     }
     for i in 0..last as u32 {
-        let a = base + 4 * i;
-        let b = a + 4;
-        for k in 0..3 {
-            m.add_triangle(a + k, a + k + 1, b + k);
-            m.add_triangle(a + k + 1, b + k + 1, b + k);
+        let a = base + across * i;
+        let b = a + across;
+        for k in 0..across - 1 {
+            m.indices.extend_from_slice(&[a + k, a + k + 1, b + k, a + k + 1, b + k + 1, b + k]);
         }
+    }
+}
+
+/// The terrain drawn front to back: for each cell across (about a pixel wide, from `x0`), the highest any line in
+/// front has reached there (the smallest y), so a line behind is drawn only where it shows above them.
+struct Sky {
+    x0: f32,
+    cell: f32,
+    high: Vec<f32>,
+    // (the row being drawn: its own heights, which go into `high` once it and its lines running back are drawn)
+    mine: Vec<f32>,
+    lo: usize,
+    hi: usize,
+}
+
+impl Sky {
+    fn new(x0: f32, x1: f32, cell: f32) -> Sky {
+        let n = (((x1 - x0) / cell.max(0.01)).ceil() as usize).clamp(1, 20_000);
+        Sky { x0, cell: (x1 - x0).max(1.0) / n as f32, high: vec![f32::INFINITY; n], mine: vec![f32::INFINITY; n], lo: n, hi: 0 }
+    }
+
+    /// The parts of the line through `pts` that show above the sky, into `out` as runs of points (off the sky's ends:
+    /// not drawn); `own`: the line's heights kept, to hide what's behind it once `settle`d.
+    fn clip(&mut self, pts: &[Pos2], own: bool, out: &mut Vec<Vec<Pos2>>) {
+        let (x0, cell, n) = (self.x0, self.cell, self.high.len() as i64);
+        let add = |run: &mut Vec<Pos2>, q: Pos2| {
+            if run.last().map_or(true, |l| (*l - q).length_sq() > 1e-6) {
+                run.push(q);
+            }
+        };
+        let end = |run: &mut Vec<Pos2>, out: &mut Vec<Vec<Pos2>>| {
+            if run.len() >= 2 {
+                out.push(std::mem::take(run));
+            } else {
+                run.clear();
+            }
+        };
+        let mut run: Vec<Pos2> = Vec::new();
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let at = |x: f32| ((x - x0) / cell).floor() as i64;
+            let (ca, cb) = (at(a.x), at(b.x));
+            let dir: i64 = if cb >= ca { 1 } else { -1 };
+            let span = (cb - ca).abs();
+            let pt = |t: f32| a + (b - a) * t;
+            let per = if span > 0 { 1.0 / (b.x - a.x) } else { 0.0 };
+            // (the segment a cell at a time: the sky is level across each)
+            let mut t0 = 0.0f32;
+            for k in 0..=span {
+                let c = ca + dir * k;
+                let t1 = if k == span {
+                    1.0
+                } else {
+                    let edge = x0 + (if dir > 0 { c + 1 } else { c }) as f32 * cell;
+                    ((edge - a.x) * per).clamp(t0, 1.0)
+                };
+                let (ya, yb) = (a.y + (b.y - a.y) * t0, a.y + (b.y - a.y) * t1);
+                let s = if (0..n).contains(&c) {
+                    let c = c as usize;
+                    if own {
+                        self.mine[c] = self.mine[c].min(ya.min(yb));
+                        self.lo = self.lo.min(c);
+                        self.hi = self.hi.max(c);
+                    }
+                    self.high[c]
+                } else {
+                    f32::NEG_INFINITY
+                };
+                let (va, vb) = (ya < s, yb < s);
+                if va {
+                    if run.is_empty() {
+                        add(&mut run, pt(t0));
+                    }
+                } else if !run.is_empty() {
+                    // (the sky stepped up at the cell's edge)
+                    add(&mut run, pt(t0));
+                    end(&mut run, out);
+                }
+                if va != vb {
+                    // (it crosses the sky in this cell)
+                    add(&mut run, pt(t0 + (t1 - t0) * ((s - ya) / (yb - ya)).clamp(0.0, 1.0)));
+                    if va {
+                        end(&mut run, out);
+                    }
+                }
+                t0 = t1;
+            }
+            if !run.is_empty() {
+                add(&mut run, b);
+            }
+        }
+        end(&mut run, out);
+    }
+
+    /// The row just drawn, now part of the sky.
+    fn settle(&mut self) {
+        if self.lo <= self.hi {
+            for c in self.lo..=self.hi {
+                self.high[c] = self.high[c].min(self.mine[c]);
+                self.mine[c] = f32::INFINITY;
+            }
+        }
+        self.lo = self.high.len();
+        self.hi = 0;
     }
 }

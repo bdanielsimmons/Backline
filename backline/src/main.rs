@@ -1208,6 +1208,8 @@ app_state! {
     /// and where and when the mouse last made one
     studio_terr_clock: f64,
     studio_terr_last: f64,
+    // (how long the terrain takes to work out, seconds, smoothed: a slow computer draws it fewer times a second)
+    studio_terr_cost: f32,
     studio_terr_pushed: u64,
     studio_terr_look: [f32; 2] = [0.0; 2],
     studio_terr_waves: Vec<(f32, f32, f64, f64, f32)>,
@@ -3730,7 +3732,12 @@ impl eframe::App for App {
         // (fast only while something moves and can be seen, or the band or the metronome plays: they keep time with
         // the frames; out of sight and still, hardly at all: whatever comes in from the network asks for its own
         // redraw)
-        let wait = Duration::from_millis(if self.art_view && busy {
+        // (Studio's terrain in sight asks for its own frames, as fast as the computer manages without strain: egui
+        // takes 16 ms off any wait, so 16 here drew it as fast as the screen goes, 144 times a second on a fast one)
+        let terrain = crate::studio::on() && self.art_view && self.studio_np == 5 && self.studio_vis == 2;
+        let wait = Duration::from_millis(if terrain && seen && !self.band_on && !self.mt.on {
+            250
+        } else if self.art_view && busy {
             16
         } else if busy || self.band_on || self.mt.on || (seen && (self.search_focus || self.peaks.iter().any(|v| *v > 0.0))) {
             33
