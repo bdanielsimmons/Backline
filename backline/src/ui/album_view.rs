@@ -903,7 +903,7 @@ impl App {
             }
         }
         if active && dur > 0.0 {
-            crate::widgets::seek_label(ui, &sr, line, |x| ((x - sb.min.x) / sb.width()).clamp(0.0, 1.0) * dur);
+            crate::widgets::seek_label(ui, &sr, line, dur, |x| ((x - sb.min.x) / sb.width()).clamp(0.0, 1.0) * dur);
         }
         // (a soft shade under the bar, the time, the volume and every button, so they read over a pale cover or
         // visuals as well as a dark one)

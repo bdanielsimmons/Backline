@@ -982,7 +982,7 @@ impl App {
                 }
             }
             if self.sel_anchor.is_none() && self.marker_drag == 0 {
-                crate::widgets::seek_label(ui, &resp, inn, time_at);
+                crate::widgets::seek_label(ui, &resp, inn, 0.0, time_at);
             }
             if resp.secondary_clicked() {
                 if let Some(pp) = resp.interact_pointer_pos() {

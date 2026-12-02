@@ -60,7 +60,8 @@ impl App {
         }
         let mq = Rect::from_min_max(Pos2::new(tx, time_r.max.y + 2.0), Pos2::new(r.max.x, time_r.max.y + 20.0 * s));
         if let Some(tr) = &tr {
-            marquee(ui, mq, &song_line(tr), 15.0, ink());
+            // (while the seek bar is pointed at: where it would go, as Winamp says it)
+            marquee(ui, mq, &crate::widgets::seek_said(ui.ctx()).unwrap_or_else(|| song_line(tr)), 15.0, ink());
         }
         // the stream's details, each a little label; Stereo (or Mono) lit
         let info = self.deck_info();
@@ -104,7 +105,7 @@ impl App {
             }
         }
         if dur > 0.0 {
-            crate::widgets::seek_label(ui, &h, seek, |x| ((x - seek.min.x) / seek.width()).clamp(0.0, 1.0) * dur);
+            crate::widgets::seek_label(ui, &h, seek, dur, |x| ((x - seek.min.x) / seek.width()).clamp(0.0, 1.0) * dur);
         }
         blocks(&p, seek, if dur > 0.0 { pos / dur } else { 0.0 });
         y = seek.max.y + 9.0;

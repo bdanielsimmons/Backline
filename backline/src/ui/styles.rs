@@ -692,7 +692,7 @@ impl App {
                 }
             }
             if dur > 0.0 {
-                crate::widgets::seek_label(ui, &h, line, |x| ((x - line.min.x) / line.width()).clamp(0.0, 1.0) * dur);
+                crate::widgets::seek_label(ui, &h, line, dur, |x| ((x - line.min.x) / line.width()).clamp(0.0, 1.0) * dur);
             }
             crate::studio::blocks(&p, line, if dur > 0.0 { pos / dur } else { 0.0 });
             if self.cur.is_some() && !self.stopped && !self.paused {
@@ -708,7 +708,7 @@ impl App {
             }
         }
         if dur > 0.0 {
-            crate::widgets::seek_label(ui, &h, line, |x| ((x - line.min.x) / line.width()).clamp(0.0, 1.0) * dur);
+            crate::widgets::seek_label(ui, &h, line, dur, |x| ((x - line.min.x) / line.width()).clamp(0.0, 1.0) * dur);
         }
         let f = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
         p.rect_filled(line, 2.0, wash(75));
@@ -822,7 +822,7 @@ impl App {
             if let Some(tr) = self.cur_track().filter(|_| scr.width() - 190.0 >= 60.0) {
                 let w = scr.width() - 190.0;
                 // (the song as written, over its artist, in the screen's face)
-                screen_marquee(&p, Pos2::new(scr.max.x - 10.0, scr.center().y - 9.0), Align::Max, &tr.title, 1.3, w, amber());
+                screen_marquee(&p, Pos2::new(scr.max.x - 10.0, scr.center().y - 9.0), Align::Max, &crate::widgets::seek_said_fit(ui.ctx(), |t| screen_w(&p, t, 1.3) <= w).unwrap_or_else(|| tr.title.clone()), 1.3, w, amber());
                 screen_marquee(&p, Pos2::new(scr.max.x - 10.0, scr.center().y + 9.0), Align::Max, &tr.artist_album(), 1.1, w, amber().gamma_multiply(0.65));
             }
             if ui.interact(scr, id.with("screen"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)").clicked() {
@@ -865,7 +865,7 @@ impl App {
             }
             let tx = cover.max.x + 12.0;
             let room = (r.center().x - 200.0 - tx).max(60.0);
-            let tw = crate::row_text(&p, Pos2::new(tx, r.center().y - 9.0), Align::Min, &tr.title, room, fg());
+            let tw = crate::row_text(&p, Pos2::new(tx, r.center().y - 9.0), Align::Min, &crate::widgets::seek_said_fit(ui.ctx(), |t| crate::widgets::row_text_w(&p, t) <= room).unwrap_or_else(|| tr.title.clone()), room, fg());
             crate::row_text(&p, Pos2::new(tx, r.center().y + 10.0), Align::Min, &tr.artist_album(), room, fg2());
             let hr = Rect::from_min_size(Pos2::new(tx + tw.min(room) + 10.0, r.center().y - 19.0), Vec2::new(crate::HEART_W, 20.0));
             if crate::draw_heart(ui, hr, self.liked.contains(&tr.id), false, id.with("heart")) {
@@ -1308,7 +1308,7 @@ impl App {
             let tx = row_a.min.x + row_a.width() * 0.42;
             if let Some(tr) = self.cur_track() {
                 let mq = Rect::from_min_max(Pos2::new(tx, row_a.min.y + 4.0), Pos2::new(row_a.max.x - 8.0, row_a.min.y + 24.0));
-                sd::marquee(ui, mq, &format!("{} - {}", tr.title.to_uppercase(), tr.artist_album().to_uppercase()), 14.0, sd::ink());
+                sd::marquee(ui, mq, &crate::widgets::seek_said(ui.ctx()).unwrap_or_else(|| format!("{} - {}", tr.title.to_uppercase(), tr.artist_album().to_uppercase())), 14.0, sd::ink());
             }
             if self.mini_viz {
                 let vr = Rect::from_min_max(Pos2::new(tx, row_a.min.y + 30.0), row_a.max - Vec2::new(8.0, 6.0));
@@ -1326,7 +1326,7 @@ impl App {
             }
             let tx = row_a.min.x + row_a.width() * 0.42;
             if let Some(tr) = self.cur_track() {
-                screen_marquee(&p, Pos2::new(tx, row_a.min.y + 11.0), Align::Min, &format!("{} · {}", tr.title, tr.artist_album()), 1.15, row_a.max.x - tx - 8.0, amber());
+                screen_marquee(&p, Pos2::new(tx, row_a.min.y + 11.0), Align::Min, &crate::widgets::seek_said(ui.ctx()).unwrap_or_else(|| format!("{} · {}", tr.title, tr.artist_album())), 1.15, row_a.max.x - tx - 8.0, amber());
             }
             if self.mini_viz {
                 mini_viz(&p, Rect::from_min_max(Pos2::new(tx, row_a.min.y + 22.0), row_a.max - Vec2::new(8.0, 6.0)), &bands, amber(), true);
@@ -1341,7 +1341,8 @@ impl App {
                 }
                 let tx = cover.max.x + 10.0;
                 let room = row_a.max.x - tx;
-                crate::row_text(&p, Pos2::new(tx, row_a.min.y + 8.0), Align::Min, &format!("{} - {}{}", tr.artists_text(), tr.title, if tr.album.is_empty() { String::new() } else { format!(" · {}", tr.album) }), room, fg());
+                let song = crate::widgets::seek_said_fit(ui.ctx(), |t| crate::widgets::row_text_w(&p, t) <= room).unwrap_or_else(|| format!("{} - {}{}", tr.artists_text(), tr.title, if tr.album.is_empty() { String::new() } else { format!(" · {}", tr.album) }));
+                crate::row_text(&p, Pos2::new(tx, row_a.min.y + 8.0), Align::Min, &song, room, fg());
                 let big = (row_a.height() / 22.0).clamp(1.6, 3.4);
                 let tw = font::keep_caps(|| ptext(&p, Pos2::new(tx, row_a.max.y - row_a.height() * 0.3), Align::Min, &fmt_time(pos), big, fg()));
                 if self.mini_viz {
@@ -1461,7 +1462,7 @@ impl App {
             lcd(&p, scr);
             let w = scr.width() - 20.0;
             if let Some(tr) = &tr {
-                screen_marquee(&p, Pos2::new(scr.min.x + 10.0, scr.min.y + 13.0 * s), Align::Min, &tr.title, 1.3, w, amber());
+                screen_marquee(&p, Pos2::new(scr.min.x + 10.0, scr.min.y + 13.0 * s), Align::Min, &crate::widgets::seek_said_fit(ui.ctx(), |t| screen_w(&p, t, 1.3) <= w).unwrap_or_else(|| tr.title.clone()), 1.3, w, amber());
                 screen_marquee(&p, Pos2::new(scr.min.x + 10.0, scr.min.y + 29.0 * s), Align::Min, &tr.artist_album(), 1.05, w, amber().gamma_multiply(0.65));
             }
             let mid = scr.min.y + scr.height() * 0.58;
@@ -1480,7 +1481,7 @@ impl App {
             let tx = cover.max.x + 12.0;
             let room = top.max.x - tx;
             if let Some(tr) = &tr {
-                crate::row_text(&p, Pos2::new(tx, top.min.y + 9.0 * s), Align::Min, &tr.title, room, fg());
+                crate::row_text(&p, Pos2::new(tx, top.min.y + 9.0 * s), Align::Min, &crate::widgets::seek_said_fit(ui.ctx(), |t| crate::widgets::row_text_w(&p, t) <= room).unwrap_or_else(|| tr.title.clone()), room, fg());
                 crate::row_text(&p, Pos2::new(tx, top.min.y + 27.0 * s), Align::Min, &tr.artist_album(), room, fg2());
             }
             let big = (top.height() / s / 34.0).clamp(1.8, 3.2);

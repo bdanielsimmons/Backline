@@ -373,7 +373,10 @@ impl App {
         } else {
             18.0
         };
-        t.spr(&p, "playpaus", (st, 0.0, 9.0, 9.0), pl.r(26.0, 28.0, 9.0, 9.0));
+        // (the time sits 3 pixels higher than Winamp's, with the song's length right under it, so the visualizer below
+        // has all its height: the length had sat over its corner, cutting those bars short - the owner's ask)
+        const UP: f32 = 3.0;
+        t.spr(&p, "playpaus", (st, 0.0, 9.0, 9.0), pl.r(26.0, 28.0 - UP, 9.0, 9.0));
         // the time, in the skin's big digits: elapsed, or (clicked) what's left with a minus before it, as Winamp does
         let digits = if t.size("nums_ex").is_some() { "nums_ex" } else { "numbers" };
         let left = self.time_left;
@@ -381,19 +384,22 @@ impl App {
         let secs = shown as u32;
         let (m, s) = ((secs / 60) % 100, secs % 60);
         if active {
+            // (the colon is in the skin's picture behind, where Winamp's digits sit: moved up with them, the bare
+            // screen under it brought up too so none of the old one shows)
+            t.spr(&p, "main", (69.0, 26.0, 9.0, 13.0 + UP), pl.r(69.0, 26.0 - UP, 9.0, 13.0 + UP));
             for (x, d) in [(48.0, m / 10), (60.0, m % 10), (78.0, s / 10), (90.0, s % 10)] {
-                t.spr(&p, digits, (d as f32 * 9.0, 0.0, 9.0, 13.0), pl.r(x, 26.0, 9.0, 13.0));
+                t.spr(&p, digits, (d as f32 * 9.0, 0.0, 9.0, 13.0), pl.r(x, 26.0 - UP, 9.0, 13.0));
             }
             if left {
                 // (the minus: nums_ex has its own; plain numbers lend the middle bar of their 2)
                 if t.size(digits).is_some_and(|sz| sz.x >= 108.0) {
-                    t.spr(&p, digits, (99.0, 0.0, 9.0, 13.0), pl.r(36.0, 26.0, 9.0, 13.0));
+                    t.spr(&p, digits, (99.0, 0.0, 9.0, 13.0), pl.r(36.0, 26.0 - UP, 9.0, 13.0));
                 } else {
-                    t.spr(&p, digits, (20.0, 6.0, 5.0, 1.0), pl.r(38.0, 32.0, 5.0, 1.0));
+                    t.spr(&p, digits, (20.0, 6.0, 5.0, 1.0), pl.r(38.0, 32.0 - UP, 5.0, 1.0));
                 }
             }
         }
-        if ui.interact(pl.r(36.0, 26.0, 63.0, 13.0), id.with("time_left"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Time left / elapsed").clicked() {
+        if ui.interact(pl.r(36.0, 26.0 - UP, 63.0, 13.0), id.with("time_left"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Time left / elapsed").clicked() {
             self.time_left = !self.time_left;
             self.dirty = true;
         }
@@ -464,33 +470,21 @@ impl App {
             self.viz_panel = Some(0);
         }
         let (bands, peaks, wave) = self.viz_data(0);
-        // (the song's length sits in the visualizer's top right corner, under the time: the visualizer keeps out
-        // from under it, nothing behind the letters)
-        let len_x = track.as_ref().filter(|_| active).map(|tr| 99.0 - format!("/{}", fmt_time(tr.duration)).chars().count() as f32 * 5.0);
         if active {
-            let at = pl.o + Vec2::new(24.0, 43.0) * pl.s;
-            match len_x {
-                Some(x) => {
-                    let left = p.with_clip_rect(pl.r(24.0, 43.0, x - 1.0 - 24.0, 16.0));
-                    skin_viz(&left, at, pl.s, &t.vis, &bands, &peaks, &wave, self.viz[0].mode);
-                    let under = p.with_clip_rect(pl.r(x - 1.0, 49.0, 100.0 - (x - 1.0), 10.0));
-                    skin_viz(&under, at, pl.s, &t.vis, &bands, &peaks, &wave, self.viz[0].mode);
-                }
-                None => skin_viz(&p, at, pl.s, &t.vis, &bands, &peaks, &wave, self.viz[0].mode),
-            }
+            skin_viz(&p, pl.o + Vec2::new(24.0, 43.0) * pl.s, pl.s, &t.vis, &bands, &peaks, &wave, self.viz[0].mode);
             // Winamp's own visualizer ran at about 30 frames a second; so does this one (half the work of every frame),
             // while it can be seen
             if crate::onscreen::seen() {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
         }
-        // the song's length small under the big time, in the skin's own text, over the visualizer's corner (the owner's
+        // the song's length small under the big time, in the skin's own text, just above the visualizer (the owner's
         // pick on style sheet 10: every look shows how long the song is)
         if active {
             if let Some(tr) = &track {
                 let len = format!("/{}", fmt_time(tr.duration));
                 let n = len.chars().count() as f32;
-                wa_text(&t, &p, pl, 99.0 - n * 5.0, 42.0, &len);
+                wa_text(&t, &p, pl, 99.0 - n * 5.0, 37.0, &len);
             }
         }
         // volume: the strip picture follows the level; right-click it for the sound output
@@ -623,7 +617,7 @@ impl App {
                     self.seek_drag = Some(((pp.x - pr.min.x - 14.5 * pl.s) / (219.0 * pl.s)).clamp(0.0, 1.0) * dur);
                 }
             }
-            crate::widgets::seek_label(ui, &ph, pr, |x| ((x - pr.min.x - 14.5 * pl.s) / (219.0 * pl.s)).clamp(0.0, 1.0) * dur);
+            crate::widgets::seek_label(ui, &ph, pr, dur, |x| ((x - pr.min.x - 14.5 * pl.s) / (219.0 * pl.s)).clamp(0.0, 1.0) * dur);
             if ph.dragged() || ph.hovered() {
                 // (where it would go: the place being dragged to, or under the pointer)
                 let at = self.seek_drag.or_else(|| ph.hover_pos().map(|pp| ((pp.x - pr.min.x - 14.5 * pl.s) / (219.0 * pl.s)).clamp(0.0, 1.0) * dur)).unwrap_or(pos);

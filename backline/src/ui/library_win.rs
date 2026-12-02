@@ -1405,7 +1405,7 @@ impl App {
             }
         }
         let room = (cx - 2.5 * cw - 12.0) - tx;
-        crate::row_text(&p, Pos2::new(tx, bar.min.y + 17.0), Align::Min, &tr.title, room, pal().bar_txt);
+        crate::row_text(&p, Pos2::new(tx, bar.min.y + 17.0), Align::Min, &crate::widgets::seek_said_fit(ui.ctx(), |t| crate::widgets::row_text_w(&p, t) <= room).unwrap_or_else(|| tr.title.clone()), room, pal().bar_txt);
         crate::row_text(&p, Pos2::new(tx, bar.min.y + 35.0), Align::Min, &tr.artist_album(), room, pal().ink2);
         // how far in: a thin line along the foot - click or drag it to move in the song
         let f = if tr.duration > 0.0 { (self.pos() / tr.duration).clamp(0.0, 1.0) } else { 0.0 };
@@ -1421,7 +1421,7 @@ impl App {
             }
         }
         if tr.duration > 0.0 {
-            crate::widgets::seek_label(ui, &seek, line, |x| ((x - line.min.x) / line.width()).clamp(0.0, 1.0) * tr.duration);
+            crate::widgets::seek_label(ui, &seek, line, tr.duration, |x| ((x - line.min.x) / line.width()).clamp(0.0, 1.0) * tr.duration);
         }
         if crate::draw_heart(ui, heart, self.liked.contains(&tr.id), resp.hovered(), id.with("heart")) {
             acts.push(Action::ToggleLike(tr.clone()));

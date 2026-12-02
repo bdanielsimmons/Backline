@@ -976,6 +976,15 @@ pub(crate) fn mini_header(ui: &mut egui::Ui, text: &str) {
 
 /// One piece of text in a list row: the skin's playlist font when a Winamp skin is on, Backline's pixel font
 /// otherwise; cut to fit `max_w`. Returns how wide it came out.
+/// How wide `row_text` writes `text`, before any cut.
+pub(crate) fn row_text_w(p: &egui::Painter, text: &str) -> f32 {
+    if winamp_ui::chrome_on() {
+        p.layout_no_wrap(text.to_string(), egui::FontId::proportional((ROW_H * 0.62 * font::ui_scale()).max(11.0)), Color32::WHITE).size().x
+    } else {
+        text_w(text, 2.0)
+    }
+}
+
 pub(crate) fn row_text(p: &egui::Painter, pos: Pos2, align: Align, text: &str, max_w: f32, col: Color32) -> f32 {
     if winamp_ui::chrome_on() {
         // smooth text (Inter), cut with "..." to fit
@@ -1722,14 +1731,44 @@ pub(crate) fn overflow_check(ui: &egui::Ui, room: Rect, page: &str) {
     }
 }
 
+thread_local! {
+    // (the frame a seek bar was pointed at, the time it would go to, the song's length)
+    static SEEK_SAY: std::cell::Cell<(u64, f32, f32)> = const { std::cell::Cell::new((0, 0.0, 0.0)) };
+}
+
+/// While a seek bar is pointed at or dragged: "SEEK TO: 0:58/2:50 (34%)", for a look's song display to show in place
+/// of the song, as Winamp's does. (Said by the bar this frame or the last - a display drawn before the bar reads the
+/// last frame's - and one more frame asked for, so it goes once the pointer leaves.)
+pub(crate) fn seek_said(ctx: &egui::Context) -> Option<String> {
+    seek_said_fit(ctx, |_| true)
+}
+
+/// `seek_said` for a narrow display: the longest of "SEEK TO: 0:58/2:50 (34%)", "SEEK TO: 0:58/2:50" and
+/// "SEEK TO: 0:58" that `fits` (the shortest when none does).
+pub(crate) fn seek_said_fit(ctx: &egui::Context, fits: impl Fn(&str) -> bool) -> Option<String> {
+    let (said, at, dur) = SEEK_SAY.with(|s| s.get());
+    if dur <= 0.0 || said + 1 < ctx.cumulative_pass_nr() {
+        return None;
+    }
+    ctx.request_repaint();
+    let short = format!("SEEK TO: {}", fmt_time(at));
+    let forms = [format!("SEEK TO: {}/{} ({}%)", fmt_time(at), fmt_time(dur), (at / dur * 100.0).round()), format!("{}/{}", short, fmt_time(dur))];
+    Some(forms.into_iter().find(|f| fits(f)).unwrap_or(short))
+}
+
 /// Where a click on a seek bar would go: while the pointer is over the bar (or drags along it), the time there in a
 /// small label above the pointer and a fine line at it, so you can pick a spot before you click. The same on every
-/// bar in every look (`t_at`: the time at a point across the bar).
-pub(crate) fn seek_label(ui: &egui::Ui, resp: &egui::Response, bar: Rect, t_at: impl Fn(f32) -> f32) {
+/// bar in every look (`t_at`: the time at a point across the bar). With the song's length (`dur`; 0: not said), the
+/// song's display says it too, in place of the song, as Winamp's does (`seek_said`).
+pub(crate) fn seek_label(ui: &egui::Ui, resp: &egui::Response, bar: Rect, dur: f32, t_at: impl Fn(f32) -> f32) {
     let Some(pp) = resp.hover_pos().or_else(|| resp.interact_pointer_pos().filter(|_| resp.dragged())) else {
         return;
     };
-    let text = fmt_time(t_at(pp.x).max(0.0));
+    let at = t_at(pp.x).max(0.0);
+    if dur > 0.0 {
+        SEEK_SAY.with(|s| s.set((ui.ctx().cumulative_pass_nr(), at, dur)));
+    }
+    let text = fmt_time(at);
     let studio = crate::studio::on();
     let (fill, edge, ink) = if studio { (crate::studio::scr(), crate::studio::ink(), crate::studio::ink()) } else { (pal().display, pal().edge, pal().ink) };
     let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, resp.id.with("seek_label")));
