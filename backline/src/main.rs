@@ -700,6 +700,8 @@ enum Action {
     ScSets,
     ScOpenSet(String),
     CopyLink(String),
+    /// a list's songs as "Artist - Title" lines, copied: for a playlist converter to make it on another service
+    ShareList(Vec<Track>),
     /// a song's "Artist - Title", copied (to paste into a search elsewhere)
     CopyName(String),
     /// a song off this computer: your own file to the Recycle Bin, or the saved copy of a streamed song

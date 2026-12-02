@@ -1283,6 +1283,15 @@ pub(crate) fn play_buttons_save(ui: &mut egui::Ui, tracks: &[Track], acts: &mut 
                 save_items(ui, acts, tracks, name);
             });
         }
+        let b = retro_btn(ui, "SHARE...", false).tip("Copy the songs for an Apple Music or Spotify playlist");
+        let id = ui.id().with("list_share");
+        if b.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(id));
+        }
+        egui::popup_below_widget(ui, id, &b, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+            ui.set_min_width(200.0 * font::ui_scale());
+            share_items(ui, acts, tracks);
+        });
     });
 }
 
@@ -1373,9 +1382,36 @@ pub(crate) fn play_icons(ui: &mut egui::Ui, tracks: &[Track], acts: &mut Vec<Act
             if let Some(name) = save {
                 save_items(ui, acts, tracks, name);
             }
+            share_items(ui, acts, tracks);
         });
     });
     ui.add_space(4.0);
+}
+
+/// How many songs a playlist converter takes free in one go (TuneMyMusic: 500): a longer list is shared a part at a
+/// time.
+pub(crate) const SHARE_PART: usize = 500;
+
+/// "Share Song List" in a list's "..." menu: its songs copied as "Artist - Title" lines, for a free playlist
+/// converter (TuneMyMusic's Free Text) to make the playlist on Apple Music, Spotify and the rest, which Backline
+/// can't (adding to someone's Apple Music needs Apple's paid developer membership). Over the converter's free limit,
+/// one item a part.
+fn share_items(ui: &mut egui::Ui, acts: &mut Vec<Action>, tracks: &[Track]) {
+    let n = tracks.len();
+    let parts = n.div_ceil(SHARE_PART);
+    for k in 0..parts {
+        let (a, b) = (k * SHARE_PART, ((k + 1) * SHARE_PART).min(n));
+        let label = if parts == 1 { "Share Song List".to_string() } else { format!("Share Songs {}-{}", commas(a + 1), commas(b)) };
+        if menu_item(ui, &label) {
+            acts.push(Action::ShareList(tracks[a..b].to_vec()));
+            ui.close_menu();
+        }
+    }
+}
+
+/// Songs as a converter reads them: "Artist - Title", one a line.
+pub(crate) fn share_text(tracks: &[Track]) -> String {
+    tracks.iter().map(|t| format!("{} - {}", t.artists_text(), t.title)).collect::<Vec<_>>().join("\n")
 }
 
 pub(crate) fn page_view(
@@ -1746,5 +1782,17 @@ mod copy_tests {
         let found = copies_like("Summer Love (feat. A Friend)", "An Artist");
         assert_eq!(found.first().map(|f| f.0), Some(-1));
         assert!(found.iter().all(|f| f.0 != -2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_artist_then_title() {
+        let t = |artist: &str, title: &str| Track { artist: artist.into(), title: title.into(), ..Default::default() };
+        assert_eq!(share_text(&[t("Kem", "Love Always Wins"), t("Art Farmer", "Five Spot After Dark")]), "Kem - Love Always Wins\nArt Farmer - Five Spot After Dark");
+        assert_eq!(SHARE_PART, 500);
     }
 }

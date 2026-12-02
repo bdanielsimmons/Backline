@@ -1102,6 +1102,13 @@ impl App {
                 self.ctx.output_mut(|o| o.copied_text = url.clone());
                 self.set_note(&format!("LINK COPIED: {}", url.trim_start_matches("https://")));
             }
+            Action::ShareList(tracks) => {
+                self.ctx.output_mut(|o| o.copied_text = crate::share_text(&tracks));
+                self.set_note(&format!(
+                    "{} SONGS COPIED: paste them into TuneMyMusic (Free Text) for an Apple Music or Spotify playlist",
+                    tracks.len()
+                ));
+            }
             Action::ScOpenSet(url) => {
                 self.sc_in = url;
                 self.apply(Action::ScGo);
