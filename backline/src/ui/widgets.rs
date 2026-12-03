@@ -1743,6 +1743,27 @@ pub(crate) fn seek_said(ctx: &egui::Context) -> Option<String> {
     seek_said_fit(ctx, |_| true)
 }
 
+/// Repeat one: a small "1" at the top right of the repeat icon (`icon`, the rect it's drawn in), in its colour, as
+/// Classic's bar has it - so every look tells repeat one from repeat all (the icon is lit for both).
+pub(crate) fn rep_one_mark(p: &egui::Painter, icon: Rect, col: Color32) {
+    // (just past the arrow at the loop's top right: the loop is drawn in the middle of its square)
+    rep_one_at(p, Pos2::new(icon.max.x + icon.width() * 0.06, icon.min.y + icon.height() * 0.14), col);
+}
+
+/// The repeat-one "1" centred on `at` (inside a key's corner, where the key has its own frame).
+pub(crate) fn rep_one_at(p: &egui::Painter, at: Pos2, col: Color32) {
+    font::keep_caps(|| ptext(p, at, Align::Center, "1", 1.0, col));
+}
+
+/// The repeat button's tip, saying which repeat is on.
+pub(crate) fn rep_tip(r: crate::Repeat) -> &'static str {
+    match r {
+        crate::Repeat::Off => "Repeat: off",
+        crate::Repeat::All => "Repeat: all",
+        crate::Repeat::One => "Repeat: one",
+    }
+}
+
 /// `seek_said` for a narrow display: the longest of "SEEK TO: 0:58/2:50 (34%)", "SEEK TO: 0:58/2:50" and
 /// "SEEK TO: 0:58" that `fits` (the shortest when none does).
 pub(crate) fn seek_said_fit(ctx: &egui::Context, fits: impl Fn(&str) -> bool) -> Option<String> {

@@ -153,7 +153,7 @@ impl App {
         y += kh + 6.0;
         // ---- Shuffle, Repeat, EQ, PL with their lights; the balance
         let rep_on = !matches!(self.repeat, crate::Repeat::Off);
-        let toggles = [("SHUF", self.shuffle, "Shuffle"), ("REP", rep_on, "Repeat"), ("EQ", self.show_eq, "Equalizer"), ("PL", !self.queue_hidden, "Playlist")];
+        let toggles = [("SHUF", self.shuffle, "Shuffle"), ("REP", rep_on, crate::widgets::rep_tip(self.repeat)), ("EQ", self.show_eq, "Equalizer"), ("PL", !self.queue_hidden, "Playlist")];
         let mut x = r.min.x;
         for (n, (name, on, tip)) in toggles.into_iter().enumerate() {
             let w = p.ctx().fonts(|f| f.layout_no_wrap(name.to_string(), egui::FontId::new(10.0 * s, egui::FontFamily::Name("studio_mono".into())), Color32::WHITE).size().x) + 22.0;
@@ -163,6 +163,10 @@ impl App {
             key(&p, kr, false, h.is_pointer_button_down_on(), h.hovered());
             light(&p, Pos2::new(kr.min.x + 8.0, kr.center().y), on, ink());
             p.text(Pos2::new(kr.min.x + 15.0, kr.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::new(10.0 * s, egui::FontFamily::Name("studio_mono".into())), ink());
+            // (repeat one: a small 1 in the key's top right corner, as the other looks mark their repeat icon)
+            if n == 1 && self.repeat == crate::Repeat::One {
+                p.text(Pos2::new(kr.max.x - 3.0, kr.min.y + 2.0), egui::Align2::RIGHT_TOP, "1", egui::FontId::new(7.5 * s, egui::FontFamily::Name("studio_mono".into())), ink());
+            }
             if h.clicked() {
                 match n {
                     0 => acts.push(Action::Shuffle),

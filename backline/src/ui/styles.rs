@@ -641,8 +641,9 @@ impl App {
             ("prev", Action::Prev, "Previous", false),
             (if playing { "pause" } else { "play" }, if playing { Action::PauseBtn } else { Action::PlayBtn }, if playing { "Pause" } else { "Play" }, false),
             ("skip", Action::Next, "Next", false),
-            ("loop", Action::Repeat, "Repeat", rep_on),
+            ("loop", Action::Repeat, crate::widgets::rep_tip(self.repeat), rep_on),
         ];
+        let rep_one = self.repeat == crate::Repeat::One;
         for (n, (icon, a, tip, lit)) in items.into_iter().enumerate() {
             let at = Pos2::new(c.x + (n as f32 - 2.0) * gap, c.y);
             let s = if n == 2 { d } else { d * 0.62 };
@@ -663,6 +664,9 @@ impl App {
                 crate::vicon::named(&p, r, icon, col);
                 if lit {
                     p.circle_filled(Pos2::new(at.x, at.y + s * 0.62), 1.8, col);
+                }
+                if n == 4 && rep_one {
+                    crate::widgets::rep_one_mark(&p, r, col);
                 }
             }
             if h.clicked() {
@@ -1566,7 +1570,7 @@ impl App {
         let rep_on = !matches!(self.repeat, crate::Repeat::Off);
         let toggles = [
             ("shuffle", self.shuffle, "Shuffle"),
-            ("loop", rep_on, "Repeat"),
+            ("loop", rep_on, crate::widgets::rep_tip(self.repeat)),
             ("sliders", self.show_eq, "Equalizer"),
             ("list", !self.queue_hidden, "Playlist"),
         ];
@@ -1577,12 +1581,21 @@ impl App {
                 let h = ui.interact(tr, id.with(("tg", n)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(tip);
                 let down = h.is_pointer_button_down_on();
                 crate::key_face_on(&p, tr, down, h.hovered(), on);
-                crate::vicon::named(&p, tr.shrink(6.0 * s).translate(Vec2::new(0.0, if down { 1.0 } else { 0.0 })), icon, crate::key_ink(on));
+                let ir = tr.shrink(6.0 * s).translate(Vec2::new(0.0, if down { 1.0 } else { 0.0 }));
+                crate::vicon::named(&p, ir, icon, crate::key_ink(on));
+                if n == 1 && self.repeat == crate::Repeat::One {
+                    crate::widgets::rep_one_at(&p, Pos2::new(tr.max.x - 5.5 * s, ir.min.y + 1.5 * s), crate::key_ink(on));
+                }
                 if h.clicked() {
                     self.deck_toggle(n, acts);
                 }
-            } else if self.small_toggle(ui, tr, icon, on, tip, id.with(("tg", n))) {
-                self.deck_toggle(n, acts);
+            } else {
+                if self.small_toggle(ui, tr, icon, on, tip, id.with(("tg", n))) {
+                    self.deck_toggle(n, acts);
+                }
+                if n == 1 && self.repeat == crate::Repeat::One {
+                    crate::widgets::rep_one_mark(&p, tr.shrink(tw * 0.2), if crate::hardware() { amber() } else { pal().accent });
+                }
             }
         }
         // the volume, then the balance (a click on its middle: centred)

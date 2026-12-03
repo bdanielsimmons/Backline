@@ -1000,6 +1000,10 @@ impl App {
         if !slim && bare(ui, "loop", self.repeat != Repeat::Off, false, rep_tip, x0 + 1.5 * gap + 8.0) {
             acts.push(Action::Repeat);
         }
+        if !slim && self.repeat == Repeat::One {
+            let icon = Rect::from_center_size(Pos2::new(x0 + 1.5 * gap + 8.0, cy), Vec2::splat(26.0 * 0.62));
+            crate::widgets::rep_one_mark(ui.painter(), icon, over);
+        }
         if !slim && bare(ui, "heart", liked_now, false, if liked_now { "Remove from My Tracks  (H)" } else { "Add to My Tracks  (H)" }, x0 + 2.5 * gap + 8.0) {
             if let Some(t) = &cur_t {
                 acts.push(Action::ToggleLike(t.clone()));

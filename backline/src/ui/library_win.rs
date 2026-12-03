@@ -1396,7 +1396,7 @@ impl App {
                     p.circle_filled(Pos2::new(c.x, c.y + d * 0.55), 1.8, col);
                 }
                 if n == 4 && rep_one {
-                    crate::font::keep_caps(|| ptext(&p, Pos2::new(c.x + d * 0.42, c.y - d * 0.3), Align::Center, "1", 1.0, col));
+                    crate::widgets::rep_one_mark(&p, Rect::from_center_size(c, Vec2::splat(d * 0.6)), col);
                 }
             }
             if h.clicked() {
