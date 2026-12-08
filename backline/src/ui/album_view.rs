@@ -411,7 +411,20 @@ impl App {
         // title)
         let dev = true;
         let hit = ui.interact(Rect::from_center_size(center, Vec2::splat(a)), ui.id().with("np_cover"), Sense::click());
+        let on_disk = self.cur_track().filter(|t| crate::tracks::on_disk(t.id));
         hit.context_menu(|ui| {
+            // the playing song's file, when it is on this computer
+            if let Some(t) = on_disk.as_ref() {
+                if menu_item(ui, &format!("   {}", crate::tracks::show_file_label())) {
+                    acts.push(Action::ShowFile(t.id));
+                    ui.close_menu();
+                }
+                if menu_item(ui, "   Delete from This Computer") {
+                    acts.push(Action::DeleteSong(t.clone()));
+                    ui.close_menu();
+                }
+                ui.separator();
+            }
             for (i, name) in ["NONE", "SUBTLE", "SKIN COLOR"].iter().enumerate() {
                 let mark = if self.art_border as usize == i { "> " } else { "   " };
                 if menu_item(ui, &format!("{}BORDER: {}", mark, name)) {
@@ -1092,6 +1105,18 @@ impl App {
     /// what's shown of the song, its text size, full screen.
     fn np_more_items(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         let mark = |on: bool| if on { "> " } else { "   " };
+        // the playing song's file, when it is on this computer: shown in the file manager, or deleted
+        if let Some(t) = self.cur_track().filter(|t| crate::tracks::on_disk(t.id)) {
+            if menu_item(ui, &format!("   {}", crate::tracks::show_file_label())) {
+                acts.push(Action::ShowFile(t.id));
+                ui.close_menu();
+            }
+            if menu_item(ui, "   Delete from This Computer") {
+                acts.push(Action::DeleteSong(t.clone()));
+                ui.close_menu();
+            }
+            ui.separator();
+        }
         // (Hardware's amp has no cover to dress: what's under its panel, the visuals, full screen)
         if crate::studio::on() {
             // (the cover's color or ink: a click on the cover)

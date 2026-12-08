@@ -723,6 +723,21 @@ impl App {
                 self.set_note("LOCAL CACHE CLEARED");
             }
             Action::OpenCache => cache::open_folder(),
+            Action::SongsFolder(pick) => {
+                if cache::moving() {
+                    self.set_note("YOUR SAVED SONGS ARE STILL MOVING");
+                } else if pick {
+                    let (tx, ctx, at) = (self.tx.clone(), self.ctx.clone(), cache::dir());
+                    std::thread::spawn(move || {
+                        if let Some(d) = rfd::FileDialog::new().set_title("Save songs in this folder").set_directory(&at).pick_folder() {
+                            let _ = tx.send(Msg::SongsDir(Some(d)));
+                            ctx.request_repaint();
+                        }
+                    });
+                } else {
+                    let _ = self.tx.send(Msg::SongsDir(None));
+                }
+            }
             Action::ToggleKeep => {
                 self.keep_cache = !self.keep_cache;
                 self.dirty = true;

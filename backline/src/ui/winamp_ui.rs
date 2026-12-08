@@ -256,6 +256,7 @@ impl App {
         if ch.clicked() {
             acts.push(Action::ToggleArt);
         }
+        self.cur_song_menu(&ch, acts);
         let p = ui.painter().clone();
         let track = self.cur_track();
         let pos = self.seek_drag.unwrap_or(self.pos());

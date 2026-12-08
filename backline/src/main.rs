@@ -393,6 +393,10 @@ enum Msg {
     Exported(Result<String, String>),
     /// EXPORT's new folder, picked
     ExportDir(std::path::PathBuf),
+    /// a folder picked for saved songs (None: the usual one)
+    SongsDir(Option<std::path::PathBuf>),
+    /// the saved songs moved: (moved, couldn't be) or what went wrong
+    SongsMoved(Result<(usize, usize), String>),
     /// LOOK UP result: tune name, who wrote it, other versions found on Tidal
     /// A tune looked up: who wrote it, and recordings (from Tidal, or YouTube without it: those come with their links).
     Lookup(String, Result<sources::Work, String>, Vec<(Track, u32)>, Vec<store::Ext>),
@@ -681,6 +685,8 @@ enum Action {
     ShowLog,
     ClearCache,
     OpenCache,
+    /// pick another folder for saved songs (None: back to the usual one); the songs saved so far move there
+    SongsFolder(bool),
     ToggleKeep,
     Logout,
     StartLogin,

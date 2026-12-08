@@ -44,9 +44,11 @@ impl App {
         let cs = (r.height() * 0.32).clamp(56.0 * s, 92.0 * s);
         let cover = Rect::from_min_size(r.min, Vec2::splat(cs));
         self.studio_cover(ui, cover, "studio_deck", 320);
-        if ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)").clicked() {
+        let ch = ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+        if ch.clicked() {
             acts.push(Action::ToggleArt);
         }
+        self.cur_song_menu(&ch, acts);
         let tx = cover.max.x + 10.0;
         let th = (cs * 0.42).clamp(24.0, 38.0);
         let time = self.deck_time();
@@ -453,6 +455,7 @@ impl App {
                         if h.clicked() {
                             acts.push(Action::PlayIndex(i));
                         }
+                        self.queue_row_menu(&h, acts, i, &n.clone());
                     }
                 });
             }

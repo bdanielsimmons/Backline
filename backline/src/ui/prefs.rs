@@ -294,7 +294,31 @@ impl App {
                             ),
                             pal().ink,
                         );
-                        para(ui, &format!("Saved songs: {}", crate::cache::dir().display()), pal().dim);
+                        // where they're saved: the usual folder or one picked on this computer
+                        let picked = crate::cache::chosen();
+                        let away = picked.as_ref().is_some_and(|d| !d.is_dir());
+                        para(
+                            ui,
+                            &match picked.as_ref().filter(|_| away) {
+                                Some(d) => format!("Saved songs: {} isn't there (an unplugged drive?), so songs save in {} until it's back", d.display(), crate::cache::dir().display()),
+                                None => format!("Saved songs: {}", crate::cache::dir().display()),
+                            },
+                            pal().dim,
+                        );
+                        if crate::cache::moving() {
+                            let (done, all) = (crate::cache::MOVED.0.load(std::sync::atomic::Ordering::Relaxed), crate::cache::MOVED.1.load(std::sync::atomic::Ordering::Relaxed));
+                            para(ui, &format!("Moving your saved songs: {} of {}", done, all), pal().ink);
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                if retro_btn(ui, "BROWSE...", false).tip("Pick the folder songs save in on this computer (the songs saved so far move there)").clicked() {
+                                    acts.push(Action::SongsFolder(true));
+                                }
+                                if picked.is_some() && retro_btn(ui, "DEFAULT FOLDER", false).tip("Save songs in Backline's own folder again").clicked() {
+                                    acts.push(Action::SongsFolder(false));
+                                }
+                            });
+                        }
                         para(ui, &format!("Settings and library: {}", crate::api::config_dir().display()), pal().dim);
 
                         section_header(ui, "DIARY");

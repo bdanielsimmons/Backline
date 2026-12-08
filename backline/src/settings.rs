@@ -147,6 +147,8 @@ impl App {
             app.export_pick = (v as usize).min(crate::extras::EXPORT_AS.len() - 1);
         }
         app.export_dir = st["export_dir"].as_str().filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
+        // (the folder for saved songs, picked on this computer)
+        crate::cache::use_dir(st["songs_dir"].as_str().filter(|d| !d.is_empty()).map(std::path::PathBuf::from));
         app.mark_col = serde_json::from_value(st["mark_col"].clone()).unwrap_or(None);
         // the first start of a new version: what changed (and in the few before it, for anyone who skipped some);
         // a first install (no settings yet) has nothing to catch up on
@@ -485,6 +487,7 @@ impl App {
             "mark_col": self.mark_col,
             "export_pick": self.export_pick,
             "export_dir": self.export_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
+            "songs_dir": crate::cache::chosen().map(|d| d.display().to_string()).unwrap_or_default(),
             "wv_notes": self.wv_notes,
             "chord_sp": [self.chord_sp.symbols, self.chord_sp.sharps, self.chord_sp.detailed, self.chord_sp.slash],
             "loop_safe": skin::LOOP_SAFE.load(Ordering::Relaxed),

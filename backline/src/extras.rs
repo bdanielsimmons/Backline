@@ -1145,7 +1145,7 @@ impl App {
             match trash::delete(&p) {
                 Ok(()) => {
                     self.file_gone(t.id);
-                    self.set_note(&format!("MOVED TO THE RECYCLE BIN: {}", name));
+                    self.set_note(&format!("MOVED TO THE {}: {}", if cfg!(target_os = "macos") { "TRASH" } else { "RECYCLE BIN" }, name));
                 }
                 Err(e) => self.set_err(format!("Couldn't delete {}: {}", p.display(), e)),
             }

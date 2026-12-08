@@ -1428,6 +1428,7 @@ impl App {
         } else if resp.clicked() && !clicked_control && !seeking {
             acts.push(Action::ToggleArt);
         }
+        self.cur_song_menu(&resp, acts);
         p.rect_filled(line, 0.0, pal().dim.gamma_multiply(0.4));
         p.rect_filled(Rect::from_min_size(line.min, Vec2::new(line.width() * f, line.height())), 0.0, pal().bar_txt);
         if self.cur.is_some() && !self.stopped && !self.paused {

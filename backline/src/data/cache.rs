@@ -1,5 +1,6 @@
 //! Local copy of every track that gets played, so it can be replayed (and looped) without
-//! downloading again. Files live in `<config dir>/cache/<track id>.<ext>`.
+//! downloading again. Files live in `<config dir>/cache/<track id>.<ext>`, or in the folder picked in
+//! PREFERENCES (`chosen`, kept in settings.json, so each computer has its own).
 
 use crate::api::Track;
 use std::collections::{HashMap, HashSet};
@@ -12,8 +13,141 @@ fn set() -> &'static Mutex<HashSet<i64>> {
     S.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-pub fn dir() -> PathBuf {
+/// The folder picked for saved songs (None: the usual one, `default_dir`).
+static CHOSEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// While the songs move to a newly picked folder: the one they're leaving, still looked in for a song not moved yet.
+static LEAVING: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// How far a move has got: songs moved, of how many.
+pub static MOVED: (std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize) =
+    (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+
+/// The usual folder: `cache` in the settings folder.
+pub fn default_dir() -> PathBuf {
     crate::api::config_dir().join("cache")
+}
+
+/// Where songs are saved: the folder picked, while it's there (an unplugged drive: the usual one meanwhile).
+pub fn dir() -> PathBuf {
+    chosen().filter(|d| d.is_dir()).unwrap_or_else(default_dir)
+}
+
+/// The folder picked in PREFERENCES, if one was (as picked, there or not).
+pub fn chosen() -> Option<PathBuf> {
+    CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// At start: the folder picked before (nothing moves).
+pub fn use_dir(d: Option<PathBuf>) {
+    *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = d;
+}
+
+/// Songs are moving to another folder just now.
+pub fn moving() -> bool {
+    LEAVING.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// Every folder a saved song may be in: where songs save, the one they're leaving, and the usual one (songs saved
+/// there while a picked drive was away).
+fn places() -> Vec<PathBuf> {
+    let leaving = LEAVING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut v: Vec<PathBuf> = Vec::new();
+    for d in [Some(dir()), leaving, Some(default_dir())].into_iter().flatten() {
+        if !v.contains(&d) {
+            v.push(d);
+        }
+    }
+    v
+}
+
+/// The song a file in the folder is, by its name alone: `<id>.<m4a|flac|mp3>` (or one of our part-written ones,
+/// `<id>.<ext>...part`), never a file of someone's own that sits in a picked folder ("01.mp3"). (id, part-written)
+fn song_of(name: &str) -> Option<(i64, bool)> {
+    let (stem, rest) = name.split_once('.')?;
+    let id = stem.parse::<i64>().ok().filter(|id| id.to_string() == stem && id.unsigned_abs() >= 1000)?;
+    let ext = rest.split('.').next()?;
+    if !["m4a", "flac", "mp3"].contains(&ext) {
+        return None;
+    }
+    let part = rest.ends_with(".part");
+    (part || rest == ext).then_some((id, part))
+}
+
+/// The saved songs in a folder (not part-written ones).
+fn song_files(d: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(d) else { return Vec::new() };
+    rd.flatten().filter(|e| song_of(&e.file_name().to_string_lossy()).is_some_and(|(_, part)| !part)).map(|e| e.path()).collect()
+}
+
+/// The same folder, however it is written?
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Save songs in another folder from now on (None: the usual one), moving the ones saved so far there (renamed on
+/// the same drive, copied then deleted onto another). (songs moved, songs that couldn't be and stay where they were)
+pub fn move_to(new: Option<PathBuf>) -> Result<(usize, usize), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let from = dir();
+    let to = new.clone().unwrap_or_else(default_dir);
+    std::fs::create_dir_all(&to).map_err(|e| format!("can't use {}: {}", to.display(), e))?;
+    let probe = to.join(".backline-test");
+    std::fs::write(&probe, b"ok").map_err(|e| format!("can't save songs in {}: {}", to.display(), e))?;
+    let _ = std::fs::remove_file(&probe);
+    if same_dir(&from, &to) {
+        use_dir(new);
+        return Ok((0, 0));
+    }
+    *LEAVING.lock().unwrap_or_else(|e| e.into_inner()) = Some(from.clone());
+    use_dir(new);
+    let (mut moved, mut failed) = (0, 0);
+    // (twice: a song that finished saving into the old folder while the rest moved goes too)
+    for pass in 0..2 {
+        let files = song_files(&from);
+        if pass == 0 {
+            MOVED.0.store(0, Relaxed);
+            MOVED.1.store(files.len(), Relaxed);
+        }
+        for f in files {
+            let Some(name) = f.file_name().map(|n| n.to_owned()) else { continue };
+            let dest = to.join(&name);
+            let ok = if dest.exists() {
+                // (already there: the one there is kept)
+                std::fs::remove_file(&f).is_ok()
+            } else if std::fs::rename(&f, &dest).is_ok() {
+                true
+            } else {
+                let tmp = to.join(format!("{}.move.part", name.to_string_lossy()));
+                match std::fs::copy(&f, &tmp).and_then(|_| std::fs::rename(&tmp, &dest)) {
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(&f);
+                        true
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&tmp);
+                        if pass == 1 {
+                            crate::api::log(&format!("saved songs: couldn't move {}: {}", f.display(), e));
+                        }
+                        false
+                    }
+                }
+            };
+            if ok {
+                moved += 1;
+            } else if pass == 1 {
+                failed += 1;
+            }
+            if pass == 0 {
+                MOVED.0.fetch_add(1, Relaxed);
+            }
+        }
+    }
+    scan();
+    *LEAVING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::api::log(&format!("saved songs: now in {} ({} moved from {}, {} couldn't be)", to.display(), moved, from.display(), failed));
+    Ok((moved, failed))
 }
 
 /// Is this track stored on this computer?
@@ -24,18 +158,15 @@ pub fn has(id: i64) -> bool {
 /// Read the folder once at startup.
 pub fn scan() {
     let mut found = HashSet::new();
-    if let Ok(rd) = std::fs::read_dir(dir()) {
+    for d in places() {
+        let Ok(rd) = std::fs::read_dir(d) else { continue };
         for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if let Some(stem) = name.split('.').next() {
-                if let Ok(id) = stem.parse::<i64>() {
-                    if !name.ends_with(".part") {
-                        found.insert(id);
-                    } else if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 3600) {
-                        // (a save cut off by a crash)
-                        let _ = std::fs::remove_file(e.path());
-                    }
-                }
+            let Some((id, part)) = song_of(&e.file_name().to_string_lossy()) else { continue };
+            if !part {
+                found.insert(id);
+            } else if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 3600) {
+                // (a save cut off by a crash)
+                let _ = std::fs::remove_file(e.path());
             }
         }
     }
@@ -45,10 +176,12 @@ pub fn scan() {
 }
 
 pub fn path_for(id: i64) -> Option<PathBuf> {
-    for ext in ["m4a", "flac", "mp3"] {
-        let p = dir().join(format!("{}.{}", id, ext));
-        if p.exists() {
-            return Some(p);
+    for d in places() {
+        for ext in ["m4a", "flac", "mp3"] {
+            let p = d.join(format!("{}.{}", id, ext));
+            if p.exists() {
+                return Some(p);
+            }
         }
     }
     None
@@ -310,13 +443,11 @@ fn write_tags(path: &std::path::Path, t: &Track, cover: Option<Vec<u8>>) -> Resu
 pub fn stats() -> (usize, u64) {
     let mut n = 0;
     let mut total = 0;
-    if let Ok(rd) = std::fs::read_dir(dir()) {
-        for e in rd.flatten() {
-            if let Ok(m) = e.metadata() {
-                if m.is_file() {
-                    n += 1;
-                    total += m.len();
-                }
+    for d in places() {
+        for f in song_files(&d) {
+            if let Ok(m) = std::fs::metadata(&f) {
+                n += 1;
+                total += m.len();
             }
         }
     }
@@ -329,18 +460,21 @@ pub fn ids() -> Vec<i64> {
 }
 
 pub fn remove(id: i64) {
-    if let Some(p) = path_for(id) {
-        let _ = std::fs::remove_file(p);
+    while let Some(p) = path_for(id) {
+        if std::fs::remove_file(p).is_err() {
+            break;
+        }
     }
     if let Ok(mut s) = set().lock() {
         s.remove(&id);
     }
 }
 
+/// Every saved song deleted (only those: a picked folder may hold other files).
 pub fn clear() {
-    if let Ok(rd) = std::fs::read_dir(dir()) {
-        for e in rd.flatten() {
-            let _ = std::fs::remove_file(e.path());
+    for d in places() {
+        for f in song_files(&d) {
+            let _ = std::fs::remove_file(f);
         }
     }
     if let Ok(mut s) = set().lock() {
@@ -409,6 +543,39 @@ mod tests {
         assert!(before.0 == after.0, "same sound");
         // written again with the same details: nothing changes
         println!("ok: {} samples, {} Hz, cover {}", after.0.len(), after.2, pic);
+    }
+
+    /// Only Backline's own song files count as saved songs (a picked folder may hold someone's own music).
+    #[test]
+    fn song_files_by_name() {
+        assert_eq!(song_of("541006782.m4a"), Some((541006782, false)));
+        assert_eq!(song_of("-4569293512091314307.m4a"), Some((-4569293512091314307, false)));
+        assert_eq!(song_of("541006782.m4a.3.part"), Some((541006782, true)));
+        assert_eq!(song_of("541006782.flac.move.part"), Some((541006782, true)));
+        for not in ["01.mp3", "1.mp3", "12.flac", "0541006782.m4a", "541006782.wav", "541006782.m4a.bak", "song.mp3", "541006782"] {
+            assert_eq!(song_of(not), None, "{}", not);
+        }
+    }
+
+    /// Songs move to a newly picked folder, someone's own files there and left behind stay put.
+    #[test]
+    fn songs_move_to_a_picked_folder() {
+        let root = std::env::temp_dir().join(format!("backline_move_{}", std::process::id()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("1234567.m4a"), b"song").unwrap();
+        std::fs::write(a.join("01.mp3"), b"mine").unwrap();
+        std::fs::write(b.join("02.mp3"), b"mine too").unwrap();
+        use_dir(Some(a.clone()));
+        assert_eq!(move_to(Some(b.clone())), Ok((1, 0)));
+        assert_eq!(dir(), b);
+        assert!(b.join("1234567.m4a").exists() && !a.join("1234567.m4a").exists());
+        assert!(a.join("01.mp3").exists() && b.join("02.mp3").exists());
+        assert!(has(1234567));
+        assert_eq!(path_for(1234567), Some(b.join("1234567.m4a")));
+        use_dir(None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

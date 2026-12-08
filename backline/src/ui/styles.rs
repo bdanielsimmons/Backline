@@ -829,9 +829,11 @@ impl App {
                 screen_marquee(&p, Pos2::new(scr.max.x - 10.0, scr.center().y - 9.0), Align::Max, &crate::widgets::seek_said_fit(ui.ctx(), |t| screen_w(&p, t, 1.3) <= w).unwrap_or_else(|| tr.title.clone()), 1.3, w, amber());
                 screen_marquee(&p, Pos2::new(scr.max.x - 10.0, scr.center().y + 9.0), Align::Max, &tr.artist_album(), 1.1, w, amber().gamma_multiply(0.65));
             }
-            if ui.interact(scr, id.with("screen"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)").clicked() {
+            let sh = ui.interact(scr, id.with("screen"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+            if sh.clicked() {
                 acts.push(Action::ToggleArt);
             }
+            self.cur_song_menu(&sh, acts);
             // the keys, and how far in under them
             let mid = (if screen_on { scr.max.x } else { cover.max.x } + 20.0 + e.min.x - 20.0) / 2.0;
             let kw = 48.0;
@@ -877,9 +879,11 @@ impl App {
             }
             // (a click on the song: Now Playing)
             let song = Rect::from_min_max(cover.min, Pos2::new(tx + room, cover.max.y));
-            if ui.interact(song, id.with("song"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)").clicked() {
+            let sh = ui.interact(song, id.with("song"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+            if sh.clicked() {
                 acts.push(Action::ToggleArt);
             }
+            self.cur_song_menu(&sh, acts);
         }
         self.transport(ui, Pos2::new(r.center().x, r.min.y + 20.0), 34.0, acts);
         let pw = (r.width() * 0.4).clamp(260.0, 620.0);
@@ -1469,9 +1473,11 @@ impl App {
         if hw {
             p.rect_stroke(cover, 3.0, Stroke::new(1.0_f32, Color32::from_black_alpha(200)));
         }
-        if ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)").clicked() {
+        let ch = ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+        if ch.clicked() {
             acts.push(Action::ToggleArt);
         }
+        self.cur_song_menu(&ch, acts);
         let time_r;
         if hw {
             // the screen: the song on top, the time big with the meter beside it, the stream's details along the foot
@@ -1643,7 +1649,7 @@ impl App {
 
     /// A queue row's right-click menu, as Classic's playlist has it: play next / move, every song's items (album,
     /// artist, My Tracks, tunes, playlists), its link, remove from the queue.
-    fn queue_row_menu(&self, h: &egui::Response, acts: &mut Vec<Action>, i: usize, tr: &Track) {
+    pub(crate) fn queue_row_menu(&self, h: &egui::Response, acts: &mut Vec<Action>, i: usize, tr: &Track) {
         let tidal = self.ext_of(tr.id).is_none();
         let link = track_link(tr, self.ext_of(tr.id).as_ref());
         let liked = self.liked.contains(&tr.id);
@@ -1656,6 +1662,19 @@ impl App {
                 acts.push(Action::Remove(i));
                 ui.close_menu();
             }
+        });
+    }
+
+    /// The playing song's right-click menu, wherever a look shows it (its cover, its name on the deck): every song's
+    /// items (show the file, delete it from this computer, album, artist, My Tracks, playlists) and its link.
+    pub(crate) fn cur_song_menu(&self, h: &egui::Response, acts: &mut Vec<Action>) {
+        let Some(tr) = self.cur_track() else { return };
+        let tidal = self.ext_of(tr.id).is_none();
+        let link = track_link(&tr, self.ext_of(tr.id).as_ref());
+        let liked = self.liked.contains(&tr.id);
+        h.context_menu(|ui| {
+            crate::song_items(ui, acts, &tr, liked, tidal);
+            link_item(ui, acts, link.clone());
         });
     }
 

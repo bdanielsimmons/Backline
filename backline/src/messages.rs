@@ -905,6 +905,25 @@ impl App {
                 self.export_dir = Some(d);
                 self.dirty = true;
             }
+            Msg::SongsDir(d) => {
+                if !crate::cache::moving() {
+                    crate::cache::MOVED.0.store(0, std::sync::atomic::Ordering::Relaxed);
+                    crate::cache::MOVED.1.store(0, std::sync::atomic::Ordering::Relaxed);
+                    self.bg(move |_| Msg::SongsMoved(crate::cache::move_to(d)));
+                    self.set_note("MOVING YOUR SAVED SONGS");
+                }
+            }
+            Msg::SongsMoved(r) => {
+                self.dirty = true;
+                self.cache_stats = crate::cache::stats();
+                let at = crate::cache::dir().display().to_string();
+                match r {
+                    Ok((0, 0)) => self.set_note(&format!("SONGS SAVE IN {}", at)),
+                    Ok((n, 0)) => self.set_note(&format!("{} SAVED SONGS MOVED. SONGS SAVE IN {}", n, at)),
+                    Ok((n, f)) => self.set_err(format!("{} SAVED SONGS MOVED TO {}. {} COULDN'T BE AND STAY IN THE OLD FOLDER", n, at, f)),
+                    Err(e) => self.set_err(format!("COULDN'T SAVE SONGS THERE: {}", e)),
+                }
+            }
             Msg::Stems(id, r) => {
                 self.stem_busy = 0;
                 match r {

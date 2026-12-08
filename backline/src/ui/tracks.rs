@@ -195,6 +195,17 @@ pub(crate) fn on_disk(id: i64) -> bool {
     cache::has(id) || FILE_IDS.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
 }
 
+/// "Show in Explorer", by the file manager's own name on this computer.
+pub(crate) fn show_file_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(windows) {
+        "Show in Explorer"
+    } else {
+        "Show in Folder"
+    }
+}
+
 /// "Go to album / artist / track radio" and the credits, for a Tidal track (files, YouTube and SoundCloud have none).
 /// A track with several artists gets one entry per artist, so you pick which one.
 pub(crate) fn goto_items(ui: &mut egui::Ui, acts: &mut Vec<Action>, t: &Track, tidal: bool) {
@@ -206,7 +217,7 @@ pub(crate) fn goto_items(ui: &mut egui::Ui, acts: &mut Vec<Action>, t: &Track, t
     }
     // a file of yours, or a song saved on this computer: see the file itself
     if on_disk(t.id)
-        && menu_item(ui, "Show in Explorer") {
+        && menu_item(ui, show_file_label()) {
             acts.push(Action::ShowFile(t.id));
             ui.close_menu();
         }
