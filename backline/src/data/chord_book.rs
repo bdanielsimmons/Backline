@@ -11,6 +11,7 @@
 //!   @about ...                                a paragraph about the family
 //!   @group From root position                 a heading
 //!   G D F# B | Root position: ...             a voicing (notes low to high) and a note about it
+//!   A F C G | [A7alt] The same stack ...      a name for the chord, shown instead of the analyzer's
 //! A note that starts with ? is one to check. Lines starting with # are comments.
 
 use crate::theory;
@@ -91,6 +92,10 @@ pub struct Voicing {
     pub note: String,
     /// his own names for it, written {like this} in the note (the braces are taken out of `note`)
     pub names: Vec<String>,
+    /// the chord's name as the write-up gives it, written [like this] at the start of the note: shown instead of the
+    /// analyzer's, with the degrees counted from its root (for chords the analyzer can't name in context, like
+    /// stacked 5ths with no 3rd). Empty when the note doesn't give one.
+    pub written: String,
     /// marked ? to check
     pub unsure: bool,
     /// its line in the file (from 1)
@@ -244,6 +249,11 @@ pub fn parse(text: &str) -> (Book, Vec<(usize, String)>) {
                 }
                 let unsure = note.starts_with('?');
                 let note = note.trim_start_matches('?').trim();
+                // a name written for the chord ("[A7alt/C#] ..."), shown instead of the analyzer's
+                let (written, note) = match note.strip_prefix('[').and_then(|r| r.split_once(']')) {
+                    Some((w, rest)) => (w.trim().to_string(), rest.trim()),
+                    None => (String::new(), note),
+                };
                 let names: Vec<String> = note
                     .split('{')
                     .skip(1)
@@ -263,6 +273,7 @@ pub fn parse(text: &str) -> (Book, Vec<(usize, String)>) {
                         .collect::<Vec<_>>()
                         .join(" "),
                     names,
+                    written,
                     unsure,
                     line: n,
                 });
@@ -319,8 +330,50 @@ impl Voicing {
         Some(g)
     }
 
+    /// The root of the name written for it, and the rest of that name ("A7alt/C#": A, "7alt/C#").
+    pub fn written_root(&self) -> Option<(i32, &str)> {
+        let w = self.written.as_str();
+        let cut = if matches!(w.as_bytes().get(1), Some(b'#') | Some(b'b')) { 2 } else { 1 };
+        let root = pc_of(w.get(..cut)?).filter(|_| w.starts_with(|c: char| ('A'..='G').contains(&c)))?;
+        Some((root, &w[cut..]))
+    }
+
     /// Each note's degree over the family's root (R, b9, 9, #9, 3, 11, #11, 5, #5, 13, b7, 7).
     pub fn degrees(&self, fam: &Family) -> Vec<String> {
+        // over the root of a written name, read the way the name reads: minor (a b3, not a #9), a b5 ("b5", "ø",
+        // "dim", "alt"), a #5 ("#5", "+", "aug"), a b6 when it says so
+        if let Some((root, rest)) = self.written_root() {
+            let minor = (rest.starts_with('m') && !rest.starts_with("maj")) || rest.contains('ø');
+            let flat5 = ["b5", "ø", "dim", "alt"].iter().any(|k| rest.contains(k));
+            let sharp5 = ["#5", "+", "aug"].iter().any(|k| rest.contains(k));
+            let rel: Vec<i32> = self.pcs.iter().map(|p| (p - root).rem_euclid(12)).collect();
+            let has7 = rel.contains(&10) || rel.contains(&11);
+            return rel
+                .iter()
+                .map(|r| {
+                    match r {
+                        0 => "R",
+                        1 => "b9",
+                        2 => "9",
+                        3 if minor => "b3",
+                        3 => "#9",
+                        4 => "3",
+                        5 => "11",
+                        6 if flat5 => "b5",
+                        6 => "#11",
+                        7 => "5",
+                        8 if sharp5 => "#5",
+                        8 if rest.contains("b6") => "b6",
+                        8 => "b13",
+                        9 if has7 => "13",
+                        9 => "6",
+                        10 => "b7",
+                        _ => "7",
+                    }
+                    .to_string()
+                })
+                .collect();
+        }
         // over its own chord's root in an own-roots family (a minor chord's 3rd is its b3, a natural 5th assumed)
         let own = fam.own_roots.then(|| self.own_chord()).flatten();
         let root = own.as_ref().map_or(fam.root, |s| s.root);
@@ -360,6 +413,9 @@ impl Voicing {
     /// note when the root isn't played), "/B" when the root is played but isn't the lowest, "(no root)" when it isn't
     /// played at all.
     pub fn symbol(&self, fam: &Family) -> String {
+        if !self.written.is_empty() {
+            return self.written.clone();
+        }
         if fam.own_roots {
             let sp = theory::Spelling { sharps: fam.sharps, slash: true, ..Default::default() };
             return self.own_chord().map(|s| s.name(sp)).unwrap_or_else(|| self.spelled.join(" "));
@@ -410,9 +466,22 @@ impl Voicing {
     /// The other chords these notes make (their own roots, not the family's): what the voicing is when you hear it
     /// another way, best first.
     pub fn also(&self, fam: &Family, max: usize) -> Vec<String> {
-        let sp = theory::Spelling { sharps: fam.sharps, ..Default::default() };
-        // in an own-roots family the symbol already is the chord's own name
-        let skip = if fam.own_roots { self.own_chord().map_or(fam.root, |s| s.root) } else { fam.root };
+        // a chord with a written name is named the way its notes are spelled (D A Bb F: Bbmaj7, not A#maj7), when
+        // they're all sharps or all flats
+        let sharps = if self.written.is_empty() {
+            fam.sharps
+        } else {
+            let flat = self.spelled.iter().any(|s| s.get(1..).is_some_and(|a| a.contains('b')));
+            let sharp = self.spelled.iter().any(|s| s.contains('#'));
+            if flat != sharp { sharp } else { fam.sharps }
+        };
+        let sp = theory::Spelling { sharps, ..Default::default() };
+        // in an own-roots family the symbol already is the chord's own name (or the name written for it)
+        let skip = match self.written_root() {
+            Some((root, _)) => root,
+            None if fam.own_roots => self.own_chord().map_or(fam.root, |s| s.root),
+            None => fam.root,
+        };
         let mut out: Vec<String> = Vec::new();
         for s in theory::suggestions(&self.pcs, self.pcs.first().copied()) {
             if s.root == skip || (!s.missing.is_empty() && !s.exact) {
@@ -2269,6 +2338,26 @@ mod tests {
         assert!(fm.symbol(alt).ends_with("(no root)"), "{}", fm.symbol(alt));
         assert!(fm.also(alt, 3).iter().any(|n| n.starts_with("Fm7b5")), "{:?}", fm.also(alt, 3));
         assert!(fm.outside(alt).is_empty());
+    }
+
+    #[test]
+    fn a_written_name_beats_the_analyzer() {
+        // stacked 5ths with no 3rd: the analyzer would call C# F C G a C#maj7#11
+        let text = "@set 1 3 4 5 | A D G E\n@family Quintal | D E F G A Bb C C# | own roots\n\
+                    C# F C G | [A7alt/C#] The stack over C#. Resolves to Dm (D F C G).\nE Bb F C | [E(b5,b9,b13)] Locrian.\n\
+                    D A Bb F | [Dm(b6)] Aeolian.\nD F C G | Dm11, named by the analyzer.\n";
+        let (b, errs) = parse(text);
+        assert!(errs.is_empty(), "{errs:?}");
+        let f = &b.sets[0].families[0];
+        let v = |i: usize| f.groups.iter().flat_map(|g| g.voicings.iter()).nth(i).cloned().unwrap();
+        let alt = v(0);
+        assert_eq!(alt.symbol(f), "A7alt/C#");
+        assert_eq!(alt.degrees(f), vec!["3", "b13", "#9", "b7"]);
+        assert!(alt.note.starts_with("The stack"), "{}", alt.note);
+        assert_eq!(v(1).degrees(f), vec!["R", "b5", "b9", "b13"]);
+        assert_eq!(v(2).degrees(f), vec!["R", "5", "b6", "b3"]);
+        assert_eq!(v(3).symbol(f), "Dm11");
+        assert!(v(3).written.is_empty());
     }
 
     #[test]

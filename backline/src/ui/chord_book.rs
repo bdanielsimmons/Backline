@@ -16,19 +16,28 @@ use crate::theory;
 use std::cell::RefCell;
 use std::sync::Arc;
 
-/// The parts of the book, as the BOOK dropdown names them.
-const PARTS: [&str; 3] = ["Book I", "Augmented Scale", "Book II"];
+/// The parts of the book, as the BOOK dropdown names them. From Book II on, a part is chapters, each on the string
+/// sets it's written on.
+const PARTS: [&str; 4] = ["Book I", "Augmented Scale", "Book II", "Quintal Harmony"];
 
 /// Which part of the book a family is in: 0 Book I (the seven families on every string set), 1 the augmented scale
-/// (its own videos), 2 a Book II chapter.
+/// (its own videos), 2 a Book II chapter, 3 a chapter of the extra quintal lesson (written for Backline, not from the
+/// videos: "Quintal: ...").
 fn cb_part(name: &str) -> usize {
-    if name.starts_with("Book II") {
+    if name.starts_with("Quintal") {
+        3
+    } else if name.starts_with("Book II") {
         2
     } else if name.starts_with("Augmented") {
         1
     } else {
         0
     }
+}
+
+/// A chapter's title without its part ("Book II: The Augmented Triad" is "The Augmented Triad").
+fn chapter_title(name: &str) -> &str {
+    name.split_once(':').filter(|_| cb_part(name) >= 2).map_or(name, |(_, t)| t).trim()
 }
 
 /// The MAP's columns: the families of Book I, then the augmented scale.
@@ -81,6 +90,8 @@ struct Card {
     outside: String,
     /// its key in the stars file (see cb::star_key)
     key: String,
+    /// the root of the name written for it, which its chord box counts from (else the family's root)
+    root: Option<i32>,
 }
 
 /// A move in words without its note names, for HIDE NAMES: which voice went which way and how far
@@ -420,6 +431,7 @@ impl App {
                     unsure: v.unsure,
                     outside: v.outside(fam).join(" "),
                     key: cb::star_key(set, fam, v),
+                    root: v.written_root().map(|r| r.0),
                 }
             })
             .collect();
@@ -452,11 +464,13 @@ impl App {
         let fam = &set.families[self.cb_fam];
         let (si, fi) = (self.cb_set, self.cb_fam);
         // one row: the part of the book; then for Book I (and the augmented scale) the string set and its family, for
-        // Book II the chapter and the string sets it uses; the view; the video; read the file again
+        // Book II (and the quintal lesson) the chapter and the string sets it uses; the view; the video; read the file
+        // again
         let part = cb_part(&fam.name);
         let mut pick: Option<(usize, usize)> = None;
         ui.horizontal_wrapped(|ui| {
-            let have: Vec<usize> = (0..3).filter(|p| book.sets.iter().any(|s| s.families.iter().any(|f| cb_part(&f.name) == *p))).collect();
+            let have: Vec<usize> =
+                (0..PARTS.len()).filter(|p| book.sets.iter().any(|s| s.families.iter().any(|f| cb_part(&f.name) == *p))).collect();
             if have.len() > 1 {
                 let names: Vec<&str> = have.iter().map(|&p| PARTS[p]).collect();
                 let cur = have.iter().position(|&p| p == part).unwrap_or(0);
@@ -465,17 +479,17 @@ impl App {
                     pick = book.sets.iter().enumerate().find_map(|(si, s)| s.families.iter().position(|f| cb_part(&f.name) == p).map(|fi| (si, fi)));
                 }
             }
-            if part == 2 {
-                // a Book II chapter, then the string sets it's written on
+            if part >= 2 {
+                // a chapter, then the string sets it's written on
                 let mut chapters: Vec<&str> = Vec::new();
                 for s in &book.sets {
                     for f in &s.families {
-                        if cb_part(&f.name) == 2 && !chapters.contains(&f.name.as_str()) {
+                        if cb_part(&f.name) == part && !chapters.contains(&f.name.as_str()) {
                             chapters.push(&f.name);
                         }
                     }
                 }
-                let labels: Vec<&str> = chapters.iter().map(|c| c.trim_start_matches("Book II:").trim()).collect();
+                let labels: Vec<&str> = chapters.iter().map(|c| chapter_title(c)).collect();
                 let cur = chapters.iter().position(|c| *c == fam.name).unwrap_or(0);
                 if let Some(k) = dropdown(ui, "cb_chapter", "CHAPTER", &labels, cur, 260.0) {
                     let name = chapters[k];
@@ -646,7 +660,7 @@ impl App {
                 cb_grid(ui, |ui| {
                     for &k in steps {
                         let c = &f.cards[k];
-                        if let Some(a) = self.cb_card(ui, acts, c, root, fam.sharps, stars.contains(&c.key)) {
+                        if let Some(a) = self.cb_card(ui, acts, c, c.root.unwrap_or(root), fam.sharps, stars.contains(&c.key)) {
                             ask = Some((k, a));
                         }
                     }
@@ -1620,51 +1634,53 @@ impl App {
                     }
                 });
             }
-            // Book II: each chapter, and the string sets it's written on
-            let mut chapters: Vec<&str> = Vec::new();
-            for s in &book.sets {
-                for f in &s.families {
-                    if cb_part(&f.name) == 2 && !chapters.contains(&f.name.as_str()) {
-                        chapters.push(&f.name);
+            // Book II and the quintal lesson: each chapter, and the string sets it's written on
+            for (part, head) in [(2, "BOOK II"), (3, "QUINTAL HARMONY")] {
+                let mut chapters: Vec<&str> = Vec::new();
+                for s in &book.sets {
+                    for f in &s.families {
+                        if cb_part(&f.name) == part && !chapters.contains(&f.name.as_str()) {
+                            chapters.push(&f.name);
+                        }
                     }
                 }
-            }
-            if !chapters.is_empty() {
-                section_header(ui, "BOOK II");
-                // (the string sets in a column of their own on the left, so they line up; the chapter after them)
-                let most = chapters
-                    .iter()
-                    .map(|name| book.sets.iter().filter(|s| s.families.iter().any(|f| f.name == *name)).count())
-                    .max()
-                    .unwrap_or(1);
-                let bw = 78.0;
-                for name in chapters {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        ui.allocate_ui_with_layout(Vec2::new(most as f32 * (bw + 6.0), bh()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.set_min_width(most as f32 * (bw + 6.0));
-                            for (si, s) in book.sets.iter().enumerate() {
-                                if let Some(fi) = s.families.iter().position(|f| f.name == name) {
-                                    let n = s.families[fi].order().len();
-                                    let here = si == self.cb_set && fi == self.cb_fam;
-                                    if retro_btn_w(ui, &s.name, bw, here).tip(&format!("{n} voicings on the {} strings", s.label)).clicked() {
-                                        go = Some((si, fi));
+                if !chapters.is_empty() {
+                    section_header(ui, head);
+                    // (the string sets in a column of their own on the left, so they line up; the chapter after them)
+                    let most = chapters
+                        .iter()
+                        .map(|name| book.sets.iter().filter(|s| s.families.iter().any(|f| f.name == *name)).count())
+                        .max()
+                        .unwrap_or(1);
+                    let bw = 78.0;
+                    for name in chapters {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                            ui.allocate_ui_with_layout(Vec2::new(most as f32 * (bw + 6.0), bh()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.set_min_width(most as f32 * (bw + 6.0));
+                                for (si, s) in book.sets.iter().enumerate() {
+                                    if let Some(fi) = s.families.iter().position(|f| f.name == name) {
+                                        let n = s.families[fi].order().len();
+                                        let here = si == self.cb_set && fi == self.cb_fam;
+                                        if retro_btn_w(ui, &s.name, bw, here).tip(&format!("{n} voicings on the {} strings", s.label)).clicked() {
+                                            go = Some((si, fi));
+                                        }
                                     }
                                 }
-                            }
+                            });
+                            ui.add_space(6.0);
+                            // (the whole title, on two lines when it's long: its end tells the chapters apart)
+                            let title = chapter_title(name);
+                            ui.vertical(|ui| {
+                                let lines = crate::font::wrap(title, 1.8, (ui.available_width() - 12.0).max(80.0));
+                                let n = lines.len();
+                                for line in lines {
+                                    let h = if n == 1 { bh() } else { 1.8 * 9.0 };
+                                    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(60.0), h), Sense::hover());
+                                    crate::font::keep_caps(|| ptext(ui.painter(), Pos2::new(r.min.x + 4.0, r.center().y), Align::Min, &line, 1.8, pal().ink));
+                                }
+                            });
                         });
-                        ui.add_space(6.0);
-                        // (the whole title, on two lines when it's long: its end tells the chapters apart)
-                        let title = name.trim_start_matches("Book II:").trim();
-                        ui.vertical(|ui| {
-                            let lines = crate::font::wrap(title, 1.8, (ui.available_width() - 12.0).max(80.0));
-                            let n = lines.len();
-                            for line in lines {
-                                let h = if n == 1 { bh() } else { 1.8 * 9.0 };
-                                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(60.0), h), Sense::hover());
-                                crate::font::keep_caps(|| ptext(ui.painter(), Pos2::new(r.min.x + 4.0, r.center().y), Align::Min, &line, 1.8, pal().ink));
-                            }
-                        });
-                    });
+                    }
                 }
             }
             ui.add_space(12.0);
