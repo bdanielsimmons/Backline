@@ -12,7 +12,8 @@
 //!   @group From root position                 a heading
 //!   G D F# B | Root position: ...             a voicing (notes low to high) and a note about it
 //!   A F C G | [A7alt] The same stack ...      a name for the chord, shown instead of the analyzer's
-//! A note that starts with ? is one to check. Lines starting with # are comments.
+//! A note that starts with ? is one to check. Lines starting with # are comments. A string set written again carries
+//! on the one already there (an extra lesson after the book keeps its own order and adds to the same sets).
 
 use crate::theory;
 
@@ -75,6 +76,8 @@ pub struct Family {
     /// each chord is named on its own root, not the family's (a progression in a key, like his book II videos):
     /// written `| own roots` after the scale
     pub own_roots: bool,
+    /// where it comes in the file (1 for the first family): a lesson's chapters go in this order
+    pub seq: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -170,6 +173,10 @@ fn station_anchor(title: &str, bass: &[i32], tones: &[i32]) -> Anchor {
 pub fn parse(text: &str) -> (Book, Vec<(usize, String)>) {
     let mut book = Book::default();
     let mut errs = Vec::new();
+    // the set the lines are under, and the family (set, family)
+    let mut cur: Option<usize> = None;
+    let mut fam_at: Option<(usize, usize)> = None;
+    let mut seq = 0;
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         let line = raw.trim();
@@ -191,13 +198,22 @@ pub fn parse(text: &str) -> (Book, Vec<(usize, String)>) {
                     }
                 }
                 strings.sort();
-                book.sets.push(Set { name: nums.to_string(), label: label.to_string(), strings, families: Vec::new() });
+                let name = nums.split_whitespace().collect::<Vec<_>>().join(" ");
+                cur = Some(match book.sets.iter().position(|s| s.name == name) {
+                    Some(si) => si,
+                    None => {
+                        book.sets.push(Set { name, label: label.to_string(), strings, families: Vec::new() });
+                        book.sets.len() - 1
+                    }
+                });
+                fam_at = None;
             }
             "@family" => {
-                let Some(set) = book.sets.last_mut() else {
+                let Some(si) = cur else {
                     errs.push((n, "a family before any @set".into()));
                     continue;
                 };
+                let set = &mut book.sets[si];
                 let (name, scale_text) = rest.split_once('|').map(|(a, b)| (a.trim(), b.trim())).unwrap_or((rest, ""));
                 let (scale_text, flags) =
                     scale_text.split_once('|').map(|(a, b)| (a.trim(), b.trim())).unwrap_or((scale_text, ""));
@@ -212,11 +228,16 @@ pub fn parse(text: &str) -> (Book, Vec<(usize, String)>) {
                     scale_text: scale_text.to_string(),
                     scale,
                     own_roots: flags.contains("own roots"),
+                    seq: {
+                        seq += 1;
+                        seq
+                    },
                     ..Default::default()
                 });
+                fam_at = Some((si, set.families.len() - 1));
             }
             "@video" | "@about" | "@group" => {
-                let Some(fam) = book.sets.last_mut().and_then(|s| s.families.last_mut()) else {
+                let Some(fam) = fam_at.map(|(si, fi)| &mut book.sets[si].families[fi]) else {
                     errs.push((n, format!("{head} before any @family")));
                     continue;
                 };
@@ -233,7 +254,7 @@ pub fn parse(text: &str) -> (Book, Vec<(usize, String)>) {
             }
             h if h.starts_with('@') => errs.push((n, format!("unknown {h}"))),
             _ => {
-                let Some(fam) = book.sets.last_mut().and_then(|s| s.families.last_mut()) else {
+                let Some(fam) = fam_at.map(|(si, fi)| &mut book.sets[si].families[fi]) else {
                     errs.push((n, "a voicing before any @family".into()));
                     continue;
                 };
@@ -2358,6 +2379,23 @@ mod tests {
         assert_eq!(v(2).degrees(f), vec!["R", "5", "b6", "b3"]);
         assert_eq!(v(3).symbol(f), "Dm11");
         assert!(v(3).written.is_empty());
+    }
+
+    #[test]
+    fn a_set_written_again_carries_on() {
+        // a lesson after the book: its sets join the book's, its families numbered in the order they're written
+        let text = "@set 1 2 3 4 | D G B E\n@family Major 7th | G A B C# D E F#\nG D F# B | Root.\n\
+                    @set 2 3 4 | D G B\n@family Lesson: One | D E F# G A B C# | own roots\nG A B | [Gadd9] One.\n\
+                    @set 1  2 3 4 | D G B E\nB F# G D | a voicing before its family\n\
+                    @family Lesson: Two | D E F# G A B C# | own roots\nD A B F# | [D6] Two.\n";
+        let (b, errs) = parse(text);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert_eq!(b.sets.len(), 2);
+        let names: Vec<(&str, usize)> = b.sets[0].families.iter().map(|f| (f.name.as_str(), f.seq)).collect();
+        assert_eq!(names, vec![("Major 7th", 1), ("Lesson: Two", 3)]);
+        assert_eq!(b.sets[1].families[0].seq, 2);
+        assert_eq!(b.sets[0].families[0].order().len(), 1, "the stray voicing went nowhere");
+        assert_eq!(b.sets[0].families[1].order().len(), 1);
     }
 
     #[test]

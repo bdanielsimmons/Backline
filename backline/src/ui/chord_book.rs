@@ -18,13 +18,15 @@ use std::sync::Arc;
 
 /// The parts of the book, as the BOOK dropdown names them. From Book II on, a part is chapters, each on the string
 /// sets it's written on.
-const PARTS: [&str; 4] = ["Book I", "Augmented Scale", "Book II", "Quintal Harmony"];
+const PARTS: [&str; 5] = ["Book I", "Augmented Scale", "Book II", "Quintal Harmony", "Secundal Harmony"];
 
 /// Which part of the book a family is in: 0 Book I (the seven families on every string set), 1 the augmented scale
-/// (its own videos), 2 a Book II chapter, 3 a chapter of the extra quintal lesson (written for Backline, not from the
-/// videos: "Quintal: ...").
+/// (its own videos), 2 a Book II chapter, 3 and 4 chapters of the extra lessons (written for Backline, not from the
+/// videos: "Quintal: ...", "Secundal: ...").
 fn cb_part(name: &str) -> usize {
-    if name.starts_with("Quintal") {
+    if name.starts_with("Secundal") {
+        4
+    } else if name.starts_with("Quintal") {
         3
     } else if name.starts_with("Book II") {
         2
@@ -38,6 +40,27 @@ fn cb_part(name: &str) -> usize {
 /// A chapter's title without its part ("Book II: The Augmented Triad" is "The Augmented Triad").
 fn chapter_title(name: &str) -> &str {
     name.split_once(':').filter(|_| cb_part(name) >= 2).map_or(name, |(_, t)| t).trim()
+}
+
+/// A part's chapters, in the order the file writes them (a lesson's chapters cross string sets).
+fn chapters(book: &cb::Book, part: usize) -> Vec<&str> {
+    let mut fams: Vec<&cb::Family> = book.sets.iter().flat_map(|s| &s.families).filter(|f| cb_part(&f.name) == part).collect();
+    fams.sort_by_key(|f| f.seq);
+    let mut out: Vec<&str> = Vec::new();
+    for f in fams {
+        if !out.contains(&f.name.as_str()) {
+            out.push(&f.name);
+        }
+    }
+    out
+}
+
+/// Where a chapter is, string set by string set (set, family), in the order the file writes them.
+fn chapter_sets(book: &cb::Book, name: &str) -> Vec<(usize, usize)> {
+    let mut on: Vec<(usize, usize)> =
+        book.sets.iter().enumerate().filter_map(|(si, s)| s.families.iter().position(|f| f.name == name).map(|fi| (si, fi))).collect();
+    on.sort_by_key(|&(si, fi)| book.sets[si].families[fi].seq);
+    on
 }
 
 /// The MAP's columns: the families of Book I, then the augmented scale.
@@ -464,7 +487,7 @@ impl App {
         let fam = &set.families[self.cb_fam];
         let (si, fi) = (self.cb_set, self.cb_fam);
         // one row: the part of the book; then for Book I (and the augmented scale) the string set and its family, for
-        // Book II (and the quintal lesson) the chapter and the string sets it uses; the view; the video; read the file
+        // Book II (and the extra lessons) the chapter and the string sets it uses; the view; the video; read the file
         // again
         let part = cb_part(&fam.name);
         let mut pick: Option<(usize, usize)> = None;
@@ -476,27 +499,22 @@ impl App {
                 let cur = have.iter().position(|&p| p == part).unwrap_or(0);
                 if let Some(k) = dropdown(ui, "cb_part", "BOOK", &names, cur, 130.0) {
                     let p = have[k];
-                    pick = book.sets.iter().enumerate().find_map(|(si, s)| s.families.iter().position(|f| cb_part(&f.name) == p).map(|fi| (si, fi)));
+                    pick = if p >= 2 {
+                        chapters(&book, p).first().and_then(|c| chapter_sets(&book, c).first().copied())
+                    } else {
+                        book.sets.iter().enumerate().find_map(|(si, s)| s.families.iter().position(|f| cb_part(&f.name) == p).map(|fi| (si, fi)))
+                    };
                 }
             }
             if part >= 2 {
                 // a chapter, then the string sets it's written on
-                let mut chapters: Vec<&str> = Vec::new();
-                for s in &book.sets {
-                    for f in &s.families {
-                        if cb_part(&f.name) == part && !chapters.contains(&f.name.as_str()) {
-                            chapters.push(&f.name);
-                        }
-                    }
-                }
+                let chapters = chapters(&book, part);
                 let labels: Vec<&str> = chapters.iter().map(|c| chapter_title(c)).collect();
                 let cur = chapters.iter().position(|c| *c == fam.name).unwrap_or(0);
                 if let Some(k) = dropdown(ui, "cb_chapter", "CHAPTER", &labels, cur, 260.0) {
-                    let name = chapters[k];
-                    pick = book.sets.iter().enumerate().find_map(|(si, s)| s.families.iter().position(|f| f.name == name).map(|fi| (si, fi)));
+                    pick = chapter_sets(&book, chapters[k]).first().copied();
                 }
-                let on: Vec<(usize, usize)> =
-                    book.sets.iter().enumerate().filter_map(|(si, s)| s.families.iter().position(|f| f.name == fam.name).map(|fi| (si, fi))).collect();
+                let on = chapter_sets(&book, &fam.name);
                 let names: Vec<String> = on.iter().map(|&(si, _)| set_label(&book.sets[si])).collect();
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
                 let cur = on.iter().position(|&(si, _)| si == self.cb_set).unwrap_or(0);
@@ -1634,16 +1652,9 @@ impl App {
                     }
                 });
             }
-            // Book II and the quintal lesson: each chapter, and the string sets it's written on
-            for (part, head) in [(2, "BOOK II"), (3, "QUINTAL HARMONY")] {
-                let mut chapters: Vec<&str> = Vec::new();
-                for s in &book.sets {
-                    for f in &s.families {
-                        if cb_part(&f.name) == part && !chapters.contains(&f.name.as_str()) {
-                            chapters.push(&f.name);
-                        }
-                    }
-                }
+            // Book II and the extra lessons: each chapter, and the string sets it's written on
+            for (part, head) in [(2, "BOOK II"), (3, "QUINTAL HARMONY"), (4, "SECUNDAL HARMONY")] {
+                let chapters = chapters(&book, part);
                 if !chapters.is_empty() {
                     section_header(ui, head);
                     // (the string sets in a column of their own on the left, so they line up; the chapter after them)
@@ -1657,13 +1668,12 @@ impl App {
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                             ui.allocate_ui_with_layout(Vec2::new(most as f32 * (bw + 6.0), bh()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 ui.set_min_width(most as f32 * (bw + 6.0));
-                                for (si, s) in book.sets.iter().enumerate() {
-                                    if let Some(fi) = s.families.iter().position(|f| f.name == name) {
-                                        let n = s.families[fi].order().len();
-                                        let here = si == self.cb_set && fi == self.cb_fam;
-                                        if retro_btn_w(ui, &s.name, bw, here).tip(&format!("{n} voicings on the {} strings", s.label)).clicked() {
-                                            go = Some((si, fi));
-                                        }
+                                for (si, fi) in chapter_sets(&book, name) {
+                                    let s = &book.sets[si];
+                                    let n = s.families[fi].order().len();
+                                    let here = si == self.cb_set && fi == self.cb_fam;
+                                    if retro_btn_w(ui, &s.name, bw, here).tip(&format!("{n} voicings on the {} strings", s.label)).clicked() {
+                                        go = Some((si, fi));
                                     }
                                 }
                             });
@@ -2407,6 +2417,24 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lessons_chapters_go_as_written() {
+        // the second chapter is on a string set that comes first in the book: still second, and a chapter's sets in
+        // the order written
+        let text = "@set 1 2 3 4 | D G B E\n@family Major 7th | G A B C# D E F#\nG D F# B | Root.\n\
+                    @set 2 3 4 5 | A D G B\n@family Minor 7th | G A Bb C D E F\nA D G C | 4ths.\n\
+                    @set 2 3 4 | D G B\n@family Secundal: One | D E F# G A B C# | own roots\nG A B | [Gadd9] One.\n\
+                    @set 2 3 4 5 | A D G B\n@family Secundal: Two | D E F# G A B C# | own roots\nA G B C# | [A9] Two.\n\
+                    @set 1 2 3 4 | D G B E\n@family Secundal: Two | D E F# G A B C# | own roots\nD A B F# | [D6] Two.\n";
+        let (b, errs) = crate::chord_book::parse(text);
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(super::chapters(&b, 4), vec!["Secundal: One", "Secundal: Two"]);
+        let on: Vec<&str> = super::chapter_sets(&b, "Secundal: Two").iter().map(|&(si, _)| b.sets[si].name.as_str()).collect();
+        assert_eq!(on, vec!["2 3 4 5", "1 2 3 4"]);
+        assert_eq!(super::chapter_title("Secundal: Two"), "Two");
+        assert_eq!(super::cb_part("Secundal: One"), 4);
+    }
+
     #[test]
     fn hidden_moves_keep_the_voice_and_the_step() {
         assert_eq!(super::hide_notes("Top voice B to C# (up a whole step)."), "Top voice up a whole step.");
