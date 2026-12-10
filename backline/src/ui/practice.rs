@@ -5,11 +5,15 @@ use crate::Within;
 use super::*;
 
 // little 7x7 pictures for the stems: drums, bass (a woofer), other (keys), vocals (a mic)
-pub(crate) const STEM_ICONS: [[&str; 7]; 4] = [
+pub(crate) const STEM_ICONS: [[&str; 7]; 6] = [
     [".#####.", "#######", "#.....#", "#.....#", "#.....#", ".#####.", "#.....#"],
     [".#####.", "#.....#", "#.###.#", "#.###.#", "#.###.#", "#.....#", ".#####."],
     ["#######", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#######"],
     [".#####.", "#######", "#######", ".#####.", "...#...", "...#...", ".#####."],
+    // guitar: the head, the neck and the body with its hole
+    ["..##...", "...#...", "...#...", "..###..", ".#####.", "###.###", ".#####."],
+    // piano: the black keys hanging over the white
+    ["#######", "#.#.#.#", "#.#.#.#", "#.....#", "#.....#", "#.....#", "#######"],
 ];
 
 /// Icon button for one stem: pressed in (bright) while the stem is playing.
@@ -1747,6 +1751,16 @@ impl App {
             _ => {
                 let mut stem_note: Option<String> = None;
                 let mut stem_files = None;
+                let six = self.stem_six;
+                let demo = tid.is_some_and(|id| self.is_demo(id));
+                // (how many parts the playing song is in: 0 not split)
+                let parts = tid.filter(|id| !demo && stems::have_stems(*id)).map_or(0, stems::count);
+                let get = |ui: &mut egui::Ui, acts: &mut Vec<Action>, six: bool| {
+                    let (text, w) = if six { ("GET 6-PART MODEL (136 MB)", 250.0) } else { ("GET STEMS TOOL (170 MB)", 230.0) };
+                    if retro_btn_w(ui, text, w, false).tip("One-time download · Splits songs on this PC").clicked() {
+                        acts.push(Action::StemGet);
+                    }
+                };
                 centered_row(ui, "stems_0", |ui| {
                     label(ui, "STEMS", 56.0);
                     if self.stem_busy == 1 {
@@ -1757,7 +1771,7 @@ impl App {
                     if retro_btn(ui, "CANCEL", false).clicked() {
                         acts.push(Action::StemCancel);
                     }
-                } else if tid.is_some_and(|id| self.is_demo(id)) {
+                } else if demo {
                     // the tour's song shows the button you would see on any song not split yet
                     if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false)
                         .tip("Split into drums, bass, vocals and other")
@@ -1765,15 +1779,8 @@ impl App {
                     {
                         self.set_note("NOT DURING THE TOUR");
                     }
-                } else if !stems::tool_ready() {
-                    if retro_btn_w(ui, "GET STEMS TOOL (170 MB)", 230.0, false)
-                        .tip("One-time download · Splits songs on this PC")
-                        .clicked()
-                    {
-                        acts.push(Action::StemGet);
-                    }
-                } else if tid.is_some_and(stems::have_stems) {
-                    for (i, name) in stems::NAMES.iter().enumerate() {
+                } else if parts > 0 {
+                    for (i, name) in stems::NAMES.iter().enumerate().take(parts) {
                         let r = stem_btn(ui, i, self.stem_on[i])
                             .tip(format!("{} · Click: mute · Right-click: solo", name));
                         if r.clicked() {
@@ -1795,20 +1802,52 @@ impl App {
                         stem_note = Some(format!("THIS SONG'S STEMS: {}   ALL STEMS: {}", cache::fmt_size(this), cache::fmt_size(all)));
                         stem_files = Some(id);
                     }
+                } else if !stems::tool_ready(six) {
+                    get(ui, acts, six);
                 } else {
                     let len = self.track_len();
-                    if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false)
-                        .tip("Split into drums, bass, vocals and other")
-                        .clicked()
-                    {
+                    let tip = if six {
+                        "Split into drums, bass, vocals, guitar, piano and other"
+                    } else {
+                        "Split into drums, bass, vocals and other"
+                    };
+                    if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false).tip(tip).clicked() {
                         acts.push(Action::StemSplit);
                     }
                     // what it will cost before you press it
-                    let t = stems::time_guess(len);
+                    let t = stems::time_guess(len, six);
                     let time = if t < 90 { format!("{} SEC", t.div_ceil(5) * 5) } else { format!("{} MIN", t.div_ceil(60)) };
-                    stem_note = Some(format!("ABOUT {} AND {} ON DISK", time, cache::fmt_size(stems::size_guess(len))));
+                    stem_note = Some(format!("ABOUT {} AND {} ON DISK", time, cache::fmt_size(stems::size_guess(len, six))));
                 }
                 });
+                // four parts or six (the 6-part model takes guitar and piano out of "other"), for the next split; a song
+                // already in four gets guitar and piano taken out of its OTHER (its other stems stay as they are)
+                if self.stem_busy == 0 && !demo {
+                    centered_row(ui, "stems_parts", |ui| {
+                        label(ui, "PARTS", 56.0);
+                        if retro_btn_w(ui, "4", 32.0, !six).tip("Drums, bass, vocals, other").clicked() && six {
+                            acts.push(Action::StemParts(false));
+                        }
+                        if retro_btn_w(ui, "6", 32.0, six)
+                            .tip("Adds guitar and piano · Newer, with some bleed between them · 136 MB download")
+                            .clicked()
+                            && !six
+                        {
+                            acts.push(Action::StemParts(true));
+                        }
+                        if six && parts == 4 {
+                            ui.add_space(8.0);
+                            if !stems::tool_ready(true) {
+                                get(ui, acts, true);
+                            } else if retro_btn_w(ui, "ADD GUITAR AND PIANO", 210.0, false)
+                                .tip("Takes them out of Other · Drums, bass and vocals stay as they are")
+                                .clicked()
+                            {
+                                acts.push(Action::StemAddSix);
+                            }
+                        }
+                    });
+                }
                 if let Some(t) = stem_note {
                     dim_centered(ui, &t);
                 }

@@ -818,6 +818,10 @@ enum Action {
     StemToggle(usize),
     StemSolo(usize),
     StemAll,
+    /// Split new songs in six parts (with guitar and piano) or four.
+    StemParts(bool),
+    /// The playing song, split in four: take guitar and piano out of its OTHER stem.
+    StemAddSix,
     StemClear,
     /// Delete one song's stems.
     StemDelete(i64),
@@ -1488,7 +1492,9 @@ app_state! {
     more: bool,
     /// stems: 0 idle, 1 downloading the tool, 2 splitting a track
     stem_busy: u8,
-    stem_on: [bool; 4] = [true; 4],
+    stem_on: stems::On = stems::ALL,
+    /// new splits in six parts (the 6-part model: guitar and piano too), else four
+    stem_six: bool,
     /// focus timer: 0 idle, 1 focus block, 2 break, 3 break over, 4 held (paused, or brought back after a restart)
     pomo: u8,
     /// held: the seconds left and which part it was (1 focus, 2 break)

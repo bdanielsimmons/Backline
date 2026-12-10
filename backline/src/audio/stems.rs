@@ -1,8 +1,9 @@
 //! Stem separation (drums / bass / other / vocals) with the HT-Demucs model, run on this computer
 //! through ONNX Runtime. Nothing ships inside the .exe: the runtime (about 12 MB) and the model
-//! (about 170 MB) are downloaded once, when you ask for them.
+//! (about 170 MB) are downloaded once, when you ask for them. The 6-part model (136 MB, its own download, picked in
+//! the STEMS tab) adds guitar and piano: those two are taken out of "other".
 //!
-//! A track is split in chunks of 7.8 s (with overlap) and the four stems are saved as WAV files in
+//! A track is split in chunks of 7.8 s (with overlap) and the four (or six) stems are saved as WAV files in
 //! `%APPDATA%\backline\stems\<track id>\`. Muting / soloing a stem simply mixes the stems that are
 //! switched on and hands that mix to the normal player, so loops, slow-down, pitch, EQ etc. all work.
 
@@ -16,10 +17,27 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-pub const NAMES: [&str; 4] = ["DRUMS", "BASS", "OTHER", "VOCALS"];
-const FILES: [&str; 4] = ["drums", "bass", "other", "vocals"];
+/// The stems in the models' order: the 4-part model gives the first four, the 6-part model all six.
+pub const NAMES: [&str; 6] = ["DRUMS", "BASS", "OTHER", "VOCALS", "GUITAR", "PIANO"];
+const FILES: [&str; 6] = ["drums", "bass", "other", "vocals", "guitar", "piano"];
+
+/// Which stems are switched on, one for each of NAMES. A song split in four keeps the last two on (they aren't
+/// there, so they add nothing): "all on" is the same for every song.
+pub type On = [bool; 6];
+pub const ALL: On = [true; 6];
+
+/// `on` for a song with `count` stems: the ones it doesn't have stay on.
+pub fn fit(mut on: On, count: usize) -> On {
+    for o in on.iter_mut().skip(count) {
+        *o = true;
+    }
+    on
+}
 
 const MODEL_URL: &str = "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs_fp16weights.onnx";
+/// The 6-part model (MIT, from the same people): drums, bass, other, vocals, guitar, piano, with the same input and
+/// output as the 4-part one.
+const MODEL6_URL: &str = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx";
 /// The ONNX Runtime library for this system, 1.22 (the version the `ort` crate wants), as Microsoft's NuGet package
 /// names it: runtimes/<RUNTIME_RID>/native/<RUNTIME_FILE>. It comes from Backline's own download site (the release
 /// workflow puts it there, from that package), else from the package itself. Microsoft's GitHub releases, where it
@@ -82,20 +100,29 @@ fn dll_path() -> PathBuf {
     dir().join(RUNTIME_FILE)
 }
 
-fn model_path() -> PathBuf {
-    dir().join("htdemucs_fp16.onnx")
+fn model_path(six: bool) -> PathBuf {
+    dir().join(if six { "htdemucs_6s_fp16.onnx" } else { "htdemucs_fp16.onnx" })
 }
 
-/// Runtime and model are both on disk.
-pub fn tool_ready() -> bool {
-    dll_path().exists() && model_path().exists()
+/// Runtime and model (the 6-part one with `six`) are both on disk.
+pub fn tool_ready(six: bool) -> bool {
+    dll_path().exists() && model_path(six).exists()
+}
+
+/// How many stems this song was split into: 6 (with guitar and piano) or 4. Only means something once it's split.
+pub fn count(id: i64) -> usize {
+    if stems_dir(id).join("piano.wav").exists() {
+        6
+    } else {
+        4
+    }
 }
 
 pub fn stems_dir(id: i64) -> PathBuf {
     crate::api::config_dir().join("stems").join(id.to_string())
 }
 
-/// Show this song's stems in Explorer / Finder (the four WAV files).
+/// Show this song's stems in Explorer / Finder (the WAV files).
 pub fn open_folder(id: i64) {
     open_path(&stems_dir(id));
 }
@@ -156,10 +183,15 @@ pub fn forget_split() {
     *split_set().lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// About how long a split takes on this computer, in seconds: from the last split here, or about a quarter of the
-/// song's length before the first one.
-pub fn time_guess(secs: f32) -> u64 {
-    let rate = std::fs::read_to_string(crate::api::config_dir().join("stems").join("rate"))
+/// The file that keeps how fast the last split here went (each model its own).
+fn rate_file(six: bool) -> PathBuf {
+    crate::api::config_dir().join("stems").join(if six { "rate6" } else { "rate" })
+}
+
+/// About how long a split takes on this computer, in seconds: from the last split here with that model, or about a
+/// quarter of the song's length before the first one.
+pub fn time_guess(secs: f32, six: bool) -> u64 {
+    let rate = std::fs::read_to_string(rate_file(six))
         .ok()
         .and_then(|s| s.trim().parse::<f32>().ok())
         .filter(|r| *r > 0.0 && *r < 50.0)
@@ -199,9 +231,9 @@ pub fn sizes(id: i64) -> (u64, u64) {
     (a, b)
 }
 
-/// About how big a song's stems will be: four stereo tracks of 16-bit 44.1 kHz audio.
-pub fn size_guess(secs: f32) -> u64 {
-    (secs.max(0.0) * 44100.0 * 2.0 * 2.0 * 4.0) as u64
+/// About how big a song's stems will be: four (or six) stereo tracks of 16-bit 44.1 kHz audio.
+pub fn size_guess(secs: f32, six: bool) -> u64 {
+    (secs.max(0.0) * 44100.0 * 2.0 * 2.0 * if six { 6.0 } else { 4.0 }) as u64
 }
 
 // ---------------------------------------------------------------- download
@@ -256,16 +288,17 @@ fn runtime_from_nuget() -> Result<(), String> {
     got
 }
 
-/// One-time setup: the ONNX Runtime library and the Demucs model.
-pub fn download_tool() -> Result<(), String> {
+/// One-time setup: the ONNX Runtime library and the Demucs model (the 6-part one with `six`).
+pub fn download_tool(six: bool) -> Result<(), String> {
     if !dll_path().exists() {
         if let Err(e) = download_file(&runtime_on_site(), &dll_path(), "DOWNLOADING RUNTIME", 1_000_000) {
             crate::api::log(&format!("stems: the runtime isn't on Backline's site ({}), so from Microsoft's package", e));
             runtime_from_nuget()?;
         }
     }
-    if !model_path().exists() {
-        download_file(MODEL_URL, &model_path(), "DOWNLOADING MODEL", 50_000_000)?;
+    if !model_path(six).exists() {
+        let url = if six { MODEL6_URL } else { MODEL_URL };
+        download_file(url, &model_path(six), "DOWNLOADING MODEL", 50_000_000)?;
     }
     set_stage("");
     Ok(())
@@ -348,16 +381,17 @@ fn write_wav(path: &Path, data: &[i16]) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------- separation
-/// Split one track into four stems and save them. Takes minutes; reports through DONE / TOTAL.
-pub fn separate(bytes: Vec<u8>, id: i64) -> Result<(), String> {
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| separate_inner(bytes, id)));
+/// Split one track into four stems (six with `six`) and save them. Takes minutes; reports through DONE / TOTAL.
+pub fn separate(bytes: Vec<u8>, id: i64, six: bool) -> Result<(), String> {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| separate_inner(bytes, id, six)));
     match r {
         Ok(x) => x,
         Err(_) => Err("the stem tool crashed (is onnxruntime.dll blocked? try GET STEMS TOOL again)".to_string()),
     }
 }
 
-fn separate_inner(bytes: Vec<u8>, id: i64) -> Result<(), String> {
+fn separate_inner(bytes: Vec<u8>, id: i64, six: bool) -> Result<(), String> {
+    let parts = if six { 6 } else { 4 };
     CANCEL.store(false, Ordering::Relaxed);
     DONE.store(0, Ordering::Relaxed);
     TOTAL.store(0, Ordering::Relaxed);
@@ -365,6 +399,98 @@ fn separate_inner(bytes: Vec<u8>, id: i64) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     init_runtime()?;
     let (l, r) = decode_44k(bytes)?;
+    let n = l.len();
+    let out = run_model(&l, &r, six, &(0..parts).collect::<Vec<_>>())?;
+    drop((l, r));
+
+    set_stage("SAVING");
+    let d = stems_dir(id);
+    let _ = std::fs::remove_file(d.join("ok"));
+    // (split again in four: a 6-part split's guitar and piano go, or they'd be counted)
+    for f in &FILES[parts..] {
+        let _ = std::fs::remove_file(d.join(format!("{}.wav", f)));
+    }
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    for (s, (l, r)) in out.iter().enumerate() {
+        write_wav(&d.join(format!("{}.wav", FILES[s])), &to_pcm(l, r))?;
+    }
+    std::fs::write(d.join("ok"), b"1").map_err(|e| e.to_string())?;
+    // how fast this computer splits (seconds per second of song), for the next guess
+    let rate = t0.elapsed().as_secs_f32() / (n as f32 / 44100.0).max(1.0);
+    let _ = std::fs::write(rate_file(six), format!("{:.3}", rate));
+    forget_split();
+    set_stage("");
+    Ok(())
+}
+
+/// A song split in four gets guitar and piano too, without splitting it again: the 6-part model takes them out of
+/// its OTHER stem, and OTHER keeps what's left. Drums, bass and vocals stay as they were, all six together still add
+/// up to the four, and the song itself isn't needed (only its stems).
+pub fn add_guitar_piano(id: i64) -> Result<(), String> {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| add_inner(id)));
+    match r {
+        Ok(x) => x,
+        Err(_) => Err("the stem tool crashed (is onnxruntime.dll blocked? try GET STEMS TOOL again)".to_string()),
+    }
+}
+
+fn add_inner(id: i64) -> Result<(), String> {
+    CANCEL.store(false, Ordering::Relaxed);
+    DONE.store(0, Ordering::Relaxed);
+    TOTAL.store(0, Ordering::Relaxed);
+    if !have_stems(id) || count(id) != 4 {
+        return Err("this song isn't split in four".to_string());
+    }
+    set_stage("PREPARING");
+    init_runtime()?;
+    let d = stems_dir(id);
+    let b = std::fs::read(d.join("other.wav")).map_err(|e| e.to_string())?;
+    if b.len() < 44 {
+        return Err("damaged stem file".to_string());
+    }
+    let (mut l, mut r): (Vec<f32>, Vec<f32>) =
+        b[44..].as_chunks::<4>().0.iter().map(|c| (i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0)).unzip();
+    drop(b);
+    let out = run_model(&l, &r, true, &[4, 5])?;
+    // what OTHER keeps: itself less the guitar and the piano
+    for (gl, gr) in out.iter().map(|(a, b)| (a, b)) {
+        for i in 0..l.len() {
+            l[i] -= gl[i];
+            r[i] -= gr[i];
+        }
+    }
+    set_stage("SAVING");
+    // (every file written whole first; the piano last, as it's what says "six")
+    let part = |name: &str, pcm: Vec<i16>| -> Result<std::path::PathBuf, String> {
+        let p = d.join(format!("{}.new", name));
+        std::fs::write(&p, crate::band::wav_of(&pcm, 44100, 2)).map_err(|e| e.to_string())?;
+        Ok(p)
+    };
+    let g = part("guitar", to_pcm(&out[0].0, &out[0].1))?;
+    let p = part("piano", to_pcm(&out[1].0, &out[1].1))?;
+    let o = part("other", to_pcm(&l, &r))?;
+    for (from, to) in [(o, "other"), (g, "guitar"), (p, "piano")] {
+        std::fs::rename(&from, d.join(format!("{}.wav", to))).map_err(|e| e.to_string())?;
+    }
+    forget_split();
+    set_stage("");
+    Ok(())
+}
+
+/// 16-bit stereo samples from two channels.
+fn to_pcm(l: &[f32], r: &[f32]) -> Vec<i16> {
+    let mut pcm: Vec<i16> = Vec::with_capacity(l.len() * 2);
+    for (a, b) in l.iter().zip(r) {
+        pcm.push((a.clamp(-1.0, 1.0) * 32767.0) as i16);
+        pcm.push((b.clamp(-1.0, 1.0) * 32767.0) as i16);
+    }
+    pcm
+}
+
+/// The model (the 6-part one with `six`) over a stereo track at 44.1 kHz, in overlapping chunks: the stems in `keep`
+/// (by their place in NAMES), each as its left and right. Reports through DONE / TOTAL; stops on CANCEL.
+fn run_model(l: &[f32], r: &[f32], six: bool, keep: &[usize]) -> Result<Vec<(Vec<f32>, Vec<f32>)>, String> {
+    let parts = if six { 6 } else { 4 };
     let n = l.len();
     let chunks = n.div_ceil(STRIDE).max(1);
     TOTAL.store(chunks as u32, Ordering::Relaxed);
@@ -376,11 +502,11 @@ fn separate_inner(bytes: Vec<u8>, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_intra_threads(threads)
         .map_err(|e| e.to_string())?
-        .commit_from_file(model_path())
+        .commit_from_file(model_path(six))
         .map_err(|e| format!("can't load the model: {}", e))?;
 
-    // stem s, channel c -> accumulated audio; plus the overlap weights
-    let mut acc: Vec<Vec<f32>> = (0..8).map(|_| vec![0.0f32; n]).collect();
+    // each stem kept, left and right -> accumulated audio; plus the overlap weights
+    let mut acc: Vec<(Vec<f32>, Vec<f32>)> = keep.iter().map(|_| (vec![0.0f32; n], vec![0.0f32; n])).collect();
     let mut weight = vec![0.0f32; n];
 
     set_stage("SPLITTING");
@@ -397,7 +523,7 @@ fn separate_inner(bytes: Vec<u8>, id: i64) -> Result<(), String> {
         let tensor = Tensor::from_array(([1usize, 2, SEG], input)).map_err(|e| e.to_string())?;
         let outputs = session.run(ort::inputs!["mix" => tensor]).map_err(|e| format!("model error: {}", e))?;
         let (shape, data) = outputs["stems"].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
-        if data.len() < 8 * SEG {
+        if data.len() < 2 * parts * SEG {
             return Err(format!("unexpected model output ({} values)", shape.num_elements()));
         }
         for i in 0..valid {
@@ -405,64 +531,51 @@ fn separate_inner(bytes: Vec<u8>, id: i64) -> Result<(), String> {
             let down = (SEG - i) as f32 / OVERLAP as f32;
             let w = up.min(down).min(1.0);
             weight[start + i] += w;
-            for sc in 0..8 {
-                acc[sc][start + i] += data[sc * SEG + i] * w;
+            for (k, (al, ar)) in keep.iter().zip(acc.iter_mut()) {
+                al[start + i] += data[(k * 2) * SEG + i] * w;
+                ar[start + i] += data[(k * 2 + 1) * SEG + i] * w;
             }
         }
         DONE.store(k as u32 + 1, Ordering::Relaxed);
     }
     drop(session);
-
-    set_stage("SAVING");
-    let d = stems_dir(id);
-    let _ = std::fs::remove_file(d.join("ok"));
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    for s in 0..4 {
-        let mut pcm: Vec<i16> = Vec::with_capacity(n * 2);
+    for (al, ar) in acc.iter_mut() {
         for i in 0..n {
             let w = weight[i].max(1e-8);
-            for c in 0..2 {
-                let v = (acc[s * 2 + c][i] / w).clamp(-1.0, 1.0);
-                pcm.push((v * 32767.0) as i16);
-            }
+            al[i] /= w;
+            ar[i] /= w;
         }
-        write_wav(&d.join(format!("{}.wav", FILES[s])), &pcm)?;
     }
-    std::fs::write(d.join("ok"), b"1").map_err(|e| e.to_string())?;
-    // how fast this computer splits (seconds per second of song), for the next guess
-    let rate = t0.elapsed().as_secs_f32() / (n as f32 / 44100.0).max(1.0);
-    let _ = std::fs::write(d.parent().unwrap_or(&d).join("rate"), format!("{:.3}", rate));
-    forget_split();
-    set_stage("");
-    Ok(())
+    Ok(acc)
 }
 
 // ---------------------------------------------------------------- mixing
 pub struct Stems {
-    pub data: [Vec<i16>; 4],
+    /// the song's stems in NAMES' order: four or six
+    pub data: Vec<Vec<i16>>,
 }
 
 pub fn load(id: i64) -> Result<Stems, String> {
     let d = stems_dir(id);
-    let mut out: [Vec<i16>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    for s in 0..4 {
-        let b = std::fs::read(d.join(format!("{}.wav", FILES[s]))).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for f in &FILES[..count(id)] {
+        let b = std::fs::read(d.join(format!("{}.wav", f))).map_err(|e| e.to_string())?;
         if b.len() < 44 {
             return Err("damaged stem file".to_string());
         }
-        out[s] = b[44..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        out.push(b[44..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes([c[0], c[1]])).collect());
     }
     Ok(Stems { data: out })
 }
 
 /// The stems that are switched on, added together, as a WAV file in memory.
-pub fn mix_wav(st: &Stems, on: [bool; 4]) -> Vec<u8> {
+pub fn mix_wav(st: &Stems, on: On) -> Vec<u8> {
     let n = st.data.iter().map(|v| v.len()).min().unwrap_or(0);
     let mut out = wav_header((n * 2) as u32);
     out.reserve(n * 2);
     for i in 0..n {
         let mut sum: i32 = 0;
-        for s in 0..4 {
+        for s in 0..st.data.len() {
             if on[s] {
                 sum += st.data[s][i] as i32;
             }
@@ -470,6 +583,71 @@ pub fn mix_wav(st: &Stems, on: [bool; 4]) -> Vec<u8> {
         out.extend_from_slice(&(sum.clamp(-32768, 32767) as i16).to_le_bytes());
     }
     out
+}
+
+/// A real split in six parts, by hand: BACKLINE_HOME=<a test folder> BACKLINE_STEMS_SONG=<an audio file>
+/// cargo test --release --bin backline six_parts -- --ignored (downloads the 6-part model into the test folder).
+#[cfg(test)]
+mod six {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn six_parts_split_and_mix() {
+        let Some(song) = std::env::var_os("BACKLINE_STEMS_SONG") else { return };
+        assert!(std::env::var_os("BACKLINE_HOME").is_some(), "set BACKLINE_HOME to a test folder");
+        download_tool(true).expect("6-part model download");
+        let id = -99;
+        let t = std::time::Instant::now();
+        separate(std::fs::read(song).expect("the song"), id, true).expect("split in six");
+        println!("split in {:.0} s", t.elapsed().as_secs_f32());
+        assert!(have_stems(id) && count(id) == 6);
+        let st = load(id).expect("load");
+        assert_eq!(st.data.len(), 6);
+        // how loud each stem is (root mean square, 0..1)
+        for (s, d) in st.data.iter().enumerate() {
+            let rms = (d.iter().map(|x| (*x as f64 / 32768.0).powi(2)).sum::<f64>() / d.len().max(1) as f64).sqrt();
+            println!("{:7} {:.4}", NAMES[s], rms);
+        }
+        // without the guitar: the mix of the other five
+        let mut on = ALL;
+        on[4] = false;
+        let wav = mix_wav(&st, on);
+        assert!(wav.len() > 44);
+        std::fs::write(stems_dir(id).join("no guitar.wav"), wav).unwrap();
+        println!("stems in {}", stems_dir(id).display());
+    }
+
+    /// BACKLINE_HOME=<a test folder> BACKLINE_STEMS_ID=<a song split in four there> ... add_guitar_piano -- --ignored
+    #[test]
+    #[ignore]
+    fn add_guitar_piano_to_four() {
+        let Some(id) = std::env::var("BACKLINE_STEMS_ID").ok().and_then(|i| i.parse::<i64>().ok()) else { return };
+        assert!(std::env::var_os("BACKLINE_HOME").is_some(), "set BACKLINE_HOME to a test folder");
+        download_tool(true).expect("6-part model download");
+        let before = load(id).expect("the four");
+        assert_eq!(before.data.len(), 4);
+        let t = std::time::Instant::now();
+        add_guitar_piano(id).expect("guitar and piano");
+        println!("added in {:.0} s", t.elapsed().as_secs_f32());
+        let after = load(id).expect("the six");
+        assert_eq!(after.data.len(), 6);
+        // drums, bass and vocals as they were; all six still add up to the four
+        for s in [0, 1, 3] {
+            assert!(before.data[s] == after.data[s], "{} changed", NAMES[s]);
+        }
+        let n = before.data[2].len();
+        let worst = (0..n)
+            .map(|i| (before.data[2][i] as i32 - (after.data[2][i] as i32 + after.data[4][i] as i32 + after.data[5][i] as i32)).abs())
+            .max()
+            .unwrap_or(0);
+        println!("other = new other + guitar + piano, off by {} at most (of 32768)", worst);
+        assert!(worst <= 4);
+        for (s, d) in after.data.iter().enumerate() {
+            let rms = (d.iter().map(|x| (*x as f64 / 32768.0).powi(2)).sum::<f64>() / d.len().max(1) as f64).sqrt();
+            println!("{:7} {:.4}", NAMES[s], rms);
+        }
+    }
 }
 
 /// The stem tool on a real machine - run by the Mac test on GitHub (`-- --ignored smoke`).
@@ -480,8 +658,8 @@ mod smoke {
     #[test]
     #[ignore]
     fn smoke_stems_runtime_downloads_and_loads() {
-        download_tool().expect("stem tool download");
-        assert!(tool_ready(), "runtime or model missing after the download");
+        download_tool(false).expect("stem tool download");
+        assert!(tool_ready(false), "runtime or model missing after the download");
         init_runtime().expect("the runtime loads");
         println!("stems runtime loaded from {}", dll_path().display());
     }

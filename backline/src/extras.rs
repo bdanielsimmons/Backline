@@ -162,9 +162,9 @@ pub(crate) fn safe_name(s: &str) -> String {
     s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect::<String>().trim().to_string()
 }
 
-/// Which stems a saved file leaves out, for its name: "no vocals", "no vocals bass drums".
-pub(crate) fn stem_tag(on: [bool; 4]) -> String {
-    let off: Vec<String> = (0..4).rev().filter(|i| !on[*i]).map(|i| stems::NAMES[i].to_lowercase()).collect();
+/// Which stems a saved file leaves out, for its name: "no vocals", "no vocals bass drums", "no guitar".
+pub(crate) fn stem_tag(on: stems::On) -> String {
+    let off: Vec<String> = (0..6).rev().filter(|i| !on[*i]).map(|i| stems::NAMES[i].to_lowercase()).collect();
     if off.is_empty() {
         String::new()
     } else {
@@ -173,27 +173,34 @@ pub(crate) fn stem_tag(on: [bool; 4]) -> String {
 }
 
 /// EXPORT's versions, one file each: the name on its button, the tag in the file's name, and the stems in it (drums,
-/// bass, other, vocals). None: as you hear it (the stems you have on, or the song itself); all four: the song itself.
-pub(crate) const EXPORT_AS: [(&str, &str, Option<[bool; 4]>); 7] = [
+/// bass, other, vocals, guitar, piano). None: as you hear it (the stems you have on, or the song itself); all on: the
+/// song itself. The last three (EXPORT_SIX on) only for a song split in six.
+pub(crate) const EXPORT_AS: [(&str, &str, Option<stems::On>); 10] = [
     ("AS YOU HEAR IT", "", None),
-    ("FULL", "full", Some([true; 4])),
-    ("NO VOCALS", "no vocals", Some([true, true, true, false])),
-    ("DRUMS", "drums", Some([true, false, false, false])),
-    ("BASS", "bass", Some([false, true, false, false])),
-    ("OTHER", "other", Some([false, false, true, false])),
-    ("VOCALS", "vocals", Some([false, false, false, true])),
+    ("FULL", "full", Some(stems::ALL)),
+    ("NO VOCALS", "no vocals", Some([true, true, true, false, true, true])),
+    ("DRUMS", "drums", Some([true, false, false, false, false, false])),
+    ("BASS", "bass", Some([false, true, false, false, false, false])),
+    ("OTHER", "other", Some([false, false, true, false, false, false])),
+    ("VOCALS", "vocals", Some([false, false, false, true, false, false])),
+    ("NO GUITAR", "no guitar", Some([true, true, true, true, false, true])),
+    ("GUITAR", "guitar", Some([false, false, false, false, true, false])),
+    ("PIANO", "piano", Some([false, false, false, false, false, true])),
 ];
+/// Where EXPORT_AS's versions for a song split in six start.
+pub(crate) const EXPORT_SIX: usize = 7;
 
-/// The file EXPORT makes for version `pick`: its name tag and the stems in it (None: the song itself). None when the
-/// version needs stems the song doesn't have.
-pub(crate) fn export_job(pick: usize, on: [bool; 4], split: bool) -> Option<(String, Option<[bool; 4]>)> {
-    let (_, tag, stems) = EXPORT_AS.get(pick).copied().unwrap_or(EXPORT_AS[0]);
-    match stems {
+/// The file EXPORT makes for version `pick` of a song split into `parts` stems (0: not split): its name tag and the
+/// stems in it (None: the song itself). None when the version needs stems the song doesn't have.
+pub(crate) fn export_job(pick: usize, on: stems::On, parts: usize) -> Option<(String, Option<stems::On>)> {
+    let (_, tag, want) = EXPORT_AS.get(pick).copied().unwrap_or(EXPORT_AS[0]);
+    let on = stems::fit(on, parts);
+    match want {
         // as you hear it: the stems that are on, when some are off; else the song itself
-        None if split && on.iter().any(|x| !x) => Some((stem_tag(on), Some(on))),
+        None if parts > 0 && on.iter().any(|x| !x) => Some((stem_tag(on), Some(on))),
         None => Some((String::new(), None)),
-        Some(_) if !split => None,
-        Some(s) if s == [true; 4] => Some((tag.to_string(), None)),
+        Some(_) if parts == 0 || (pick >= EXPORT_SIX && parts < 6) => None,
+        Some(s) if s == stems::ALL => Some((tag.to_string(), None)),
         Some(s) => Some((tag.to_string(), Some(s))),
     }
 }
@@ -205,13 +212,13 @@ pub(crate) struct ExportPlan {
     pub a: f32,
     pub b: f32,
     pub name: String,
-    pub stems: Option<[bool; 4]>,
+    pub stems: Option<stems::On>,
 }
 
 /// Make the files: the stems asked for (or the song itself, fetched if it isn't on this computer), from `a` to `b`
 /// (all of it when b is 0), the player's effects over them and a short fade at each end. Gives where they went.
 fn write_exports(
-    jobs: &[(PathBuf, Option<[bool; 4]>)],
+    jobs: &[(PathBuf, Option<stems::On>)],
     id: i64,
     a: f32,
     b: f32,
@@ -240,22 +247,27 @@ impl App {
         }
     }
 
-    /// Whether EXPORT's versions without some stems can be had: the playing song is split.
-    pub(crate) fn export_split(&self) -> bool {
-        self.cur_track().is_some_and(|t| stems::have_stems(t.id))
+    /// How many stems the playing song is split into (0: not split).
+    pub(crate) fn export_parts(&self) -> usize {
+        self.cur_track().filter(|t| stems::have_stems(t.id)).map_or(0, |t| stems::count(t.id))
     }
 
     /// What EXPORT would save now (the current loop or the whole song, in the version picked), or why it can't.
     pub(crate) fn export_plan(&self) -> Result<ExportPlan, &'static str> {
         let t = self.cur_track().filter(|t| !self.is_demo(t.id)).ok_or("PLAY ONE OF YOUR SONGS FIRST")?;
         let lp = self.export_loop().filter(|_| !self.export_whole);
-        let split = stems::have_stems(t.id);
-        // (a song not split has only "as you hear it")
-        let pick = if split { self.export_pick.min(EXPORT_AS.len() - 1) } else { 0 };
-        if split && EXPORT_AS[pick].2.is_none() && !self.stem_on.iter().any(|on| *on) {
+        let parts = self.export_parts();
+        // (a song not split has only "as you hear it"; one split in four not the versions with guitar or piano)
+        let pick = match parts {
+            0 => 0,
+            6 => self.export_pick.min(EXPORT_AS.len() - 1),
+            _ if self.export_pick >= EXPORT_SIX => 0,
+            _ => self.export_pick,
+        };
+        if parts > 0 && EXPORT_AS[pick].2.is_none() && !self.stem_on[..parts].iter().any(|on| *on) {
             return Err("ALL STEMS ARE OFF");
         }
-        let (tag, stems) = export_job(pick, self.stem_on, split).ok_or("SPLIT THIS SONG FIRST")?;
+        let (tag, stems) = export_job(pick, self.stem_on, parts).ok_or("SPLIT THIS SONG FIRST")?;
         // the loop's name when it is a saved one
         let what = match lp {
             Some((a, b)) => self
@@ -1400,7 +1412,7 @@ impl App {
         if self.wave.0 != t.id {
             self.speed = 100;
         }
-        self.stem_on = [true; 4];
+        self.stem_on = stems::ALL;
         // a new song shows whole
         self.wv_zoom = 1.0;
         self.wv_start = 0.0;
@@ -1979,7 +1991,7 @@ impl App {
     }
 
     /// Play the mix of the stems that are switched on, from the same spot.
-    pub(crate) fn apply_mix(&mut self, on: [bool; 4]) {
+    pub(crate) fn apply_mix(&mut self, on: stems::On) {
         let Some(t) = self.cur_track() else { return };
         if self.stopped || self.buffering {
             self.set_note("PLAY THE TRACK FIRST");
@@ -1989,9 +2001,10 @@ impl App {
             self.set_note("SPLIT THIS TRACK FIRST");
             return;
         }
-        // the four stems are read, mixed and let go: only the mix being played stays in memory
+        // the stems are read, mixed and let go: only the mix being played stays in memory
         match stems::load(t.id) {
             Ok(s) => {
+                let on = stems::fit(on, s.data.len());
                 let bytes = stems::mix_wav(&s, on);
                 drop(s);
                 self.player.send(Cmd::Swap(bytes, self.pos(), self.paused));
@@ -2276,26 +2289,42 @@ mod tests {
 
     #[test]
     fn export_makes_the_version_picked() {
-        let job = |pick, on, split| export_job(pick, on, split);
+        let job = |pick, on, parts| export_job(pick, on, parts);
         // as you hear it: the song itself, or the stems that are on
-        assert_eq!(job(0, [true; 4], true), Some((String::new(), None)));
-        assert_eq!(job(0, [false, true, true, true], false), Some((String::new(), None)));
+        assert_eq!(job(0, stems::ALL, 4), Some((String::new(), None)));
+        assert_eq!(job(0, [false, true, true, true, true, true], 0), Some((String::new(), None)));
         assert_eq!(
-            job(0, [false, true, true, false], true),
-            Some(("no vocals drums".to_string(), Some([false, true, true, false])))
+            job(0, [false, true, true, false, true, true], 4),
+            Some(("no vocals drums".to_string(), Some([false, true, true, false, true, true])))
+        );
+        // (a song in four: the two it hasn't got count as on)
+        assert_eq!(
+            job(0, [false, true, true, true, false, false], 4),
+            Some(("no drums".to_string(), Some([false, true, true, true, true, true])))
         );
         // full is the song itself; no vocals leaves the vocals out
-        assert_eq!(job(1, [false; 4], true), Some(("full".to_string(), None)));
-        assert_eq!(job(2, [true; 4], true), Some(("no vocals".to_string(), Some([true, true, true, false]))));
+        assert_eq!(job(1, [false; 6], 4), Some(("full".to_string(), None)));
+        assert_eq!(job(2, stems::ALL, 4), Some(("no vocals".to_string(), Some([true, true, true, false, true, true]))));
         // each stem on its own
         for (i, name) in ["drums", "bass", "other", "vocals"].iter().enumerate() {
-            let (tag, on) = job(3 + i, [true; 4], true).unwrap();
+            let (tag, on) = job(3 + i, stems::ALL, 4).unwrap();
             assert_eq!(&tag, name);
             assert!(on.unwrap().iter().enumerate().all(|(k, x)| *x == (k == i)));
         }
+        // a song in six: without the guitar, the guitar, the piano; as you hear it with the guitar off
+        assert_eq!(job(7, stems::ALL, 6), Some(("no guitar".to_string(), Some([true, true, true, true, false, true]))));
+        assert_eq!(job(8, stems::ALL, 6).unwrap().0, "guitar");
+        assert_eq!(job(9, stems::ALL, 6).unwrap().0, "piano");
+        assert_eq!(
+            job(0, [true, true, true, true, false, true], 6),
+            Some(("no guitar".to_string(), Some([true, true, true, true, false, true])))
+        );
+        // ...which a song in four hasn't got
+        assert_eq!(job(7, stems::ALL, 4), None);
+        assert_eq!(job(8, stems::ALL, 4), None);
         // a song not split has only "as you hear it"
-        assert_eq!(job(2, [true; 4], false), None);
-        assert_eq!(job(1, [true; 4], false), None);
+        assert_eq!(job(2, stems::ALL, 0), None);
+        assert_eq!(job(1, stems::ALL, 0), None);
     }
 
     #[test]

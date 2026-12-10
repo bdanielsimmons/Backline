@@ -1000,13 +1000,13 @@ pub fn decode_span(bytes: Vec<u8>, a: f32, b: f32) -> Result<(Vec<i16>, u16, u32
 }
 
 /// The stems that are on, mixed, from `a` to `b` seconds (to the end with `b` at 0): stereo at 44.1 kHz.
-pub fn mix_stems_span(data: &[Vec<i16>; 4], on: [bool; 4], a: f32, b: f32) -> Vec<i16> {
+pub fn mix_stems_span(data: &[Vec<i16>], on: crate::stems::On, a: f32, b: f32) -> Vec<i16> {
     let len = data.iter().map(|d| d.len()).max().unwrap_or(0);
     let s0 = ((a.max(0.0) * 44100.0) as usize * 2).min(len);
     let s1 = if b > a { ((b * 44100.0) as usize * 2).min(len) } else { len };
     (s0..s1.max(s0))
         .map(|i| {
-            let v: i32 = (0..4).filter(|k| on[*k]).map(|k| data[k].get(i).copied().unwrap_or(0) as i32).sum();
+            let v: i32 = (0..data.len()).filter(|k| on[*k]).map(|k| data[k].get(i).copied().unwrap_or(0) as i32).sum();
             v.within(i16::MIN as i32, i16::MAX as i32) as i16
         })
         .collect()

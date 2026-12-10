@@ -143,6 +143,7 @@ impl App {
             None => app.dirty = true,
         }
         app.wv_notes = practice_tools() && st["wv_notes"].as_bool().unwrap_or(false);
+        app.stem_six = st["stem_six"].as_bool().unwrap_or(false);
         if let Some(v) = st["export_pick"].as_u64() {
             app.export_pick = (v as usize).min(crate::extras::EXPORT_AS.len() - 1);
         }
@@ -486,6 +487,7 @@ impl App {
             "mine_off": self.mine_off,
             "mark_col": self.mark_col,
             "export_pick": self.export_pick,
+            "stem_six": self.stem_six,
             "export_dir": self.export_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
             "songs_dir": crate::cache::chosen().map(|d| d.display().to_string()).unwrap_or_default(),
             "wv_notes": self.wv_notes,

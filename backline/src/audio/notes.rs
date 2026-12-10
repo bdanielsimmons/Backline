@@ -29,14 +29,14 @@ pub fn from_bytes(bytes: Vec<u8>) -> Option<NoteMap> {
 }
 
 /// From the stems switched on (stereo, 44.1 kHz), mixed to one and taken down 4:1.
-pub fn from_stems(st: &crate::stems::Stems, on: [bool; 4]) -> NoteMap {
+pub fn from_stems(st: &crate::stems::Stems, on: crate::stems::On) -> NoteMap {
     let n = st.data.iter().map(|d| d.len()).max().unwrap_or(0) / 2;
     let mut x = Vec::with_capacity(n / 4 + 1);
     let (mut acc, mut k) = (0f32, 0);
     for i in 0..n {
-        for s in 0..4 {
+        for (s, d) in st.data.iter().enumerate() {
             if on[s] {
-                if let Some(p) = st.data[s].get(2 * i..2 * i + 2) {
+                if let Some(p) = d.get(2 * i..2 * i + 2) {
                     acc += p[0] as f32 + p[1] as f32;
                 }
             }

@@ -2315,7 +2315,8 @@ impl App {
                     return;
                 }
                 self.stem_busy = 1;
-                self.bg(move |_| Msg::StemTool(stems::download_tool()));
+                let six = self.stem_six;
+                self.bg(move |_| Msg::StemTool(stems::download_tool(six)));
             }
             Action::StemSplit => {
                 if self.stem_busy != 0 {
@@ -2331,47 +2332,64 @@ impl App {
                 // the stored copy, or (not stored: storing tracks is off, or it never finished) the track fetched
                 // again for the split
                 let src = self.srcmap.get(&t.id).cloned();
-                let (lossless, api) = (self.prefer_lossless, self.api.clone());
+                let (lossless, api, six) = (self.prefer_lossless, self.api.clone(), self.stem_six);
                 self.bg(move |_| {
-                    api::log(&format!("stems: split {} asked for", id));
+                    api::log(&format!("stems: split {} asked for ({} parts)", id, if six { 6 } else { 4 }));
                     let r = crate::fetch_audio(&api, id, lossless, false, src).and_then(|b| {
                         api::log(&format!("stems: {} bytes of audio, splitting", b.len()));
-                        stems::separate(b, id)
+                        stems::separate(b, id, six)
                     });
                     api::log(&format!("stems: {} -> {:?}", id, r));
                     Msg::Stems(id, r)
                 });
             }
+            Action::StemAddSix => {
+                if self.stem_busy != 0 {
+                    return;
+                }
+                let Some(id) = self.cur_track().map(|t| t.id) else { return };
+                self.stem_busy = 2;
+                self.set_note("TAKING GUITAR AND PIANO OUT OF OTHER. KEEP PRACTICING, IT TAKES A FEW MINUTES");
+                self.bg(move |_| {
+                    let r = stems::add_guitar_piano(id);
+                    api::log(&format!("stems: guitar and piano for {} -> {:?}", id, r));
+                    Msg::Stems(id, r)
+                });
+            }
             Action::StemCancel => stems::CANCEL.store(true, std::sync::atomic::Ordering::Relaxed),
             Action::StemToggle(i) => {
-                if i < 4 {
+                if self.cur_track().is_some_and(|t| i < stems::count(t.id)) {
                     let mut on = self.stem_on;
                     on[i] = !on[i];
                     self.apply_mix(on);
                 }
             }
             Action::StemSolo(i) => {
-                if i < 4 {
-                    let mut on = [false; 4];
+                if self.cur_track().is_some_and(|t| i < stems::count(t.id)) {
+                    let mut on = [false; 6];
                     on[i] = true;
                     self.apply_mix(on);
                 }
             }
-            Action::StemAll => self.apply_mix([true; 4]),
+            Action::StemAll => self.apply_mix(stems::ALL),
+            Action::StemParts(six) => {
+                self.stem_six = six;
+                self.dirty = true;
+            }
             Action::StemClear => {
                 let _ = std::fs::remove_dir_all(api::config_dir().join("stems"));
                 stems::forget_split();
-                self.stem_on = [true; 4];
+                self.stem_on = stems::ALL;
                 self.set_note("ALL STEMS DELETED");
             }
             Action::StemDelete(id) => {
                 // back to the whole song first if a mix of stems is playing
-                if self.cur_track().is_some_and(|t| t.id == id) && self.stem_on != [true; 4] {
-                    self.apply_mix([true; 4]);
+                if self.cur_track().is_some_and(|t| t.id == id) && self.stem_on != stems::ALL {
+                    self.apply_mix(stems::ALL);
                 }
                 let _ = std::fs::remove_dir_all(stems::stems_dir(id));
                 stems::forget_split();
-                self.stem_on = [true; 4];
+                self.stem_on = stems::ALL;
                 self.set_note("THIS SONG'S STEMS DELETED");
             }
             Action::StemOpen(id) => stems::open_folder(id),

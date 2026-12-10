@@ -716,17 +716,28 @@ impl App {
                     self.export_whole = true;
                 }
             });
-            // AS: one version (a song not split has only "as you hear it")
-            let split = self.export_split();
-            let pick = if split { self.export_pick } else { 0 };
+            // AS: one version (a song not split has only "as you hear it"; the guitar and piano ones need a song split
+            // in six)
+            let parts = self.export_parts();
+            let split = parts > 0;
+            let six_at = crate::extras::EXPORT_SIX;
+            let pick = match parts {
+                0 => 0,
+                6 => self.export_pick,
+                _ if self.export_pick >= six_at => 0,
+                _ => self.export_pick,
+            };
             let tips = [
                 "Current speed, pitch, EQ and stems",
                 "Full mix",
                 "Without vocals",
                 "Drums only",
                 "Bass only",
-                "Guitars, keys, horns (no vocals, bass or drums)",
+                if parts == 6 { "Everything else: horns, organ, synths (no vocals, bass, drums, guitar or piano)" } else { "Guitars, keys, horns (no vocals, bass or drums)" },
                 "Vocals only",
+                "Without guitar",
+                "Guitar only",
+                "Piano only",
             ];
             let mut choose = |ui: &mut egui::Ui, i: usize| {
                 if retro_btn_w(ui, crate::extras::EXPORT_AS[i].0, 0.0, pick == i).tip(tips[i]).clicked() && split {
@@ -742,8 +753,14 @@ impl App {
             if split {
                 ui.horizontal_wrapped(|ui| {
                     label(ui, "", col);
-                    (3..crate::extras::EXPORT_AS.len()).for_each(|i| choose(ui, i));
+                    (3..six_at).for_each(|i| choose(ui, i));
                 });
+                if parts == 6 {
+                    ui.horizontal_wrapped(|ui| {
+                        label(ui, "", col);
+                        (six_at..crate::extras::EXPORT_AS.len()).for_each(|i| choose(ui, i));
+                    });
+                }
             } else {
                 dim_line(ui, "Split this song in Stems to save it without vocals, or one stem at a time.", 1.0, pal().dim);
             }
