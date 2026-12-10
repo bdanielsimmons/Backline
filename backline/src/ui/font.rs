@@ -609,7 +609,7 @@ fn draw_dots(p: &egui::Painter, anchor: Pos2, h: Align, text: &str, px: f32, col
 // ------------------------------------------------------------------ drawn symbols
 // The chord symbols no font draws well (a triangle for major 7, a small circle for diminished) are drawn as shapes,
 // sized to the capitals of whatever font is on.
-const DRAWN: [char; 4] = ['\u{0394}', '\u{00b0}', '\u{266D}', '\u{266F}'];
+const DRAWN: [char; 6] = ['\u{0394}', '\u{00b0}', '\u{266D}', '\u{266F}', '\u{2191}', '\u{2193}'];
 
 /// Text cut into runs of plain text (Ok) and drawn symbols (Err).
 fn drawn_split(text: &str) -> Vec<Result<&str, char>> {
@@ -647,6 +647,8 @@ fn drawn_w(c: char, px: f32) -> f32 {
         h * 0.62
     } else if c == '\u{266F}' {
         h * 0.86
+    } else if c == '\u{2191}' || c == '\u{2193}' {
+        h * 0.8
     } else {
         h * 1.05 + h * 0.2
     }
@@ -702,6 +704,17 @@ fn ptext_drawn(p: &egui::Painter, anchor: Pos2, h: Align, text: &str, px: f32, c
                     p.line_segment([Pos2::new(x + ch * 0.1, anchor.y + ch * (dy + 0.06)), Pos2::new(x + ch * 0.74, anchor.y + ch * (dy - 0.06))], bar);
                 }
                 x += drawn_w('\u{266F}', px);
+            }
+            Err(c @ ('\u{2191}' | '\u{2193}')) => {
+                // an arrow up or down: a stem the height of the capitals, its head at the end it points to
+                let s = egui::Stroke::new(line, color);
+                let cx = x + ch * 0.4;
+                let (top, bot) = (anchor.y - ch * 0.5, anchor.y + ch * 0.5);
+                p.line_segment([Pos2::new(cx, top), Pos2::new(cx, bot)], s);
+                let (tip, back) = if c == '\u{2191}' { (top, top + ch * 0.32) } else { (bot, bot - ch * 0.32) };
+                p.line_segment([Pos2::new(cx - ch * 0.28, back), Pos2::new(cx, tip)], s);
+                p.line_segment([Pos2::new(cx + ch * 0.28, back), Pos2::new(cx, tip)], s);
+                x += drawn_w(c, px);
             }
             Err(c) => {
                 // an upright triangle, as tall as the capitals

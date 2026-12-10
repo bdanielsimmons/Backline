@@ -1101,6 +1101,11 @@ pub(crate) fn dropdown_at(
     dropdown_list(ui, id, title, items, sel, min_w, fixed, &[], &[], None)
 }
 
+/// A titled dropdown whose face reads `face` rather than the choice (a long list's choices, a short face).
+pub(crate) fn dropdown_face(ui: &mut egui::Ui, id: &str, title: &str, items: &[&str], sel: usize, face: &str) -> Option<usize> {
+    dropdown_list(ui, id, title, items, sel, 0.0, false, &[], &[], Some(face))
+}
+
 /// `menu_list` at a set width `w`: a face too long for it is cut short with ...
 pub(crate) fn menu_list_w(
     ui: &mut egui::Ui,
@@ -1230,6 +1235,8 @@ fn dropdown_list(
         text_w(&text, 2.0) + 38.0
     };
     let w = if fixed { min_w } else { natural.max(min_w) };
+    // (never wider than its whole row: a long choice is cut short below instead of pushing the page wider)
+    let w = w.min(ui.max_rect().width().max(120.0));
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::click());
     let key = egui::Id::new(("dd", id));
     let open = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false);

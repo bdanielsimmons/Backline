@@ -645,6 +645,8 @@ pub struct Store {
     pub ear_atonal: EarAtonal,
     /// EAR > NOTES ON THE NECK: each spot's record, the strings with every fret in, your choices, the sessions
     pub neck: NeckStats,
+    /// EAR > ESPERANTO: its students, each with their own choices and records, and the one practicing
+    pub esp: EspStore,
     /// PROGRESSION LAB: the progressions you kept, and the one on the bench
     pub lab: Vec<LabProg>,
     pub lab_bench: LabProg,
@@ -799,6 +801,230 @@ pub struct NeckStats {
     pub sessions: Vec<(i64, u32, u32, f32)>,
     /// the landmarks already shown before being asked ("string:fret")
     pub taught: Vec<String>,
+}
+
+/// EAR > ESPERANTO's students (a first one made when it opens) and which one is practicing.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct EspStore {
+    pub students: Vec<EspStudent>,
+    pub cur: usize,
+}
+
+/// A student: a name, when they were added (seconds since 1970), and everything of theirs.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct EspStudent {
+    pub id: String,
+    pub name: String,
+    pub created: i64,
+    pub s: EspState,
+}
+
+/// A student's EAR TRAINER: their choices (each an index of its menu) and their record; with their HARMONY DRONE and
+/// SING A PITCH.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct EspState {
+    /// NAME IT, SING IT, SING BACK; what's sung back (a note, an interval, a triad, a 7th chord)
+    pub mode: u8,
+    pub echo: u8,
+    /// INTERVALS, CHORDS, SCALES
+    pub kind: u8,
+    /// the root: in a fixed key (and which), or a new one each time
+    pub fixed: bool,
+    pub key: u8,
+    /// the scale and chord sets in play
+    pub sgroups: [bool; 6],
+    pub groups: [bool; 5],
+    /// notes a question: 2 to 6 (0 to 4), or mixed (5)
+    pub notes: u8,
+    /// together, fast or slow arpeggio; the root in the sound, first, or first then left out; up, down or mixed
+    pub style: u8,
+    pub root_ref: u8,
+    pub dir: u8,
+    /// piano, guitar, sine
+    pub sound: u8,
+    /// the answer on the keyboard, the staff, the tab
+    pub views: [bool; 3],
+    /// intervals, scale degrees, letters, solfege
+    pub labels: u8,
+    /// how close counts (1 very easy to 5 pro), how loud you sing (soft, medium, loud), no chimes
+    pub sens: u8,
+    pub gate: u8,
+    pub quiet: bool,
+    /// the mic box's switches
+    pub preview: bool,
+    pub trace: bool,
+    pub hint: bool,
+    pub tuner: bool,
+    /// the level picked in each list (scales and chords, intervals, intervals in a fixed key), from 0
+    pub level: u8,
+    pub ilevel: u8,
+    pub flevel: u8,
+    /// answered, right, right in a row; the last 20 answers (1 right) and seconds each took
+    pub total: u32,
+    pub correct: u32,
+    pub streak: u32,
+    pub last20: Vec<u8>,
+    pub rts: Vec<f32>,
+    /// each day's (right, answered), all three parts together; when they last answered (seconds since 1970)
+    pub days: BTreeMap<String, (u32, u32)>,
+    pub last_at: i64,
+    /// each level's last 20 answers (by "kind:m or f<key>:level", levels from 1)
+    pub ranks: HashMap<String, Vec<u8>>,
+    /// (right, asked) for each interval (by half steps, below the root negative), chord and scale
+    pub per: HashMap<String, (u32, u32)>,
+    pub per_chord: HashMap<String, (u32, u32)>,
+    pub per_scale: HashMap<String, (u32, u32)>,
+    pub drone: EspDrone,
+    pub pitch: EspPitch,
+}
+
+impl Default for EspState {
+    fn default() -> Self {
+        EspState {
+            mode: 0,
+            echo: 1,
+            kind: 0,
+            fixed: false,
+            key: 0,
+            sgroups: [true, false, false, false, false, false],
+            groups: [true, true, false, false, false],
+            notes: 0,
+            style: 0,
+            root_ref: 0,
+            dir: 0,
+            sound: 0,
+            views: [true, false, false],
+            labels: 0,
+            sens: 3,
+            gate: 1,
+            quiet: false,
+            preview: false,
+            trace: true,
+            hint: true,
+            tuner: true,
+            level: 0,
+            ilevel: 0,
+            flevel: 0,
+            total: 0,
+            correct: 0,
+            streak: 0,
+            last20: Vec::new(),
+            rts: Vec::new(),
+            days: BTreeMap::new(),
+            last_at: 0,
+            ranks: HashMap::new(),
+            per: HashMap::new(),
+            per_chord: HashMap::new(),
+            per_scale: HashMap::new(),
+            drone: EspDrone::default(),
+            pitch: EspPitch::default(),
+        }
+    }
+}
+
+/// HARMONY DRONE: the choices (each an index of its menu) and the record.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct EspDrone {
+    /// level 1 to 10 (0 to 9), or your own sets (10) and which
+    pub level: u8,
+    pub groups: [bool; 6],
+    /// close, spread, mixed, guitar shape; how far it spreads; inversions too; where on the neck
+    pub voicing: u8,
+    pub range: u8,
+    pub inv: bool,
+    pub gpos: u8,
+    pub fixed: bool,
+    pub key: u8,
+    /// pad, organ, strings, piano; how long it rings (until stopped, 8 s, 4 s); a low root under it
+    pub sound: u8,
+    pub ring: u8,
+    pub pedal: bool,
+    /// the answer as the voicing, a guitar chord, an arpeggio, piano hands
+    pub views: [bool; 4],
+    /// the ones you miss come up more
+    pub adapt: bool,
+    pub total: u32,
+    pub correct: u32,
+    pub streak: u32,
+    pub best: u32,
+    pub last20: Vec<u8>,
+    /// each harmony's right, asked, and last 10 answers
+    pub per: HashMap<String, (u32, u32, Vec<u8>)>,
+}
+
+impl Default for EspDrone {
+    fn default() -> Self {
+        EspDrone {
+            level: 0,
+            groups: [true, false, false, true, false, false],
+            voicing: 0,
+            range: 0,
+            inv: false,
+            gpos: 0,
+            fixed: false,
+            key: 0,
+            sound: 0,
+            ring: 0,
+            pedal: false,
+            views: [true; 4],
+            adapt: true,
+            total: 0,
+            correct: 0,
+            streak: 0,
+            best: 0,
+            last20: Vec::new(),
+            per: HashMap::new(),
+        }
+    }
+}
+
+/// SING A PITCH: the choices and the record.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct EspPitch {
+    /// your voice: low, tenor, alto, high
+    pub range: u8,
+    /// all twelve notes (else the natural ones); any octave counts
+    pub all12: bool,
+    pub any_oct: bool,
+    /// hold it for half a second, one, two (0 to 2)
+    pub hold: u8,
+    /// the note isn't played first; wait after a match (else the next comes right away)
+    pub silent: bool,
+    pub wait: bool,
+    pub total: u32,
+    pub correct: u32,
+    pub streak: u32,
+    pub best: u32,
+    pub last20: Vec<u8>,
+    /// seconds each match took (the last 20)
+    pub times: Vec<f32>,
+    /// each note's (matched, asked), by its name ("F#3")
+    pub per: HashMap<String, (u32, u32)>,
+}
+
+impl Default for EspPitch {
+    fn default() -> Self {
+        EspPitch {
+            range: 1,
+            all12: false,
+            any_oct: false,
+            hold: 1,
+            silent: false,
+            wait: false,
+            total: 0,
+            correct: 0,
+            streak: 0,
+            best: 0,
+            last20: Vec::new(),
+            times: Vec::new(),
+            per: HashMap::new(),
+        }
+    }
 }
 
 /// One spot on the neck: asked, right, the seconds a right answer takes (smoothed, the recent ones counting most), and

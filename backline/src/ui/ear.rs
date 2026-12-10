@@ -30,7 +30,7 @@ pub(crate) struct Drill {
     pub about: &'static str,
 }
 
-pub(crate) const DRILLS: [Drill; 14] = [
+pub(crate) const DRILLS: [Drill; 17] = [
     Drill {
         name: "CHORD QUALITIES",
         key: "quality",
@@ -102,6 +102,22 @@ pub(crate) const DRILLS: [Drill; 14] = [
         name: "NOTES ON THE NECK",
         key: "neck",
         about: "A note lights on the neck: name it out loud, fast. Landmarks (frets 0, 3, 5, 7, 10, 12) first, then the rest; slow ones come up more.",
+    },
+    // esperanto (each runs on its own, see esperanto.rs)
+    Drill {
+        name: "EAR TRAINER",
+        key: "esp-trainer",
+        about: "Notes stacked over a root, a chord or the start of a scale: name them, sing them from the root (the mic checks every note), or sing them back. Each level earns a rank.",
+    },
+    Drill {
+        name: "HARMONY DRONE",
+        key: "esp-drone",
+        about: "A harmony rings like a drone. Name it (and its inversion), then see it on the staff, the neck, as an arpeggio and in piano hands.",
+    },
+    Drill {
+        name: "SING A PITCH",
+        key: "esp-pitch",
+        about: "A note shows: sing it and hold it. The tuner shows you the way.",
     },
 ];
 
@@ -1871,6 +1887,9 @@ fn tone_col(t: i32) -> Color32 {
 
 /// Each drill's colour, a dot beside the drill menu.
 fn drill_col(d: usize) -> Color32 {
+    if d > NECK {
+        return crate::esp_draw::root_col();
+    }
     if d == NECK {
         return tone_col(7);
     }
@@ -1988,6 +2007,12 @@ impl App {
     /// one sung and marked right).
     pub(crate) fn ear_demo(&mut self, drill: usize) {
         self.ear = Ear { drill: drill.min(DRILLS.len() - 1), ..Default::default() };
+        if self.ear.drill > NECK {
+            if let Ok(how) = std::env::var("BACKLINE_ESP") {
+                self.esp_demo(&how);
+            }
+            return;
+        }
         if self.ear.drill == NECK {
             if let Ok(how) = std::env::var("BACKLINE_NN") {
                 self.nn_demo(&how);
@@ -2298,7 +2323,7 @@ impl App {
             ui.painter().circle_filled(r.center(), 5.0, drill_col(drill));
             // the menu in two groups, each drill with its colour
             let dots: Vec<Color32> = (0..DRILLS.len()).map(drill_col).collect();
-            let heads = [(0, "TONAL"), (ATONAL, "ATONAL"), (NECK, "NECK")];
+            let heads = [(0, "TONAL"), (ATONAL, "ATONAL"), (NECK, "NECK"), (NECK + 1, "ESPERANTO")];
             if let Some(i) = crate::dropdown_grouped(ui, "ear_drill", "DRILL", &names, drill, &heads, &dots) {
                 if i != drill {
                     self.ear = Ear { drill: i, dir: self.ear.dir, ..Default::default() };
@@ -2322,6 +2347,10 @@ impl App {
                 self.nn_options(ui);
                 return;
             }
+            if drill > NECK {
+                self.esp_options(ui, drill - NECK - 1);
+                return;
+            }
             if drill >= ATONAL {
                 self.ear_atonal_options(ui, acts, drill);
             }
@@ -2331,6 +2360,11 @@ impl App {
             }
         });
         para(ui, DRILLS[drill].about, pal().ink2);
+        if drill > NECK {
+            self.esp_view(ui, drill - NECK - 1);
+            ui.add_space(16.0);
+            return;
+        }
         if drill == NECK {
             self.nn_view(ui, acts, false);
             ui.add_space(16.0);

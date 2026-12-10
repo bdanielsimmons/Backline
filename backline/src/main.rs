@@ -33,6 +33,10 @@ mod player;
 mod record;
 #[path = "audio/stems.rs"]
 mod stems;
+#[path = "audio/pitch.rs"]
+mod pitch;
+#[path = "audio/esp_sound.rs"]
+mod esp_sound;
 #[path = "audio/tour_song.rs"]
 mod tour_song;
 #[path = "audio/tuning.rs"]
@@ -127,6 +131,12 @@ mod new_playlist;
 mod ear;
 #[path = "ui/neck_notes.rs"]
 mod neck_notes;
+#[path = "ui/esp_core.rs"]
+mod esp_core;
+#[path = "ui/esp_draw.rs"]
+mod esp_draw;
+#[path = "ui/esperanto.rs"]
+mod esperanto;
 #[path = "ui/font.rs"]
 mod font;
 #[path = "data/gp.rs"]
@@ -1831,6 +1841,8 @@ app_state! {
     /// EAR > NOTES ON THE NECK as it runs; and whether My Plan's block on now has it in it
     nn: neck_notes::NeckDrill,
     nn_inline: bool,
+    /// EAR > ESPERANTO's three drills as they run (the question, the mic, the drone...)
+    esp: esperanto::Esp,
     /// LINES > ATONAL: your lines (from the private file) or generated ones, the note being fixed, the generator's
     /// choices
     at: atonal::AtState,
@@ -3539,7 +3551,7 @@ impl eframe::App for App {
                         continue;
                     }
                     // the chord book's walk: its arrow keys walk it; NOTES ON THE NECK: the letters are its answers
-                    if self.cb_owns(cmd) || self.nn_owns(cmd) {
+                    if self.cb_owns(cmd) || self.nn_owns(cmd) || self.esp_owns(cmd) {
                         continue;
                     }
                     self.run_cmd(cmd, &mut acts);
@@ -3556,6 +3568,8 @@ impl eframe::App for App {
             if !panel && ctx.input(|i| i.key_pressed(egui::Key::F11)) {
                 acts.push(Action::ToggleFullscreen);
             }
+            // (off EAR > ESPERANTO: its mic lets go, its drone fades)
+            self.esp_watch();
             // the mouse's side buttons: back closes the album view, otherwise both walk the page history
             let (m_back, m_fwd) = ctx.input(|i| {
                 (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2))

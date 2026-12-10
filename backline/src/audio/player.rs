@@ -63,6 +63,13 @@ pub enum Cmd {
     Once(Vec<i16>, f32),
     /// stop every Once sound still playing
     StopOnce,
+    /// a sound made as it plays, on its own sink, until it ends by itself (EAR > ESPERANTO's drone fades out when
+    /// told to); StopOnce leaves it ringing
+    #[allow(dead_code)]
+    Drone(Box<dyn rodio::Source<Item = f32> + Send>, f32),
+    /// cut every Drone sound off now
+    #[allow(dead_code)]
+    StopDrone,
     /// short three-note chime (focus timer, only when you switch it on; My Plan's blocks), at its own volume (0 to 1)
     Chime(f32),
     Stop,
@@ -1451,6 +1458,7 @@ impl Player {
             let mut metro_vol = 0.8f32;
             let mut slots: [Option<(Sink, f32)>; 2] = [None, None];
             let mut once: Vec<Sink> = Vec::new();
+            let mut drones: Vec<Sink> = Vec::new();
             let mut user_paused = false;
             let mut last_wraps = 0u32;
             let mut song_no = 0u64;
@@ -1702,6 +1710,19 @@ impl Player {
                     }
                     Ok(Cmd::StopOnce) => {
                         for s in once.drain(..) {
+                            s.stop();
+                        }
+                    }
+                    Ok(Cmd::Drone(src, gain)) => {
+                        drones.retain(|s| !s.empty());
+                        if let Ok(c) = Sink::try_new(&handle) {
+                            c.set_volume(out((vol * gain).clamp(0.2, 1.0)));
+                            c.append(src);
+                            drones.push(c);
+                        }
+                    }
+                    Ok(Cmd::StopDrone) => {
+                        for s in drones.drain(..) {
                             s.stop();
                         }
                     }
