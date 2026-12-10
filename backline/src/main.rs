@@ -828,8 +828,6 @@ enum Action {
     StemToggle(usize),
     StemSolo(usize),
     StemAll,
-    /// Split new songs in six parts (with guitar and piano) or four.
-    StemParts(bool),
     /// The playing song, split in four: take guitar and piano out of its OTHER stem.
     StemAddSix,
     StemClear,
@@ -1503,8 +1501,6 @@ app_state! {
     /// stems: 0 idle, 1 downloading the tool, 2 splitting a track
     stem_busy: u8,
     stem_on: stems::On = stems::ALL,
-    /// new splits in six parts (the 6-part model: guitar and piano too), else four
-    stem_six: bool,
     /// focus timer: 0 idle, 1 focus block, 2 break, 3 break over, 4 held (paused, or brought back after a restart)
     pomo: u8,
     /// held: the seconds left and which part it was (1 focus, 2 break)
@@ -1841,7 +1837,7 @@ app_state! {
     /// EAR > NOTES ON THE NECK as it runs; and whether My Plan's block on now has it in it
     nn: neck_notes::NeckDrill,
     nn_inline: bool,
-    /// EAR > ESPERANTO's three drills as they run (the question, the mic, the drone...)
+    /// EAR > EAR AND VOICE's three drills as they run (the question, the mic, the drone...)
     esp: esperanto::Esp,
     /// LINES > ATONAL: your lines (from the private file) or generated ones, the note being fixed, the generator's
     /// choices
@@ -2273,6 +2269,8 @@ impl App {
         let font_tex = font::init(&cc.egui_ctx);
         // the installed-font list (Winamp skins name their font) is read in the background, never on screen
         std::thread::spawn(winamp_ui::warm_fonts);
+        // one stems model kept: the old 4-part one goes once the 6-part one is here
+        std::thread::spawn(stems::tidy_models);
         // smooth text (the sleek skins, tooltips) in Chakra Petch: retro and techy without being pixel text
         // (SIL Open Font License, see assets/ChakraPetch-OFL.txt)
         set_fonts(&cc.egui_ctx, smooth_fonts(None));
@@ -3568,7 +3566,7 @@ impl eframe::App for App {
             if !panel && ctx.input(|i| i.key_pressed(egui::Key::F11)) {
                 acts.push(Action::ToggleFullscreen);
             }
-            // (off EAR > ESPERANTO: its mic lets go, its drone fades)
+            // (off EAR > EAR AND VOICE: its mic lets go, its drone fades)
             self.esp_watch();
             // the mouse's side buttons: back closes the album view, otherwise both walk the page history
             let (m_back, m_fwd) = ctx.input(|i| {

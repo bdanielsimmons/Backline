@@ -103,7 +103,7 @@ pub(crate) const DRILLS: [Drill; 17] = [
         key: "neck",
         about: "A note lights on the neck: name it out loud, fast. Landmarks (frets 0, 3, 5, 7, 10, 12) first, then the rest; slow ones come up more.",
     },
-    // esperanto (each runs on its own, see esperanto.rs)
+    // ear and voice (each runs on its own, see esperanto.rs)
     Drill {
         name: "EAR TRAINER",
         key: "esp-trainer",
@@ -2323,7 +2323,7 @@ impl App {
             ui.painter().circle_filled(r.center(), 5.0, drill_col(drill));
             // the menu in two groups, each drill with its colour
             let dots: Vec<Color32> = (0..DRILLS.len()).map(drill_col).collect();
-            let heads = [(0, "TONAL"), (ATONAL, "ATONAL"), (NECK, "NECK"), (NECK + 1, "ESPERANTO")];
+            let heads = [(0, "TONAL"), (ATONAL, "ATONAL"), (NECK, "NECK"), (NECK + 1, "EAR AND VOICE")];
             if let Some(i) = crate::dropdown_grouped(ui, "ear_drill", "DRILL", &names, drill, &heads, &dots) {
                 if i != drill {
                     self.ear = Ear { drill: i, dir: self.ear.dir, ..Default::default() };

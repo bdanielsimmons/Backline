@@ -2315,8 +2315,7 @@ impl App {
                     return;
                 }
                 self.stem_busy = 1;
-                let six = self.stem_six;
-                self.bg(move |_| Msg::StemTool(stems::download_tool(six)));
+                self.bg(move |_| Msg::StemTool(stems::download_tool()));
             }
             Action::StemSplit => {
                 if self.stem_busy != 0 {
@@ -2332,7 +2331,7 @@ impl App {
                 // the stored copy, or (not stored: storing tracks is off, or it never finished) the track fetched
                 // again for the split
                 let src = self.srcmap.get(&t.id).cloned();
-                let (lossless, api, six) = (self.prefer_lossless, self.api.clone(), self.stem_six);
+                let (lossless, api, six) = (self.prefer_lossless, self.api.clone(), stems::uses_six());
                 self.bg(move |_| {
                     api::log(&format!("stems: split {} asked for ({} parts)", id, if six { 6 } else { 4 }));
                     let r = crate::fetch_audio(&api, id, lossless, false, src).and_then(|b| {
@@ -2372,10 +2371,6 @@ impl App {
                 }
             }
             Action::StemAll => self.apply_mix(stems::ALL),
-            Action::StemParts(six) => {
-                self.stem_six = six;
-                self.dirty = true;
-            }
             Action::StemClear => {
                 let _ = std::fs::remove_dir_all(api::config_dir().join("stems"));
                 stems::forget_split();

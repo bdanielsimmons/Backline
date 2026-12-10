@@ -63,7 +63,7 @@ pub enum Cmd {
     Once(Vec<i16>, f32),
     /// stop every Once sound still playing
     StopOnce,
-    /// a sound made as it plays, on its own sink, until it ends by itself (EAR > ESPERANTO's drone fades out when
+    /// a sound made as it plays, on its own sink, until it ends by itself (EAR > EAR AND VOICE's drone fades out when
     /// told to); StopOnce leaves it ringing
     #[allow(dead_code)]
     Drone(Box<dyn rodio::Source<Item = f32> + Send>, f32),

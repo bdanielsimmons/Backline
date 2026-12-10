@@ -1,6 +1,6 @@
 //! Hearing what you sing: the mic through the recorder's input (audio/record.rs), the newest 2048 samples looked at
 //! every 35 ms with YIN (the first dip under a threshold, then the bottom of that dip, then a parabola through it),
-//! steadied by the middle of the last nine readings and a slow follow, as EAR > ESPERANTO's singing checks want.
+//! steadied by the middle of the last nine readings and a slow follow, as EAR > EAR AND VOICE's singing checks want.
 
 use std::sync::{Arc, Mutex};
 

@@ -38,6 +38,7 @@ pub(crate) use loops_page::*;
 mod tunes;
 #[path = "practice.rs"]
 mod practice;
+pub(crate) use practice::STEM_ICONS;
 
 /// "45 SEC", "12 MIN", "1 H 05 MIN"
 /// 0 = a file, 2 = SoundCloud, 1 = YouTube.

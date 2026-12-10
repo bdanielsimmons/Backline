@@ -1,4 +1,4 @@
-//! EAR > ESPERANTO's sounds, made here rather than sampled: a piano of six partials, a plucked string (Karplus-Strong),
+//! EAR > EAR AND VOICE's sounds, made here rather than sampled: a piano of six partials, a plucked string (Karplus-Strong),
 //! a plain sine, the drone's pad, organ and strings (made as they play, so a drone rings until it's stopped), and the
 //! right and wrong chimes. Everything goes through one master (a little under half level, then a gentle compressor).
 

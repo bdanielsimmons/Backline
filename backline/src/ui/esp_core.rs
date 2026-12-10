@@ -1,4 +1,4 @@
-//! EAR > ESPERANTO's theory, shared by its three parts: interval names, scale degrees and solfege, the level lists,
+//! EAR > EAR AND VOICE's theory, shared by its three parts: interval names, scale degrees and solfege, the level lists,
 //! the chords, scales and drone harmonies, notes spelled for the staff, the drone's voicings and guitar shapes, and
 //! the ranks a level earns.
 

@@ -1,7 +1,8 @@
 //! Stem separation (drums / bass / other / vocals) with the HT-Demucs model, run on this computer
-//! through ONNX Runtime. Nothing ships inside the .exe: the runtime (about 12 MB) and the model
-//! (about 170 MB) are downloaded once, when you ask for them. The 6-part model (136 MB, its own download, picked in
-//! the STEMS tab) adds guitar and piano: those two are taken out of "other".
+//! through ONNX Runtime. Nothing ships inside the .exe: the runtime (about 12 MB) and the 6-part model (136 MB:
+//! drums, bass, other, vocals, guitar, piano) are downloaded once, when you ask for them. A computer that got the
+//! 4-part model before (about 170 MB) keeps splitting in four until it takes the upgrade, which swaps it for the 6-part
+//! one: only one model is kept (`tidy_models`).
 //!
 //! A track is split in chunks of 7.8 s (with overlap) and the four (or six) stems are saved as WAV files in
 //! `%APPDATA%\backline\stems\<track id>\`. Muting / soloing a stem simply mixes the stems that are
@@ -104,9 +105,28 @@ fn model_path(six: bool) -> PathBuf {
     dir().join(if six { "htdemucs_6s_fp16.onnx" } else { "htdemucs_fp16.onnx" })
 }
 
-/// Runtime and model (the 6-part one with `six`) are both on disk.
-pub fn tool_ready(six: bool) -> bool {
-    dll_path().exists() && model_path(six).exists()
+/// The model splits are made with: the 6-part one, unless this computer only has the 4-part one from before.
+pub fn uses_six() -> bool {
+    !only_four()
+}
+
+/// Only the old 4-part model is on disk: the STEMS tab offers the upgrade.
+pub fn only_four() -> bool {
+    model_path(false).exists() && !model_path(true).exists()
+}
+
+/// Runtime and the model in use are both on disk.
+pub fn tool_ready() -> bool {
+    dll_path().exists() && model_path(uses_six()).exists()
+}
+
+/// Both models on disk (the 6-part one fetched beside the old 4-part one): the 4-part one goes, as the 6-part one does
+/// all it did and more.
+pub fn tidy_models() {
+    if model_path(true).exists() && model_path(false).exists() {
+        let r = std::fs::remove_file(model_path(false));
+        crate::api::log(&format!("stems: the 4-part model removed, the 6-part one does its work ({:?})", r));
+    }
 }
 
 /// How many stems this song was split into: 6 (with guitar and piano) or 4. Only means something once it's split.
@@ -288,8 +308,9 @@ fn runtime_from_nuget() -> Result<(), String> {
     got
 }
 
-/// One-time setup: the ONNX Runtime library and the Demucs model (the 6-part one with `six`).
-pub fn download_tool(six: bool) -> Result<(), String> {
+/// One-time setup: the ONNX Runtime library and the 6-part Demucs model (it takes the 4-part one's place).
+pub fn download_tool() -> Result<(), String> {
+    let six = true;
     if !dll_path().exists() {
         if let Err(e) = download_file(&runtime_on_site(), &dll_path(), "DOWNLOADING RUNTIME", 1_000_000) {
             crate::api::log(&format!("stems: the runtime isn't on Backline's site ({}), so from Microsoft's package", e));
@@ -300,6 +321,7 @@ pub fn download_tool(six: bool) -> Result<(), String> {
         let url = if six { MODEL6_URL } else { MODEL_URL };
         download_file(url, &model_path(six), "DOWNLOADING MODEL", 50_000_000)?;
     }
+    tidy_models();
     set_stage("");
     Ok(())
 }
@@ -596,7 +618,7 @@ mod six {
     fn six_parts_split_and_mix() {
         let Some(song) = std::env::var_os("BACKLINE_STEMS_SONG") else { return };
         assert!(std::env::var_os("BACKLINE_HOME").is_some(), "set BACKLINE_HOME to a test folder");
-        download_tool(true).expect("6-part model download");
+        download_tool().expect("6-part model download");
         let id = -99;
         let t = std::time::Instant::now();
         separate(std::fs::read(song).expect("the song"), id, true).expect("split in six");
@@ -624,7 +646,7 @@ mod six {
     fn add_guitar_piano_to_four() {
         let Some(id) = std::env::var("BACKLINE_STEMS_ID").ok().and_then(|i| i.parse::<i64>().ok()) else { return };
         assert!(std::env::var_os("BACKLINE_HOME").is_some(), "set BACKLINE_HOME to a test folder");
-        download_tool(true).expect("6-part model download");
+        download_tool().expect("6-part model download");
         let before = load(id).expect("the four");
         assert_eq!(before.data.len(), 4);
         let t = std::time::Instant::now();
@@ -658,8 +680,8 @@ mod smoke {
     #[test]
     #[ignore]
     fn smoke_stems_runtime_downloads_and_loads() {
-        download_tool(false).expect("stem tool download");
-        assert!(tool_ready(false), "runtime or model missing after the download");
+        download_tool().expect("stem tool download");
+        assert!(tool_ready(), "runtime or model missing after the download");
         init_runtime().expect("the runtime loads");
         println!("stems runtime loaded from {}", dll_path().display());
     }

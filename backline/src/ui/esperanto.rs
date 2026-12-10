@@ -1,4 +1,4 @@
-//! EAR > ESPERANTO: three drills of their own in the EAR page's menu, after an ear trainer app the owner uses.
+//! EAR > EAR AND VOICE: three drills of their own in the EAR page's menu, after an ear trainer app the owner uses.
 //! EAR TRAINER: notes stacked over a root (or a chord, or the start of a scale) play; name them, sing them from
 //! the root (the mic checks every note), or sing them back. HARMONY DRONE: a harmony rings like a drone; name it
 //! (and its inversion), then see it on the staff, the neck, as an arpeggio and in piano hands. SING A PITCH: a
@@ -151,11 +151,6 @@ pub(crate) struct Esp {
     p_result: Option<(String, bool)>,
     p_trail: Vec<dr::TracePt>,
     p_set_at: f64,
-    // the students
-    students: bool,
-    new_name: String,
-    rename: Option<(usize, String)>,
-    del_tap: Option<(usize, f64)>,
 }
 
 /// Words as written (note names and degrees keep their case), wrapped to the width; `px` their size.
@@ -289,7 +284,7 @@ impl App {
         self.esp.rng.get_or_insert_with(Rng::seeded)
     }
 
-    /// The student practicing (one is made, "Me", the first time).
+    /// Your choices and record (made, as "Me", the first time).
     fn esp_student(&mut self) -> &mut EspStudent {
         if self.store.esp.students.is_empty() {
             self.store.esp.students.push(EspStudent { id: format!("p{}", now_secs()), name: "Me".into(), created: now_secs(), s: EspState::default() });
@@ -436,16 +431,6 @@ impl App {
     /// The drill's own choices, in the EAR page's top row: the student, then the part's main menus, then SETTINGS.
     pub(crate) fn esp_options(&mut self, ui: &mut egui::Ui, part: usize) {
         self.esp_student();
-        let names: Vec<String> = self.store.esp.students.iter().map(|s| s.name.to_uppercase()).chain(std::iter::once("STUDENTS...".to_string())).collect();
-        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        let cur = self.store.esp.cur.min(self.store.esp.students.len() - 1);
-        if let Some(k) = crate::dropdown(ui, "esp_student", "STUDENT", &refs, cur, 0.0) {
-            if k >= self.store.esp.students.len() {
-                self.esp.students = !self.esp.students;
-            } else if k != cur {
-                self.esp_switch(k);
-            }
-        }
         match part {
             0 => self.t_menus(ui),
             1 => self.d_menus(ui),
@@ -489,15 +474,11 @@ impl App {
 
     // ------------------------------------------------------------------ the page
 
-    /// The drill on screen: the students panel or settings if open, then the part.
+    /// The drill on screen: the settings if open, then the part.
     pub(crate) fn esp_view(&mut self, ui: &mut egui::Ui, part: usize) {
         let now = ui.input(|i| i.time);
         self.esp_student();
         self.esp_events(now, part);
-        if self.esp.students {
-            self.esp_students(ui, now);
-            ui.add_space(10.0);
-        }
         if self.esp.settings {
             match part {
                 0 => self.t_settings(ui, now),
@@ -1818,7 +1799,6 @@ impl App {
     /// The score: the ring and dots, the tiles, the level's rank, the record by interval, chord and scale.
     fn t_progress(&mut self, ui: &mut egui::Ui, now: f64) {
         section_header(ui, "PROGRESS");
-        let name = self.esp_student().name.clone();
         let s = self.es().clone();
         // the ring's number counts to the new share
         let target = if s.last20.is_empty() { 0.0 } else { (s.last20.iter().filter(|x| **x == 1).count() as f32 / s.last20.len() as f32 * 100.0).round() };
@@ -1835,9 +1815,13 @@ impl App {
             None => target,
         };
         self.esp.shown = shown;
-        dr::ring(ui, &s.last20, shown, &format!("{}'s last 20", name));
+        dr::ring(ui, &s.last20, shown, "Your last 20");
         let avg = if s.rts.is_empty() { "-".to_string() } else { format!("{:.1}s", s.rts.iter().sum::<f32>() / s.rts.len() as f32) };
         dr::tiles(ui, &[("CORRECT", format!("{} / {}", s.correct, s.total)), ("STREAK", s.streak.to_string()), ("AVG RESPONSE", avg)]);
+        // the last two weeks
+        let today = crate::store::today_days();
+        let bars: Vec<(u32, u32)> = (0..14).rev().map(|back| s.days.get(&crate::store::date_str(today - back)).copied().unwrap_or((0, 0))).collect();
+        dr::day_bars(ui, &bars);
         // the level's rank
         if !(s.kind == 1 && s.mode != 2) {
             let (_, k) = Self::t_level(&s);
@@ -1848,6 +1832,9 @@ impl App {
                 Some(r) => format!("Level {}{}: unranked \u{00b7} {} of 10 answered", k + 1, key, r.n),
                 None => format!("Level {}{}: unranked, answer 10 to get a rank", k + 1, key),
             };
+            say(ui, &line, 1.5, pal().ink2);
+        }
+        for line in Self::t_history(&s) {
             say(ui, &line, 1.5, pal().ink2);
         }
         crate::views::centered_row(ui, "esp_tp", |ui| {
@@ -2785,196 +2772,62 @@ impl App {
         }
     }
 
-    // ================================================================== students
-
-    fn esp_switch(&mut self, k: usize) {
-        self.esp.listen = None;
-        self.d_stop(0.4);
-        self.esp.dq = None;
-        self.esp.pq = None;
-        self.store.esp.cur = k;
-        self.store_dirty = true;
-        self.t_reset_q();
-        self.esp.shown = 0.0;
-        let name = self.store.esp.students[k].name.clone();
-        self.toast(&format!("Now practicing: {}", name));
-    }
-
-    /// The students: a card for each (when they practiced, their numbers, two weeks of bars, their best rank and
-    /// what needs work), switch, rename, delete; and a new one.
-    fn esp_students(&mut self, ui: &mut egui::Ui, now: f64) {
-        section_header(ui, "STUDENTS");
-        let today = crate::store::today_days();
-        let cur = self.store.esp.cur;
-        let n = self.store.esp.students.len();
-        let mut act: Option<(u8, usize)> = None;
-        for k in 0..n {
-            let st = self.store.esp.students[k].clone();
-            let s = &st.s;
-            ui.add_space(4.0);
-            let last_day = s.days.keys().next_back().and_then(|d| crate::store::parse_date(d));
-            let when = if let Some(ld) = last_day {
-                match today - ld {
-                    0 => "Practiced today".to_string(),
-                    1 => "Practiced yesterday".to_string(),
-                    d => format!("Last practiced {} days ago", d),
+    /// Your record beyond this level: the best rank, the ranks earned and what needs work.
+    fn t_history(s: &EspState) -> Vec<String> {
+        let mut out = Vec::new();
+        // the best rank, the ranks earned, what needs work
+        let mut best: Option<(i32, usize, String)> = None;
+        let mut earned = [0usize; 5];
+        for (key, arr) in &s.ranks {
+            if let Some(r) = rank_from(arr) {
+                if r.tier > 0 {
+                    earned[r.tier as usize] += 1;
                 }
-            } else if s.total > 0 {
-                "No date yet".into()
-            } else {
-                "Not started yet".into()
-            };
-            title_line(ui, &st.name, 2.0, pal().ink);
-            say(ui, &if k == cur { format!("Practicing now \u{00b7} {}", when) } else { when.clone() }, 1.5, pal().ink2);
-            let acc = if s.total > 0 { format!("{}%", (s.correct as f32 / s.total as f32 * 100.0).round()) } else { "-".into() };
-            let l20 = if s.last20.is_empty() { "-".into() } else { format!("{}%", (s.last20.iter().filter(|x| **x == 1).count() as f32 / s.last20.len() as f32 * 100.0).round()) };
-            dr::tiles(ui, &[("ANSWERED", s.total.to_string()), ("ACCURACY", acc), ("LAST 20", l20)]);
-            let bars: Vec<(u32, u32)> = (0..14)
-                .rev()
-                .map(|back| {
-                    let d = crate::store::date_str(today - back);
-                    s.days.get(&d).copied().unwrap_or((0, 0))
-                })
-                .collect();
-            dr::day_bars(ui, &bars);
-            // the best rank, the ranks earned, what needs work
-            let mut best: Option<(i32, usize, String)> = None;
-            let mut earned = [0usize; 5];
-            for (key, arr) in &s.ranks {
-                if let Some(r) = rank_from(arr) {
-                    if r.tier > 0 {
-                        earned[r.tier as usize] += 1;
-                    }
-                    let parts: Vec<&str> = key.split(':').collect();
-                    if r.tier >= 0 && parts.len() == 3 {
-                        let lvl: usize = parts[2].parse().unwrap_or(0);
-                        let kind = match parts[0] {
-                            "intervals" => "Intervals",
-                            "chords" => "Chords",
-                            "scales" => "Scales",
-                            "echo-note" => "Sing back notes",
-                            "echo-interval" => "Sing back intervals",
-                            "echo-triad" => "Sing back triads",
-                            _ => "Sing back 7th chords",
-                        };
-                        let key_txt = parts[1].strip_prefix('f').and_then(|x| x.parse::<usize>().ok()).map_or(String::new(), |k| format!(" in {}", NOTE[k % 12]));
-                        let txt = format!("{} on {} level {}{}", r.name, kind, lvl, key_txt);
-                        if best.as_ref().is_none_or(|b| (r.tier, lvl) > (b.0, b.1)) {
-                            best = Some((r.tier, lvl, txt));
-                        }
+                let parts: Vec<&str> = key.split(':').collect();
+                if r.tier >= 0 && parts.len() == 3 {
+                    let lvl: usize = parts[2].parse().unwrap_or(0);
+                    let kind = match parts[0] {
+                        "intervals" => "Intervals",
+                        "chords" => "Chords",
+                        "scales" => "Scales",
+                        "echo-note" => "Sing back notes",
+                        "echo-interval" => "Sing back intervals",
+                        "echo-triad" => "Sing back triads",
+                        _ => "Sing back 7th chords",
+                    };
+                    let key_txt = parts[1].strip_prefix('f').and_then(|x| x.parse::<usize>().ok()).map_or(String::new(), |k| format!(" in {}", NOTE[k % 12]));
+                    let txt = format!("{} on {} level {}{}", r.name, kind, lvl, key_txt);
+                    if best.as_ref().is_none_or(|b| (r.tier, lvl) > (b.0, b.1)) {
+                        best = Some((r.tier, lvl, txt));
                     }
                 }
             }
-            let best_txt = best.map_or("none yet (10 answers on a level gives a rank)".to_string(), |b| b.2);
-            say(ui, &format!("Best rank: {}", best_txt), 1.5, pal().ink2);
-            let e: Vec<String> = (1..5).rev().filter(|t| earned[*t] > 0).map(|t| format!("{} {}", earned[t], RANKS[4 - t].1)).collect();
-            if !e.is_empty() {
-                say(ui, &format!("Ranks earned: {}", e.join(", ")), 1.5, pal().ink2);
-            }
-            let lab = Lab { how: s.labels, root: 60 };
-            let mut weak: Vec<(f32, String)> = s
-                .per
-                .iter()
-                .filter_map(|(i, (h, t))| {
-                    let i: i32 = i.parse().ok()?;
-                    let r = *h as f32 / (*t).max(1) as f32;
-                    (*t >= 5 && r < 0.8).then(|| (r, format!("{} {}%", lab.lab_iv(i), (r * 100.0).round())))
-                })
-                .collect();
-            weak.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if !weak.is_empty() {
-                say(ui, &format!("Needs work: {}", weak.iter().take(3).map(|w| w.1.clone()).collect::<Vec<_>>().join(", ")), 1.5, pal().ink2);
-            }
-            crate::views::centered_row(ui, &format!("esp_sa{}", k), |ui| {
-                if k != cur && retro_btn(ui, "SWITCH", false).tip(format!("Practice as {}", st.name)).clicked() {
-                    act = Some((0, k));
-                }
-                match &mut self.esp.rename {
-                    Some((rk, text)) if *rk == k => {
-                        let (r, _) = ui.allocate_exact_size(Vec2::new(200.0, crate::bh()), Sense::hover());
-                        let o = crate::views::field(ui, &mut self.ed, crate::tools::F_ESP_RENAME, text, r, "Name", false);
-                        if text.chars().count() > 40 {
-                            *text = text.chars().take(40).collect();
-                        }
-                        if (o.enter || retro_btn(ui, "SAVE", false).clicked()) && !text.trim().is_empty() {
-                            act = Some((1, k));
-                        }
-                    }
-                    _ => {
-                        if retro_btn(ui, "RENAME", false).clicked() {
-                            self.esp.rename = Some((k, st.name.clone()));
-                            self.ed.id = crate::tools::F_ESP_RENAME;
-                        }
-                    }
-                }
-                if n > 1 {
-                    let armed = self.esp.del_tap.is_some_and(|(dk, t)| dk == k && now - t < 4.0);
-                    if retro_btn(ui, if armed { "TAP AGAIN TO DELETE" } else { "DELETE" }, armed).clicked() {
-                        if armed {
-                            act = Some((2, k));
-                        } else {
-                            self.esp.del_tap = Some((k, now));
-                        }
-                    }
-                }
-            });
         }
-        ui.add_space(6.0);
-        let mut add = false;
-        crate::views::centered_row(ui, "esp_add", |ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(220.0, crate::bh()), Sense::hover());
-            let o = crate::views::field(ui, &mut self.ed, crate::tools::F_ESP_NAME, &mut self.esp.new_name, r, "New student's name", false);
-            if self.esp.new_name.chars().count() > 40 {
-                self.esp.new_name = self.esp.new_name.chars().take(40).collect();
-            }
-            if (o.enter || retro_btn(ui, "ADD STUDENT", false).clicked()) && !self.esp.new_name.trim().is_empty() {
-                add = true;
-            }
-            if retro_btn(ui, "CLOSE", false).clicked() {
-                self.esp.students = false;
-                self.esp.rename = None;
-            }
-        });
-        if add {
-            let name = self.esp.new_name.trim().to_string();
-            let id = format!("p{}{}", now_secs(), self.esp_rng().int(1000, 9999));
-            self.store.esp.students.push(EspStudent { id, name: name.clone(), created: now_secs(), s: EspState::default() });
-            self.esp.new_name.clear();
-            self.ed.id = 0;
-            let k = self.store.esp.students.len() - 1;
-            self.esp_switch(k);
-            self.toast(&format!("Added {}, now practicing as them", name));
+        let best_txt = best.map_or("none yet (10 answers on a level gives a rank)".to_string(), |b| b.2);
+        out.push(format!("Best rank: {}", best_txt));
+        let e: Vec<String> = (1..5).rev().filter(|t| earned[*t] > 0).map(|t| format!("{} {}", earned[t], RANKS[4 - t].1)).collect();
+        if !e.is_empty() {
+            out.push(format!("Ranks earned: {}", e.join(", ")));
         }
-        match act {
-            Some((0, k)) => {
-                self.esp_switch(k);
-                self.esp.students = false;
-            }
-            Some((1, k)) => {
-                if let Some((_, text)) = self.esp.rename.take() {
-                    self.store.esp.students[k].name = text.trim().to_string();
-                    self.store_dirty = true;
-                }
-                self.ed.id = 0;
-            }
-            Some((2, k)) => {
-                let name = self.store.esp.students[k].name.clone();
-                self.store.esp.students.remove(k);
-                self.esp.del_tap = None;
-                if self.store.esp.cur == k {
-                    self.esp_switch(0);
-                } else if self.store.esp.cur > k {
-                    self.store.esp.cur -= 1;
-                }
-                self.store_dirty = true;
-                self.toast(&format!("Deleted {}", name));
-            }
-            _ => {}
+        let lab = Lab { how: s.labels, root: 60 };
+        let mut weak: Vec<(f32, String)> = s
+            .per
+            .iter()
+            .filter_map(|(i, (h, t))| {
+                let i: i32 = i.parse().ok()?;
+                let r = *h as f32 / (*t).max(1) as f32;
+                (*t >= 5 && r < 0.8).then(|| (r, format!("{} {}%", lab.lab_iv(i), (r * 100.0).round())))
+            })
+            .collect();
+        weak.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if !weak.is_empty() {
+            out.push(format!("Needs work: {}", weak.iter().take(3).map(|w| w.1.clone()).collect::<Vec<_>>().join(", ")));
         }
+        out
     }
 
     /// A test copy on a drill (BACKLINE_ESP): "trainer" a question answered (one wrong pick), "drone" a harmony
-    /// answered wrong with its views, "pitch" a note being sung, "students" the students' cards.
+    /// answered wrong with its views, "pitch" a note being sung, "record" a record to show in PROGRESS.
     pub(crate) fn esp_demo(&mut self, how: &str) {
         self.esp_student();
         let now = self.ctx.input(|i| i.time);
@@ -3030,8 +2883,7 @@ impl App {
                 self.es().pitch.per.insert("C4".into(), (2, 2));
                 self.es().pitch.last20 = vec![1, 1, 0, 1, 1, 1];
             }
-            "students" => {
-                self.store.esp.students.push(EspStudent { id: "p2".into(), name: "Second student".into(), created: now_secs(), s: EspState::default() });
+            "record" => {
                 let s = self.es();
                 s.total = 40;
                 s.correct = 31;
@@ -3041,7 +2893,6 @@ impl App {
                 s.per.insert("6".into(), (3, 7));
                 let d = crate::store::today_str();
                 s.days.insert(d, (18, 22));
-                self.esp.students = true;
             }
             _ => {}
         }

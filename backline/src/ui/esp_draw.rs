@@ -1,4 +1,4 @@
-//! EAR > ESPERANTO's drawings: the keyboard, the grand staff, the tab, the big tuner with its two ladders, the
+//! EAR > EAR AND VOICE's drawings: the keyboard, the grand staff, the tab, the big tuner with its two ladders, the
 //! pitch trace, the score ring, the answer pad's buttons, the level meter and the stat tiles.
 
 use super::*;
@@ -499,7 +499,9 @@ pub(crate) fn ring(ui: &mut egui::Ui, last20: &[u8], shown: f32, title: &str) {
     let hits = last20.iter().filter(|x| **x == 1).count();
     let n = last20.len();
     let tx = rect.min.x + 134.0;
-    ptext(p, Pos2::new(tx, rect.min.y + 24.0), Align::Min, title, 1.5, pal().ink2);
+    // (cut to the room right of the ring)
+    let room = (rect.max.x - tx - 4.0).max(40.0);
+    crate::font::ptext_fit(p, Pos2::new(tx, rect.min.y + 24.0), Align::Min, title, 1.5, room, pal().ink2);
     let line = if n == 0 {
         "No answers yet".to_string()
     } else if n < 20 {
@@ -507,7 +509,7 @@ pub(crate) fn ring(ui: &mut egui::Ui, last20: &[u8], shown: f32, title: &str) {
     } else {
         format!("{} of {} correct", hits, n)
     };
-    ptext(p, Pos2::new(tx, rect.min.y + 48.0), Align::Min, &line, 1.8, pal().ink);
+    crate::font::ptext_fit(p, Pos2::new(tx, rect.min.y + 48.0), Align::Min, &line, 1.8, room, pal().ink);
     // the dots
     for k in 0..20 {
         let x = tx + (k % 10) as f32 * 16.0 + 6.0;

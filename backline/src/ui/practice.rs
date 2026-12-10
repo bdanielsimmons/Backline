@@ -4,14 +4,16 @@
 use crate::Within;
 use super::*;
 
-// little 7x7 pictures for the stems: drums, bass (a woofer), other (keys), vocals (a mic)
+// little 7x7 pictures for the stems: drums, bass (a woofer), other (keys), vocals (a mic) (the modern skins draw them
+// smooth: `vicon::stem`)
 pub(crate) const STEM_ICONS: [[&str; 7]; 6] = [
     [".#####.", "#######", "#.....#", "#.....#", "#.....#", ".#####.", "#.....#"],
     [".#####.", "#.....#", "#.###.#", "#.###.#", "#.###.#", "#.....#", ".#####."],
     ["#######", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#######"],
-    [".#####.", "#######", "#######", ".#####.", "...#...", "...#...", ".#####."],
-    // guitar: the head, the neck and the body with its hole
-    ["..##...", "...#...", "...#...", "..###..", ".#####.", "###.###", ".#####."],
+    // vocals: a hand mic, its grille over the handle
+    [".#####.", "#.#.#.#", "##.#.##", ".#####.", "..###..", "..###..", "...#..."],
+    // guitar: strings running down from the nut, a fret across
+    ["#######", "#######", "#.#.#.#", "#.#.#.#", "#######", "#.#.#.#", "#.#.#.#"],
     // piano: the black keys hanging over the white
     ["#######", "#.#.#.#", "#.#.#.#", "#.....#", "#.....#", "#.....#", "#######"],
 ];
@@ -1751,15 +1753,15 @@ impl App {
             _ => {
                 let mut stem_note: Option<String> = None;
                 let mut stem_files = None;
-                let six = self.stem_six;
+                // (the 6-part model, unless this computer only has the old 4-part one)
+                let six = stems::uses_six();
                 let demo = tid.is_some_and(|id| self.is_demo(id));
                 // (how many parts the playing song is in: 0 not split)
                 let parts = tid.filter(|id| !demo && stems::have_stems(*id)).map_or(0, stems::count);
-                let get = |ui: &mut egui::Ui, acts: &mut Vec<Action>, six: bool| {
-                    let (text, w) = if six { ("GET 6-PART MODEL (136 MB)", 250.0) } else { ("GET STEMS TOOL (170 MB)", 230.0) };
-                    if retro_btn_w(ui, text, w, false).tip("One-time download · Splits songs on this PC").clicked() {
-                        acts.push(Action::StemGet);
-                    }
+                let split_tip = if six {
+                    "Split into drums, bass, vocals, guitar, piano and other"
+                } else {
+                    "Split into drums, bass, vocals and other"
                 };
                 centered_row(ui, "stems_0", |ui| {
                     label(ui, "STEMS", 56.0);
@@ -1773,10 +1775,7 @@ impl App {
                     }
                 } else if demo {
                     // the tour's song shows the button you would see on any song not split yet
-                    if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false)
-                        .tip("Split into drums, bass, vocals and other")
-                        .clicked()
-                    {
+                    if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false).tip(split_tip).clicked() {
                         self.set_note("NOT DURING THE TOUR");
                     }
                 } else if parts > 0 {
@@ -1802,16 +1801,16 @@ impl App {
                         stem_note = Some(format!("THIS SONG'S STEMS: {}   ALL STEMS: {}", cache::fmt_size(this), cache::fmt_size(all)));
                         stem_files = Some(id);
                     }
-                } else if !stems::tool_ready(six) {
-                    get(ui, acts, six);
+                } else if !stems::tool_ready() {
+                    if retro_btn_w(ui, "GET STEMS TOOL (150 MB)", 240.0, false)
+                        .tip("One-time download · Splits songs into drums, bass, vocals, guitar, piano and other on this PC")
+                        .clicked()
+                    {
+                        acts.push(Action::StemGet);
+                    }
                 } else {
                     let len = self.track_len();
-                    let tip = if six {
-                        "Split into drums, bass, vocals, guitar, piano and other"
-                    } else {
-                        "Split into drums, bass, vocals and other"
-                    };
-                    if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false).tip(tip).clicked() {
+                    if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false).tip(split_tip).clicked() {
                         acts.push(Action::StemSplit);
                     }
                     // what it will cost before you press it
@@ -1820,36 +1819,31 @@ impl App {
                     stem_note = Some(format!("ABOUT {} AND {} ON DISK", time, cache::fmt_size(stems::size_guess(len, six))));
                 }
                 });
-                // four parts or six (the 6-part model takes guitar and piano out of "other"), for the next split; a song
-                // already in four gets guitar and piano taken out of its OTHER (its other stems stay as they are)
+                if let Some(t) = &stem_note {
+                    dim_centered(ui, &t);
+                }
+                // only the old 4-part model here: the upgrade to six (it replaces that one); a song already in four, with
+                // the 6-part model here, gets guitar and piano taken out of its OTHER (its other stems stay as they are)
                 if self.stem_busy == 0 && !demo {
-                    centered_row(ui, "stems_parts", |ui| {
-                        label(ui, "PARTS", 56.0);
-                        if retro_btn_w(ui, "4", 32.0, !six).tip("Drums, bass, vocals, other").clicked() && six {
-                            acts.push(Action::StemParts(false));
-                        }
-                        if retro_btn_w(ui, "6", 32.0, six)
-                            .tip("Adds guitar and piano · Newer, with some bleed between them · 136 MB download")
-                            .clicked()
-                            && !six
-                        {
-                            acts.push(Action::StemParts(true));
-                        }
-                        if six && parts == 4 {
-                            ui.add_space(8.0);
-                            if !stems::tool_ready(true) {
-                                get(ui, acts, true);
+                    let upgrade = stems::only_four();
+                    let add = !upgrade && parts == 4 && stems::tool_ready();
+                    if upgrade || add {
+                        centered_row(ui, "stems_six", |ui| {
+                            if upgrade {
+                                if retro_btn_w(ui, "UPGRADE TO 6 PARTS (136 MB)", 280.0, false)
+                                    .tip("Adds guitar and piano stems · Replaces the 4-part model")
+                                    .clicked()
+                                {
+                                    acts.push(Action::StemGet);
+                                }
                             } else if retro_btn_w(ui, "ADD GUITAR AND PIANO", 210.0, false)
                                 .tip("Takes them out of Other · Drums, bass and vocals stay as they are")
                                 .clicked()
                             {
                                 acts.push(Action::StemAddSix);
                             }
-                        }
-                    });
-                }
-                if let Some(t) = stem_note {
-                    dim_centered(ui, &t);
+                        });
+                    }
                 }
                 // this song's stem files: show them, save the loop as WAVs, or delete them (a second click to be sure)
                 if let Some(id) = stem_files {

@@ -209,10 +209,71 @@ pub fn draw(p: &egui::Painter, r: Rect, rows: &[&str], col: Color32) -> bool {
         }
     } else if is(&DROP) {
         pen.poly(&[(0.08, 0.3), (0.92, 0.3), (0.5, 0.78)]);
+    } else if let Some(k) = crate::views::STEM_ICONS.iter().position(|a| is(&a[..])) {
+        stem(&pen, k);
     } else {
         return false;
     }
     true
+}
+
+/// A stem's picture: drums, bass, other, vocals, guitar, piano (`stems::NAMES`' order).
+fn stem(pen: &Pen, k: usize) {
+    let thin = Stroke::new((pen.s * 0.07).max(1.0), pen.col);
+    match k {
+        // a drum: its head seen from the side, the shell under it
+        0 => {
+            let head: Vec<(f32, f32)> = (0..24).map(|i| {
+                let a = (i as f32 / 24.0 * 360.0).to_radians();
+                (0.5 + 0.4 * a.cos(), 0.3 + 0.14 * a.sin())
+            }).collect();
+            pen.ring(&head);
+            let mut shell = vec![(0.1, 0.3)];
+            shell.extend((0..=12).map(|i| {
+                let a = (180.0 - i as f32 / 12.0 * 180.0_f32).to_radians();
+                (0.5 + 0.4 * a.cos(), 0.72 + 0.14 * a.sin())
+            }));
+            shell.push((0.9, 0.3));
+            pen.line(&shell);
+        }
+        // a speaker cone
+        1 => {
+            pen.circle(0.5, 0.5, 0.4);
+            pen.dot(0.5, 0.5, 0.15);
+        }
+        // keys from above
+        2 => {
+            pen.frame(0.1, 0.14, 0.9, 0.86, 0.06);
+            for x in [0.3, 0.5, 0.7] {
+                pen.p.line_segment([pen.pt(x, 0.14), pen.pt(x, 0.86)], thin);
+            }
+        }
+        // a microphone: the capsule, its holder, the stand and its foot
+        3 => {
+            pen.rect(0.35, 0.05, 0.65, 0.56, 0.15);
+            pen.line(&pen.arc(0.5, 0.4, 0.27, 0.0, 180.0));
+            pen.line(&[(0.5, 0.67), (0.5, 0.88)]);
+            pen.line(&[(0.3, 0.9), (0.7, 0.9)]);
+        }
+        // guitar strings: the nut, four strings down from it, a fret across
+        4 => {
+            pen.rect(0.12, 0.08, 0.88, 0.22, 0.03);
+            pen.p.line_segment([pen.pt(0.14, 0.58), pen.pt(0.86, 0.58)], thin);
+            for x in [0.17, 0.39, 0.61, 0.83] {
+                pen.line(&[(x, 0.22), (x, 0.94)]);
+            }
+        }
+        // piano keys: four white, two black
+        _ => {
+            pen.frame(0.08, 0.14, 0.92, 0.86, 0.06);
+            for x in [0.29, 0.5, 0.71] {
+                pen.p.line_segment([pen.pt(x, 0.5), pen.pt(x, 0.86)], thin);
+            }
+            for x in [0.29, 0.5] {
+                pen.rect(x - 0.07, 0.14, x + 0.07, 0.54, 0.02);
+            }
+        }
+    }
 }
 
 /// The Backline gem: a faceted diamond with a tide line through it.

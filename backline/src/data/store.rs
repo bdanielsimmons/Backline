@@ -645,7 +645,7 @@ pub struct Store {
     pub ear_atonal: EarAtonal,
     /// EAR > NOTES ON THE NECK: each spot's record, the strings with every fret in, your choices, the sessions
     pub neck: NeckStats,
-    /// EAR > ESPERANTO: its students, each with their own choices and records, and the one practicing
+    /// EAR > EAR AND VOICE: your choices and record
     pub esp: EspStore,
     /// PROGRESSION LAB: the progressions you kept, and the one on the bench
     pub lab: Vec<LabProg>,
@@ -803,7 +803,8 @@ pub struct NeckStats {
     pub taught: Vec<String>,
 }
 
-/// EAR > ESPERANTO's students (a first one made when it opens) and which one is practicing.
+/// EAR > EAR AND VOICE's choices and record: one ("Me", made when it opens). Kept as a list from the first version,
+/// which had students; `cur` is the one in use.
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct EspStore {
