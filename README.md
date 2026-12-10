@@ -19,6 +19,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 
 <!-- whats-new -->
 - Esperanto ear training: name and sing intervals, chords and scales, hear a harmony drone, sing pitches with a live tuner
+- Stems in six parts: mute the guitar or the piano and play along in its place
 - Phone app made comfier: tabs along the bottom, a Now Playing tab with big keys, Back button, text size
 - Your playlists on your phone: MY TRACKS > LISTS copies them from Backline on your computer over Wi-Fi
 - Playlists from Apple's Music app on a Mac: LIBRARY > PLAYLISTS > FROM MUSIC
