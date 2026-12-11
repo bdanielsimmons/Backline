@@ -25,6 +25,8 @@ pub enum Knob {
     RampBars,
     RampBpm,
     Shift,
+    /// the count-off before each pass of the loop, in beats (0: none)
+    CountIn,
 }
 
 /// Switches and small cycles (metronome, band, timer).
@@ -64,6 +66,26 @@ pub fn parse_time(t: &str) -> Option<f32> {
     .filter(|v| *v >= 0.0)
 }
 
+/// A count-off's length in words: OFF, whole bars ("1 BAR", "2 BARS") when it is some, else its beats.
+pub(crate) fn count_in_words(beats: u32, bar: u32) -> String {
+    match beats {
+        0 => "OFF".to_string(),
+        1 => "1 BEAT".to_string(),
+        b if bar > 1 && b % bar == 0 => format!("{} BAR{}", b / bar, if b / bar > 1 { "S" } else { "" }),
+        b => format!("{} BEATS", b),
+    }
+}
+
+/// A count-off typed in: a number of beats, or of bars ("2 bars", "1 bar").
+pub(crate) fn parse_count_in(text: &str, bar: u32) -> Option<f32> {
+    let t = text.trim().to_lowercase();
+    if t == "off" {
+        return Some(0.0);
+    }
+    let n: f32 = t.split(|c: char| !c.is_ascii_digit() && c != '.').find(|w| !w.is_empty())?.parse().ok()?;
+    Some(if t.contains("bar") { n * bar.max(1) as f32 } else { n })
+}
+
 pub(crate) fn knob_step(k: Knob) -> f32 {
     match k {
         Knob::Focus | Knob::Shift => 5.0,
@@ -73,6 +95,11 @@ pub(crate) fn knob_step(k: Knob) -> f32 {
 }
 
 impl App {
+    /// Beats in a bar, for the count-off: the metronome's (4 unless you changed it).
+    pub(crate) fn bar_beats(&self) -> u32 {
+        if (2..=12).contains(&self.mt.beats) { self.mt.beats } else { 4 }
+    }
+
     pub(crate) fn knob_val(&self, k: Knob) -> f32 {
         match k {
             Knob::Focus => self.pomo_focus as f32,
@@ -92,6 +119,7 @@ impl App {
             Knob::RampBars => self.mt.ramp_bars as f32,
             Knob::RampBpm => self.mt.ramp_bpm as f32,
             Knob::Shift => self.mt.shift_ms as f32,
+            Knob::CountIn => self.count_in as f32,
         }
     }
 
@@ -140,6 +168,13 @@ impl App {
             Knob::Shift => {
                 self.mt.shift_ms = v.round().clamp(-300.0, 300.0) as i32;
                 self.mt_gen += 1;
+            }
+            Knob::CountIn => {
+                self.count_in = u(0.0, 32.0);
+                if self.count_in > 0 && self.bpm == 0 {
+                    self.set_note("THE COUNT-OFF NEEDS A TEMPO. TAP IT OR SET THE BPM");
+                }
+                self.sync_loop();
             }
         }
     }
@@ -269,6 +304,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn count_offs_read_in_bars_and_take_bars_typed() {
+        assert_eq!(count_in_words(0, 4), "OFF");
+        assert_eq!(count_in_words(1, 4), "1 BEAT");
+        assert_eq!(count_in_words(2, 4), "2 BEATS");
+        assert_eq!(count_in_words(4, 4), "1 BAR");
+        assert_eq!(count_in_words(8, 4), "2 BARS");
+        assert_eq!(count_in_words(6, 3), "2 BARS");
+        assert_eq!(count_in_words(6, 4), "6 BEATS");
+        assert_eq!(parse_count_in("6", 4), Some(6.0));
+        assert_eq!(parse_count_in("2 bars", 4), Some(8.0));
+        assert_eq!(parse_count_in("1 BAR", 3), Some(3.0));
+        assert_eq!(parse_count_in("off", 4), Some(0.0));
+        assert_eq!(parse_count_in("lots", 4), None);
+    }
 
     #[test]
     fn typed_times() {

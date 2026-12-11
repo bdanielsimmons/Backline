@@ -51,6 +51,7 @@ pub fn is_number_field(id: u32) -> bool {
             | F_LN_SUB
             | F_RD_BPM
             | F_PR_BPM
+            | F_COUNT_IN
             | F_PITCH
             | F_LONG_EVERY
             | F_LONG_MINS
@@ -141,6 +142,8 @@ pub const F_MY_A: u32 = 108;
 pub const F_LAB_NAME: u32 = 109;
 /// PROGRESSION LAB: a chord's own name (CALL IT > CUSTOM)
 pub const F_LAB_CUSTOM: u32 = 110;
+/// the count-off before each pass of the loop (beats, or bars typed)
+pub const F_COUNT_IN: u32 = 111;
 
 impl App {
     /// A box you can type into. Shows `shown`; returns the typed text when you press Enter or click away.

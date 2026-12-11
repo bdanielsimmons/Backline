@@ -1513,17 +1513,18 @@ impl App {
                 // the count-off is its own thing: clicks before every pass of the loop, with or without the trainer
                 centered_row(ui, "trainer_0", |ui| {
                     label(ui, "COUNT-OFF", 92.0);
-                    let ci = if self.count_in == 0 { "OFF".to_string() } else { format!("{} BEATS", self.count_in) };
-                    if retro_btn_w(ui, &ci, 92.0, self.count_in > 0)
-                        .tip(
-                            "Count-off before each pass · Click to cycle",
-                        )
-                        .clicked()
-                    {
-                        acts.push(Action::CountIn);
-                    }
+                    let ci = crate::controls::count_in_words(self.count_in, self.bar_beats());
+                    self.num_step(
+                        ui,
+                        acts,
+                        crate::tools::F_COUNT_IN,
+                        64.0,
+                        Knob::CountIn,
+                        ci,
+                        "Count-off before each pass of the loop, a beat at a time · Type a number of beats, or 2 bars",
+                    );
                     // the song's tempo the count-off clicks at: found by itself, or set here if that is wrong
-                    ui.add_space(8.0);
+                    ui.add_space(2.0);
                     label(ui, "BPM", 36.0);
                     let s = if self.bpm > 0 { self.bpm.to_string() } else { "---".to_string() };
                     self.num_step(

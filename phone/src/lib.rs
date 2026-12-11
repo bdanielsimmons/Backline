@@ -117,6 +117,18 @@ mod styles {
         crate::skin::hw_screen().0
     }
 }
+// (the desktop's names the shared drawing asks for: the stems' pictures, which the phone has none of, and repeat's
+// three states for its tip)
+mod views {
+    pub(crate) const STEM_ICONS: [[&str; 7]; 0] = [];
+}
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Repeat {
+    Off,
+    All,
+    One,
+}
 /// The settings and the log, in the app's own storage (`BACKLINE_HOME`, set at start).
 mod api {
     use std::path::PathBuf;

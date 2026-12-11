@@ -365,6 +365,9 @@ struct Looper<S: Source<Item = i16>> {
     song: u64,
     /// (lined up to follow) called off: it ends before it begins
     cancel: Option<Arc<AtomicBool>>,
+    /// the loop ended with a count-off to come: frames of silence left (the player counts you in and seeks back to A;
+    /// if it never does, paused right then, back to A by itself when they run out)
+    held: u64,
 }
 
 impl<S: Source<Item = i16>> Looper<S> {
@@ -374,14 +377,14 @@ impl<S: Source<Item = i16>> Looper<S> {
         ctl.rate.store(rate, Ordering::Relaxed);
         ctl.pos_fr.store(0, Ordering::Relaxed);
         let song = ctl.song.fetch_add(1, Ordering::Relaxed) + 1;
-        Looper { inner, ctl, ch, rate, frame: 0, sub: 0, clicks: None, clicks_gen: u32::MAX, next_beat: 0, sounding: None, click_val: 0.0, song, cancel: None }
+        Looper { inner, ctl, ch, rate, frame: 0, sub: 0, clicks: None, clicks_gen: u32::MAX, next_beat: 0, sounding: None, click_val: 0.0, song, cancel: None, held: 0 }
     }
 
     /// A song lined up to follow the one playing: it becomes the song playing as its first sample is asked for.
     fn queued(inner: S, ctl: Arc<Ctl>, cancel: Arc<AtomicBool>) -> Looper<S> {
         let ch = inner.channels().max(1);
         let rate = inner.sample_rate().max(1);
-        Looper { inner, ctl, ch, rate, frame: 0, sub: 0, clicks: None, clicks_gen: u32::MAX, next_beat: 0, sounding: None, click_val: 0.0, song: 0, cancel: Some(cancel) }
+        Looper { inner, ctl, ch, rate, frame: 0, sub: 0, clicks: None, clicks_gen: u32::MAX, next_beat: 0, sounding: None, click_val: 0.0, song: 0, cancel: Some(cancel), held: 0 }
     }
 
     /// The first beat at or after the current frame (after a seek, a loop jump or new clicks).
@@ -423,16 +426,38 @@ impl<S: Source<Item = i16>> Looper<S> {
     }
 
     fn jump_to_a(&mut self) -> bool {
+        let ok = self.back_to_a();
+        if ok {
+            self.ctl.wraps.fetch_add(1, Ordering::Relaxed);
+        }
+        ok
+    }
+
+    /// Back to the loop's start (not counted as a pass: `jump_to_a` does that).
+    fn back_to_a(&mut self) -> bool {
         let a_ms = self.ctl.a_ms.load(Ordering::Relaxed) as u64;
         if self.inner.try_seek(Duration::from_millis(a_ms)).is_ok() {
             self.frame = a_ms * self.rate as u64 / 1000;
             self.sub = 0;
-            self.ctl.wraps.fetch_add(1, Ordering::Relaxed);
             self.find_next_beat();
             true
         } else {
             false
         }
+    }
+
+    /// A count-off comes before each pass of the loop (its beats and a tempo set).
+    fn counts_off(&self) -> bool {
+        self.ctl.count_in.load(Ordering::Relaxed) > 0 && self.ctl.bpm10.load(Ordering::Relaxed) > 0
+    }
+
+    /// The loop's end with a count-off to come: silence from here, not the loop's start (the player hears the wrap,
+    /// lets the loop's end play out, counts you in and seeks back to A). Two seconds of it at most.
+    fn hold(&mut self) {
+        self.held = 2 * self.rate as u64;
+        self.sub = 0;
+        self.sounding = None;
+        self.ctl.wraps.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -454,9 +479,25 @@ impl<S: Source<Item = i16>> Iterator for Looper<S> {
         if self.ctl.song.load(Ordering::Relaxed) != self.song {
             return self.inner.next();
         }
+        if self.held > 0 {
+            // waiting for the count-off: silence (and, never counted in, back to A by itself without another count)
+            self.sub += 1;
+            if self.sub >= self.ch {
+                self.sub = 0;
+                self.held -= 1;
+                if self.held == 0 {
+                    self.back_to_a();
+                }
+            }
+            return Some(0);
+        }
         if self.sub == 0 && self.ctl.loop_on.load(Ordering::Relaxed) {
             let b = self.ctl.b_ms.load(Ordering::Relaxed) as u64 * self.rate as u64 / 1000;
             if self.frame == b {
+                if self.counts_off() {
+                    self.hold();
+                    return self.next();
+                }
                 self.jump_to_a();
             }
         }
@@ -464,6 +505,10 @@ impl<S: Source<Item = i16>> Iterator for Looper<S> {
             Some(s) => s,
             None => {
                 // the loop end is at (or past) the end of the file
+                if self.ctl.loop_on.load(Ordering::Relaxed) && self.counts_off() {
+                    self.hold();
+                    return self.next();
+                }
                 if self.ctl.loop_on.load(Ordering::Relaxed) && self.jump_to_a() {
                     self.inner.next()?
                 } else {
@@ -490,6 +535,7 @@ passes_on!(Looper, frame |_me| None, seek |me, pos| {
     me.inner.try_seek(pos)?;
     me.frame = (pos.as_secs_f64() * me.rate as f64) as u64;
     me.sub = 0;
+    me.held = 0;
     me.ctl.pos_fr.store(me.frame, Ordering::Relaxed);
     me.find_next_beat();
     Ok(())
@@ -1997,6 +2043,38 @@ mod tests {
             assert_eq!(first_on(&mut l), 60000);
         }
         assert!(ctl.wraps() >= 2);
+    }
+
+    #[test]
+    fn a_count_off_comes_after_the_loop_ends_not_after_its_start_plays() {
+        // a steady 48 kHz stereo song, looped from 0.5 s to 1 s with a 4-beat count-off: at B silence (one pass
+        // counted), never the loop's start; the player's seek back to A brings the song in again
+        let song = rodio::buffer::SamplesBuffer::new(2, 48000, vec![1000i16; 48000 * 2 * 3]);
+        let ctl = Arc::new(Ctl::new());
+        let mut l = Looper::new(song, ctl.clone());
+        ctl.set_loop(true, 0.5, 1.0);
+        ctl.set_count_in(4, 120.0);
+        l.try_seek(Duration::from_millis(500)).unwrap();
+        let w0 = ctl.wraps();
+        let heard: Vec<i16> = (0..48000 * 2).map(|_| l.next().unwrap()).collect();
+        assert!(heard[..24000 * 2].iter().all(|v| *v == 1000), "the loop plays to B");
+        assert!(heard[24000 * 2..].iter().all(|v| *v == 0), "then silence, not A again");
+        assert_eq!(ctl.wraps(), w0 + 1);
+        l.try_seek(Duration::from_millis(500)).unwrap();
+        assert_eq!(l.next(), Some(1000));
+        // never counted in (paused right at B): back to A by itself after two seconds, not counted again
+        for _ in 0..(24000 - 1) * 2 + 1 {
+            l.next();
+        }
+        let w1 = ctl.wraps();
+        let gap = (0..2 * 48000 * 2).filter(|_| l.next() == Some(0)).count();
+        assert_eq!(gap, 2 * 48000 * 2);
+        assert_eq!(l.next(), Some(1000));
+        assert_eq!(ctl.wraps(), w1 + 1);
+        // no count-off: straight round from B to A, as before
+        ctl.set_count_in(0, 120.0);
+        l.try_seek(Duration::from_millis(990)).unwrap();
+        assert!((0..48000).all(|_| l.next() == Some(1000)));
     }
 
     fn tone(secs: f32) -> rodio::buffer::SamplesBuffer<i16> {

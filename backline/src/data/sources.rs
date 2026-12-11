@@ -377,7 +377,18 @@ pub fn ytdlp_download() -> Result<PathBuf, String> {
     let tmp = dir.join("yt-dlp.download");
     std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
     let fin = dir.join(exe_name());
-    std::fs::rename(&tmp, &fin).map_err(|e| format!("could not replace yt-dlp ({})", e))?;
+    if std::fs::rename(&tmp, &fin).is_err() {
+        // (yt-dlp running right now, on Windows: the copy in use moved aside - a running program's file can be
+        // renamed, not replaced - the new one put in its place, and the old one cleared when it's free)
+        let old = dir.join(format!("{}.old", exe_name()));
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(&fin, &old).map_err(|e| format!("could not replace yt-dlp ({})", e))?;
+        if let Err(e) = std::fs::rename(&tmp, &fin) {
+            let _ = std::fs::rename(&old, &fin);
+            return Err(format!("could not replace yt-dlp ({})", e));
+        }
+        let _ = std::fs::remove_file(&old);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -913,6 +924,7 @@ pub fn yt_info(vid: &str) -> Result<Ext, String> {
     let out = command(&exe)
         .args(["--no-playlist", "--no-warnings", "--dump-single-json"])
         .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
+        .args(if site_of(vid) == "YouTube" { js_args() } else { Vec::new() })
         .arg(&url)
         .timed("reading a YouTube video")
         .map_err(|e| format!("could not run yt-dlp: {}", e))?;
@@ -964,8 +976,178 @@ pub fn yt_info(vid: &str) -> Result<Ext, String> {
     })
 }
 
-/// Download the audio of a clip (AAC in an m4a, which the player can decode) and return the bytes.
+/// Download the audio of a clip (AAC in an m4a, which the player can decode) and return the bytes. YouTube turns a
+/// run away now and then (a 403 on the download, or its "not a bot" check) and lets the next one through: tried once
+/// more after a moment, then said in plain words.
 pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
+    let site = site_of(src);
+    keep_ytdlp_current();
+    match yt_fetch_once(src) {
+        Err(e) if turned_away(&e) => {
+            crate::api::log(&format!("youtube {}: turned away, trying once more ({})", src, e));
+            // (YouTube's challenges answered from now on, with QuickJS: a few seconds more a song, but let through)
+            if site != "YouTube" || !js_on() {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            yt_fetch_once(src).map_err(|e| yt_plain(site, e))
+        }
+        r => r.map_err(|e| yt_plain(site, e)),
+    }
+}
+
+// ------------------------------------------------- YouTube's challenges (QuickJS) and yt-dlp kept current
+/// QuickJS-NG, the small JavaScript engine yt-dlp answers YouTube's challenges with (YouTube turns away more and more
+/// of what yt-dlp asks for without one): this release, checked against its SHA-256 as GitHub lists it.
+const QJS_RELEASE: &str = "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/";
+fn qjs_asset() -> Option<(&'static str, &'static str)> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    Some(match (os, arch) {
+        ("windows", "x86_64") => ("qjs-windows-x86_64.exe", "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7"),
+        ("windows", "x86") => ("qjs-windows-x86.exe", "79aa85a8208596dc04333e99726c254d43b9e814803f2100ea593341f2c95b0e"),
+        ("macos", "aarch64") => ("qjs-darwin-arm64", "91fe89916d3b0a6c01c4dc8382a99c3c1fd91ecfc214aa81ca051902bcce590d"),
+        ("macos", "x86_64") => ("qjs-darwin-x86_64", "fa2c5dc78095daff566b32fab995ced12927875253b84216b91b834af2ef2b74"),
+        ("linux", "x86_64") => ("qjs-linux-x86_64", "85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d"),
+        ("linux", "aarch64") => ("qjs-linux-aarch64", "2c005c7171424a598d31c53c8dc4a0ae2e4958eb6fbb37908c885a307c78187c"),
+        _ => return None,
+    })
+}
+
+/// Where QuickJS is kept: beside yt-dlp (`qjs.exe` / `qjs`, the name yt-dlp looks for).
+fn qjs_path() -> PathBuf {
+    ytdlp_dir().join(if cfg!(windows) { "qjs.exe" } else { "qjs" })
+}
+
+/// Whether yt-dlp answers YouTube's challenges this session (switched on the first time YouTube turns a song away).
+static JS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Switch on answering YouTube's challenges, fetching QuickJS the first time: whether it's on (false: no QuickJS for
+/// this computer, or it couldn't be fetched; tried again next time).
+fn js_on() -> bool {
+    use std::sync::atomic::Ordering;
+    static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
+    if JS_ON.load(Ordering::Relaxed) {
+        return true;
+    }
+    let ok = qjs_path().is_file() || {
+        let r = qjs_download();
+        match &r {
+            Ok(p) => crate::api::log(&format!("youtube: QuickJS in place to answer YouTube's challenges ({})", p.display())),
+            Err(e) => crate::api::log(&format!("youtube: couldn't get QuickJS: {}", e)),
+        }
+        r.is_ok()
+    };
+    JS_ON.store(ok, Ordering::Relaxed);
+    ok
+}
+
+/// yt-dlp's `--js-runtimes quickjs:<path>` once answering YouTube's challenges is on.
+fn js_args() -> Vec<String> {
+    if JS_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        vec!["--js-runtimes".to_string(), format!("quickjs:{}", qjs_path().display())]
+    } else {
+        Vec::new()
+    }
+}
+
+/// QuickJS from its GitHub release into Backline's folder, its SHA-256 checked first.
+fn qjs_download() -> Result<PathBuf, String> {
+    use sha2::Digest;
+    crate::api::guard()?;
+    let (name, sha) = qjs_asset().ok_or("no QuickJS for this computer")?;
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+    let bytes = client.get(format!("{}{}", QJS_RELEASE, name)).send().map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().map_err(|e| e.to_string())?;
+    let got: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{:02x}", b)).collect();
+    if got != sha {
+        return Err("QuickJS didn't match its published SHA-256".to_string());
+    }
+    let dir = ytdlp_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join("qjs.download");
+    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
+    let fin = qjs_path();
+    std::fs::rename(&tmp, &fin).map_err(|e| e.to_string())?;
+    Ok(fin)
+}
+
+/// yt-dlp kept current (YouTube changes, yt-dlp follows within days): Backline's own copy, looked over once a day
+/// in the background the first time a clip is fetched, and replaced when GitHub has a newer release.
+fn keep_ytdlp_current() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    let mark = ytdlp_dir().join(".checked");
+    let fresh = std::fs::metadata(&mark).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 20 * 3600);
+    // (only the copy Backline got itself: one on PATH is someone else's to update)
+    let ours = ytdlp_path().filter(|p| p.starts_with(ytdlp_dir()));
+    let Some(exe) = ours.filter(|_| !fresh && !ASKED.swap(true, Ordering::Relaxed) && crate::api::guard().is_ok()) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let Some(have) = ytdlp_version(&exe) else { return };
+        let Some(newest) = newest_ytdlp() else { return };
+        if !newer(&newest, &have) {
+            let _ = std::fs::write(&mark, "");
+            return;
+        }
+        // (not replaced while a song is being fetched with it, on Windows: tried again next time Backline opens)
+        match ytdlp_download() {
+            Ok(_) => {
+                ytdlp_changed();
+                let _ = std::fs::write(&mark, "");
+                crate::api::log(&format!("youtube: yt-dlp brought up to date ({} -> {})", have, newest));
+            }
+            Err(e) => crate::api::log(&format!("youtube: couldn't bring yt-dlp up to date ({}): {}", newest, e)),
+        }
+    });
+}
+
+/// A yt-dlp's version.
+fn ytdlp_version(exe: &Path) -> Option<String> {
+    let out = command(exe).arg("--version").output().ok()?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !v.is_empty()).then_some(v)
+}
+
+/// yt-dlp's newest release, by name (GitHub's latest-release page leads to its tag).
+fn newest_ytdlp() -> Option<String> {
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)).build().ok()?;
+    let r = client.head("https://github.com/yt-dlp/yt-dlp/releases/latest").send().ok()?;
+    let tag = r.url().path().rsplit("/tag/").next().filter(|t| !t.contains('/'))?.to_string();
+    tag.chars().next().filter(char::is_ascii_digit).map(|_| tag)
+}
+
+/// Whether release `a` is newer than `b` (yt-dlp's are dates: 2026.12.06, a nightly's 2026.12.06.123456).
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(a) > parts(b)
+}
+
+/// YouTube saying no to this run (worth another): a 403 on the download, or its "Sign in to confirm you're not a bot".
+fn turned_away(e: &str) -> bool {
+    let e = e.to_lowercase();
+    e.contains("http error 403") || e.contains("not a bot") || e.contains("sign in to confirm")
+}
+
+/// YouTube's refusals in plain words (others as yt-dlp said them).
+fn yt_plain(site: &str, err: String) -> String {
+    let e = err.to_lowercase();
+    if site != "YouTube" {
+        err
+    } else if e.contains("not a bot") || e.contains("sign in to confirm") {
+        "YouTube wants to check this computer isn't a robot - try again in a few minutes".to_string()
+    } else if e.contains("http error 403") {
+        "YouTube turned the download away - press play to try again".to_string()
+    } else {
+        err
+    }
+}
+
+fn yt_fetch_once(src: &str) -> Result<Vec<u8>, String> {
     let exe = ytdlp_path().ok_or_else(|| "yt-dlp is not installed - press GET YT-DLP".to_string())?;
     let tmp = crate::api::config_dir().join("tmp");
     let _ = std::fs::create_dir_all(&tmp);
@@ -997,6 +1179,7 @@ pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
     let mut child = command(&exe)
         .args(["--no-playlist", "--no-progress", "--no-continue", "-f", formats])
         .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
+        .args(if site_of(src) == "YouTube" { js_args() } else { Vec::new() })
         .arg("-o")
         .arg(tmp.join(format!("{}.%(ext)s", run)))
         .arg(&url)
@@ -1677,6 +1860,41 @@ mod tests {
         assert_eq!(super::explorer_select(r"\\?\C:\Users\me\a b.wav"), r#"/select,"C:\Users\me\a b.wav""#);
     }
 
+    /// QuickJS fetched (its SHA-256 checked) and YouTube's challenges answered with it; yt-dlp's newest release read
+    /// (run by hand: BACKLINE_HOME with yt-dlp in its bin folder).
+    #[test]
+    #[ignore]
+    fn youtube_challenges_answered_with_quickjs() {
+        assert!(js_on(), "QuickJS in place");
+        assert!(qjs_path().is_file());
+        let t0 = Instant::now();
+        let b = yt_fetch_once("BfgUj860hG8").expect("fetched");
+        assert!(b.len() > 1_000_000);
+        let log = std::fs::read_to_string(crate::api::config_dir().join("log.txt")).unwrap();
+        println!("FETCHED {} bytes in {:.1} s; {}", b.len(), t0.elapsed().as_secs_f32(), log.lines().rev().find(|l| l.contains("youtube BfgUj860hG8")).unwrap_or(""));
+        let newest = newest_ytdlp().expect("newest yt-dlp");
+        println!("NEWEST yt-dlp {}, have {:?}", newest, ytdlp_version(&ytdlp_dir().join(exe_name())));
+        // an older yt-dlp brought up to date in the background
+        let _ = std::fs::remove_file(ytdlp_dir().join(".checked"));
+        keep_ytdlp_current();
+        let t0 = Instant::now();
+        // (yt-dlp started alongside, as a song fetched meanwhile would: the update goes in all the same)
+        let busy = std::process::Command::new(ytdlp_dir().join(exe_name())).arg("--version").spawn();
+        let said = |l: &&str| l.contains("yt-dlp brought up to date") || l.contains("couldn't bring");
+        let line = loop {
+            let log = std::fs::read_to_string(crate::api::config_dir().join("log.txt")).unwrap_or_default();
+            if let Some(l) = log.lines().rev().take(5).find(said) {
+                break l.to_string();
+            }
+            assert!(t0.elapsed() < Duration::from_secs(120), "nothing logged");
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        let _ = busy.map(|mut c| c.wait());
+        println!("UPDATED in {:.1} s: {}", t0.elapsed().as_secs_f32(), line);
+        assert_eq!(ytdlp_version(&ytdlp_dir().join(exe_name())), Some(newest));
+        assert!(ytdlp_dir().join(".checked").is_file());
+    }
+
     /// Fetching a YouTube song logs how long each part took (run by hand: BACKLINE_HOME with yt-dlp in its bin folder).
     #[test]
     #[ignore]
@@ -1939,6 +2157,20 @@ mod smoke {
 #[cfg(test)]
 mod details_tests {
     use super::*;
+
+    #[test]
+    fn youtube_turning_a_run_away_is_tried_again_and_said_plainly() {
+        let bot = "ERROR: [youtube] BfgUj860hG8: Sign in to confirm you\u{2019}re not a bot. This helps protect our community.";
+        let gone = "ERROR: unable to download video data: HTTP Error 403: Forbidden";
+        assert!(turned_away(bot) && turned_away(gone));
+        assert!(!turned_away("ERROR: [youtube] abc: Video unavailable"));
+        assert!(yt_plain("YouTube", bot.to_string()).starts_with("YouTube wants to check"));
+        assert!(yt_plain("YouTube", gone.to_string()).starts_with("YouTube turned the download away"));
+        assert_eq!(yt_plain("SoundCloud", gone.to_string()), gone);
+        assert_eq!(yt_plain("YouTube", "Video unavailable".to_string()), "Video unavailable");
+        assert!(newer("2026.12.06", "2026.11.23") && newer("2026.12.06.123456", "2026.12.06") && newer("2027.01.02", "2026.12.31"));
+        assert!(!newer("2026.11.23", "2026.11.23") && !newer("2026.10.26", "2026.11.23"));
+    }
 
     #[test]
     fn composers_read_the_way_people_write_them() {

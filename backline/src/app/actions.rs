@@ -332,7 +332,6 @@ pub(crate) enum Action {
     Continue,
     Trainer,
     TapTempo,
-    CountIn,
     Chan,
     Transpose(i32),
     /// EXPORT: save one WAV with the panel's choices
@@ -2333,6 +2332,10 @@ impl App {
                 let v = self.knob_val(k) + d as f32 * knob_step(k);
                 self.knob_set(k, v);
             }
+            Action::SetKnob(Knob::CountIn, text) => match parse_count_in(&text, self.bar_beats()) {
+                Some(v) => self.knob_set(Knob::CountIn, v),
+                None => self.set_note("TYPE THE BEATS, OR BARS LIKE 2 BARS"),
+            },
             Action::SetKnob(k, text) if matches!(k, Knob::Beats) && text.contains('/') => {
                 // a whole meter typed in one go, like 11/17
                 let mut it = text.split('/').map(|s| s.trim().parse::<f32>().ok());
@@ -2619,17 +2622,6 @@ impl App {
                 } else {
                     self.set_note("KEEP TAPPING...");
                 }
-            }
-            Action::CountIn => {
-                self.count_in = match self.count_in {
-                    0 => 2,
-                    2 => 4,
-                    _ => 0,
-                };
-                if self.count_in > 0 && self.bpm == 0 {
-                    self.set_note("THE COUNT-OFF NEEDS A TEMPO. TAP IT OR SET THE BPM");
-                }
-                self.sync_loop();
             }
             Action::Chan => {
                 self.chan = (self.chan + 1) % CHAN_NAMES.len() as u32;
