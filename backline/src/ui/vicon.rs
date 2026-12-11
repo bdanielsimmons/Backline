@@ -365,6 +365,13 @@ pub fn named(p: &egui::Painter, r: Rect, name: &str, col: Color32) {
             pen.ring(&pen.arc(0.5, 0.5, 0.19, 0.0, 360.0));
             pen.dot(0.72, 0.28, 0.05);
         }
+        // posts passed round: a share sign, three dots joined
+        "social" => {
+            pen.line(&[(0.76, 0.18), (0.24, 0.5), (0.76, 0.82)]);
+            for (x, y) in [(0.76, 0.18), (0.24, 0.5), (0.76, 0.82)] {
+                pen.dot(x, y, 0.17);
+            }
+        }
         // a short video: a phone stood up, a play sign on it
         "tiktok" => {
             pen.frame(0.24, 0.06, 0.76, 0.94, 0.12);

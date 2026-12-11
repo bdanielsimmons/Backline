@@ -1355,6 +1355,8 @@ app_state! {
     soc_busy: bool,
     soc_msg: [String; 2],
     soc_in: [String; 2],
+    /// SOCIAL's tab you were on last (0 Instagram, 1 TikTok): where the side list's Social and the SOCIAL tab go back to
+    soc_k: u8,
     sc_in: String,
     marker_drag: u8,
     /// Now Playing's seek bar: the loop end being dragged there (1: A, 2: B)

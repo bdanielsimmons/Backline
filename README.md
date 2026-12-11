@@ -19,7 +19,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 
 <!-- whats-new -->
 - Split line: line up several songs to split into stems, from any song's right-click menu
-- Instagram and TikTok: their own pages under Social; paste a post's link to keep its sound for practice, no account needed
+- Social, under Music: Instagram and TikTok tabs; paste a post's link to keep its sound for practice, no account needed
 - Ear and Voice drills: name and sing intervals, chords and scales, hear a harmony drone, sing pitches with a live tuner
 - Stems in six parts: mute the guitar or the piano and play along in its place
 - Phone app made comfier: tabs along the bottom, a Now Playing tab with big keys, Back button, text size

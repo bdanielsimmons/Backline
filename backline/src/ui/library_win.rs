@@ -1588,10 +1588,8 @@ impl App {
             ("folder", "Files", here(Sec::Files) && !there, 5),
             ("cloud", "SoundCloud", here(Sec::Sc), 6),
             ("youtube", "YouTube", here(Sec::Yt), 7),
-            // posts' sound, each site its own page (through yt-dlp too, never signed in)
-            ("", "Social", false, 0),
-            ("instagram", "Instagram", here(Sec::Insta), 19),
-            ("tiktok", "TikTok", here(Sec::Tiktok), 23),
+            // posts' sound: one place, Instagram and TikTok its tabs (through yt-dlp too, never signed in)
+            ("social", "Social", here(Sec::Insta) || here(Sec::Tiktok), 19),
         ];
         if practice_tools() {
             rows.extend([
@@ -1751,8 +1749,8 @@ impl App {
             }
             6 => acts.push(Action::Section(Sec::Sc)),
             7 => acts.push(Action::Section(Sec::Yt)),
-            19 => acts.push(Action::Section(Sec::Insta)),
-            23 => acts.push(Action::Section(Sec::Tiktok)),
+            // (Social: back to the tab you were on)
+            19 => acts.push(Action::Section(if self.soc_k == 1 { Sec::Tiktok } else { Sec::Insta })),
             10 => acts.push(Action::Section(Sec::Tunes)),
             11 => acts.push(Action::Section(Sec::Diary)),
             12 => acts.push(Action::Section(Sec::Loops)),

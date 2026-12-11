@@ -396,7 +396,7 @@ impl App {
         if !self.offline {
             places.push(("HOME", 1));
         }
-        places.extend([("MY TRACKS", 2), ("LISTS", 3), ("TIDAL", 4), ("FILES", 5), ("SOUNDCLOUD", 6), ("YOUTUBE", 7)]);
+        places.extend([("MY TRACKS", 2), ("LISTS", 3), ("TIDAL", 4), ("FILES", 5), ("SOUNDCLOUD", 6), ("YOUTUBE", 7), ("SOCIAL", 19)]);
         heads.push((places.len(), "REPERTOIRE"));
         places.extend([("TUNES", 10), ("CHART", 18), ("LOOPS", 12), ("CHORD MELODIES", 16)]);
         heads.push((places.len(), "THEORY"));
@@ -595,17 +595,20 @@ impl App {
             (Sec::Files, "FILES"),
             (Sec::Sc, "SOUNDCLOUD"),
             (Sec::Yt, "YT"),
-            (Sec::Insta, "INSTAGRAM"),
-            (Sec::Tiktok, "TIKTOK"),
+            // (one tab for both: Instagram and TikTok are its own tabs, on its page)
+            (Sec::Insta, "SOCIAL"),
             (Sec::Mine, "|"),
             (Sec::Mine, "MY TRACKS"),
             (Sec::Lists, "LISTS"),
         ]);
-        let cur = items.iter().position(|s| s.0 == self.sec && s.1 != "|").unwrap_or(0);
+        let sec = if self.sec == Sec::Tiktok { Sec::Insta } else { self.sec };
+        let cur = items.iter().position(|s| s.0 == sec && s.1 != "|").unwrap_or(0);
         if let Some(i) = sub_tabs(ui, &items, cur) {
             match items[i].0 {
                 // TIDAL goes back to the Tidal page you had
                 Sec::Tidal if self.page.is_none() => acts.push(Action::Home),
+                // SOCIAL to the tab you had
+                Sec::Insta if self.soc_k == 1 => acts.push(Action::Section(Sec::Tiktok)),
                 s => acts.push(Action::Section(s)),
             }
         }
@@ -1352,19 +1355,24 @@ impl App {
     }
 
     // ----------------------------------------------------------- SOCIAL
-    /// SOCIAL > INSTAGRAM (`k` 0) or TIKTOK (1): a post's link in, its sound kept as a clip (through yt-dlp, as
-    /// YouTube's; never signed in), the clips from that site, the liked ones.
+    /// SOCIAL, its tabs INSTAGRAM (`k` 0) and TIKTOK (1): a post's link in, its sound kept as a clip (through yt-dlp,
+    /// as YouTube's; never signed in), the clips from that site, the liked ones.
     pub(crate) fn social_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, k: u8) {
         let k = k.min(1);
         let i = k as usize;
-        let (name, what, hint) = if k == 0 {
-            ("INSTAGRAM", "a reel's sound, for practice", "Paste an Instagram reel or post link")
-        } else {
-            ("TIKTOK", "a video's sound, for practice", "Paste a TikTok video link")
-        };
+        // (the tab you're on, for the next time Social opens)
+        self.soc_k = k;
+        let hint = if k == 0 { "Paste an Instagram reel or post link" } else { "Paste a TikTok video link" };
         ui.add_space(6.0);
-        title_line(ui, name, 3.0, pal().ink);
-        title_line(ui, what, 2.0, pal().ink2);
+        title_line(ui, "SOCIAL", 3.0, pal().ink);
+        title_line(ui, "a post's sound, for practice", 2.0, pal().ink2);
+        ui.add_space(4.0);
+        let tabs = [(Sec::Insta, "INSTAGRAM"), (Sec::Tiktok, "TIKTOK")];
+        if let Some(t) = sub_tabs(ui, &tabs, i) {
+            if t != i {
+                acts.push(Action::Section(tabs[t].0));
+            }
+        }
         ui.add_space(4.0);
         let have = sources::ytdlp_path().is_some();
         if !have {

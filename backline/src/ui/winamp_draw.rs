@@ -1318,8 +1318,15 @@ pub(crate) fn display_case(text: &str) -> std::borrow::Cow<'_, str> {
                 || matches!(next, "AND" | "OR" | "-" | "&" | "=")
                 || (matches!(prev, "AND" | "OR" | "TO" | "&" | "-" | "=") && !word(next)));
         // names spelled their own way
-        const NAMES: [(&str, &str); 5] =
-            [("SOUNDCLOUD", "SoundCloud"), ("YOUTUBE", "YouTube"), ("IREAL", "iReal"), ("TIDAL", "Tidal"), ("YT-DLP", "yt-dlp")];
+        const NAMES: [(&str, &str); 7] = [
+            ("SOUNDCLOUD", "SoundCloud"),
+            ("YOUTUBE", "YouTube"),
+            ("IREAL", "iReal"),
+            ("TIDAL", "Tidal"),
+            ("YT-DLP", "yt-dlp"),
+            ("TIKTOK", "TikTok"),
+            ("TIKTOKS", "TikToks"),
+        ];
         // roman numerals of a progression ("I-IV-V", "II-V-I") or a chord over a bass ("IV/V") stay as they are
         let joint = |c: char| c == '-' || c == '/';
         let roman = !core.is_empty()
@@ -1702,5 +1709,7 @@ mod tests {
         assert_eq!(display_case("OVER A7 OR A BLUES"), "Over A7 or A blues");
         assert_eq!(display_case("OR A♭ BLUES OVER THE A♭ SCALE"), "Or A♭ blues over the A♭ scale");
         assert_eq!(display_case("SOUNDCLOUD"), "SoundCloud");
+        assert_eq!(display_case("TIKTOK"), "TikTok");
+        assert_eq!(display_case("MY TIKTOKS"), "My TikToks");
     }
 }
