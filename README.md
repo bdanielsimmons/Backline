@@ -18,6 +18,8 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Split line: line up several songs to split into stems, from any song's right-click menu
+- TikTok and Instagram links: paste one on the YouTube page to keep its sound for practice
 - Ear and Voice drills: name and sing intervals, chords and scales, hear a harmony drone, sing pitches with a live tuner
 - Stems in six parts: mute the guitar or the piano and play along in its place
 - Phone app made comfier: tabs along the bottom, a Now Playing tab with big keys, Back button, text size
@@ -26,9 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Backline for iPhone: the phone app's YouTube songs and practice tools, on the download page
 - Backline for Android phones: YouTube songs into the practice tools, on the download page
 - Hardware's Now Playing as a reel-to-reel tape deck
-- Studio style: every part a screen in a black body, LCD time, the song in dot type, lyrics and visuals on the screen
-- Styles: pick Streaming, Ambient Color or Hardware on the Skins page, each with its own colors
-- NOTES ON THE NECK in Ear Training: learn the note names on the fretboard, one string's landmarks at a time
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
