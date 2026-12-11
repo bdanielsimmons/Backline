@@ -335,10 +335,20 @@ pub(crate) fn hsl(h: f32, s: f32, l: f32) -> Color32 {
     Color32::from_rgb(u(r), u(g), u(b))
 }
 
-/// A cover for a song with no picture (the owner's pick, 2026-12-11): a soft blend of two shades of one colour made
-/// from its album's name (the artist's when there's no album, else the song's), lit softly in the top left corner.
-/// Big enough (Now Playing, album cards), the name in big type at the foot and the artist small at the top; small
-/// (rows, the player) only the colour. One album, one colour; soft in dark looks and light ones; grey in Greyscale.
+/// The look's darkest and lightest colours (of its writing, panels, lists and the window behind): what a drawn cover
+/// is made of, so it goes with the look.
+fn look_ends() -> (Color32, Color32) {
+    let p = pal();
+    let lum = |c: &&Color32| c.r() as u32 * 3 + c.g() as u32 * 6 + c.b() as u32;
+    let all = [p.ink, p.ink2, p.app_bg, p.panel, p.panel_dk, p.display];
+    (*all.iter().min_by_key(lum).unwrap_or(&p.ink), *all.iter().max_by_key(lum).unwrap_or(&p.display))
+}
+
+/// A cover for a song with no picture (the owner's pick, 2026-12-11; darker and in the look's own colours since
+/// 12-11, as asked): the look's darkest colour with a little of a colour made from the album's name (the artist's
+/// when there's no album, else the song's) through it, lit softly in the top left corner. Big enough (Now Playing,
+/// album cards), the name in big type at the foot and the artist small at the top, in the look's lightest colour;
+/// small (rows, the player) only the colour. One album, one colour; grey in Greyscale.
 pub(crate) fn paint_drawn(p: &egui::Painter, rect: Rect, names: Option<&CoverNames>, gray: bool) {
     let s = rect.width().min(rect.height());
     if s < 2.0 {
@@ -346,15 +356,13 @@ pub(crate) fn paint_drawn(p: &egui::Painter, rect: Rect, names: Option<&CoverNam
     }
     let r = Rect::from_center_size(rect.center(), Vec2::splat(s));
     let p = p.with_clip_rect(r.intersect(p.clip_rect()));
-    let light = {
-        let k = pal().ink;
-        (k.r() as u32 + k.g() as u32 + k.b() as u32) < 384
-    };
     let key = names.map_or("", |n| [&n.album, &n.artist, &n.title].into_iter().map(|t| t.trim()).find(|t| !t.is_empty()).unwrap_or(""));
-    let sat = if names.is_none() || gray || crate::skin::mono() { 0.0 } else { 0.32 };
-    let h = name_hue(key);
-    let (l1, l2) = if light { (0.84, 0.68) } else { (0.40, 0.16) };
-    let (c1, c2) = (hsl(h, sat, l1), hsl(h, sat, l2));
+    let sat = if names.is_none() || gray || crate::skin::mono() { 0.0 } else { 0.5 };
+    let tint = hsl(name_hue(key), sat, 0.45);
+    let (dark, lite) = look_ends();
+    // (a third of the album's colour at the top left, a tenth at the foot, where the name is)
+    let c1 = dark.lerp_to_gamma(tint, 0.34).lerp_to_gamma(lite, 0.05);
+    let c2 = dark.lerp_to_gamma(tint, 0.1);
     let mid = c1.lerp_to_gamma(c2, 0.5);
     // the blend, top left to bottom right
     let mut m = egui::Mesh::default();
@@ -364,8 +372,8 @@ pub(crate) fn paint_drawn(p: &egui::Painter, rect: Rect, names: Option<&CoverNam
     m.add_triangle(0, 1, 2);
     m.add_triangle(0, 2, 3);
     p.add(egui::Shape::mesh(m));
-    // the light: the colour's neighbour, fading out from near the top left corner
-    let lc = hsl(h + 50.0, sat, l1);
+    // the light: more of the album's colour, fading out from near the top left corner
+    let lc = dark.lerp_to_gamma(tint, 0.55).lerp_to_gamma(lite, 0.1);
     let (o, rad) = (Pos2::new(r.min.x + s * 0.28, r.min.y + s * 0.22), s * 0.68);
     let mut m = egui::Mesh::default();
     m.colored_vertex(o, lc);
@@ -375,8 +383,20 @@ pub(crate) fn paint_drawn(p: &egui::Painter, rect: Rect, names: Option<&CoverNam
         m.add_triangle(0, 1 + k, 1 + (k + 1) % N);
     }
     p.add(egui::Shape::mesh(m));
-    let Some(n) = names.filter(|_| s >= 96.0) else { return };
-    let ink = if light { hsl(h, sat.min(0.30), 0.24) } else { hsl(h, sat.min(0.30), 0.88) };
+    if let Some(n) = names {
+        paint_drawn_words(&p, r, n, lite.lerp_to_gamma(tint, 0.1), None);
+    }
+}
+
+/// A drawn cover's names, on a cover big enough for them (96 px): the artist small at the top, the song's name as big
+/// as fits at the foot (never off the edge), in `ink`; `edge` rings the letters (Studio's covers in ink: the glass
+/// round the ink, so they read over its dots).
+pub(crate) fn paint_drawn_words(p: &egui::Painter, rect: Rect, n: &CoverNames, ink: Color32, edge: Option<Color32>) {
+    let s = rect.width().min(rect.height());
+    if s < 96.0 {
+        return;
+    }
+    let r = Rect::from_center_size(rect.center(), Vec2::splat(s));
     let pad = s * 0.08;
     let w = s - pad * 2.0;
     let line = |text: &str, size: f32, col: Color32, rows: usize| {
@@ -385,33 +405,51 @@ pub(crate) fn paint_drawn(p: &egui::Painter, rect: Rect, names: Option<&CoverNam
         job.wrap.overflow_character = Some('\u{2026}');
         p.layout_job(job)
     };
+    // (the ring first, a little out all round, then the letters)
+    let put = |at: Pos2, g: std::sync::Arc<egui::Galley>, col: Color32, size: f32, heavy: f32| {
+        if let Some(e) = edge {
+            let o = (size * 0.06).max(1.5);
+            for k in 0..8 {
+                p.galley_with_override_text_color(at + Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4) * o + Vec2::new(heavy * 0.5, 0.0), g.clone(), e);
+            }
+        }
+        for dx in [0.0, heavy * 0.5, heavy] {
+            p.galley(at + Vec2::new(dx, 0.0), g.clone(), col);
+        }
+    };
     // the artist, small at the top
     let mut top = r.min.y + pad;
     if !n.artist.trim().is_empty() {
         let g = line(n.artist.trim(), s * 0.055, ink.gamma_multiply(0.8), 1);
         top += g.size().y + pad * 0.5;
-        p.galley(Pos2::new(r.min.x + pad, r.min.y + pad), g, ink);
+        put(Pos2::new(r.min.x + pad, r.min.y + pad), g, ink, s * 0.055, 0.0);
     }
-    // the name, as big as fits under it (never off the edge), at the foot
+    // the name, as big as fits under it whole - no word broken, nothing cut short - at the foot
     let title = n.title.trim();
     if title.is_empty() {
         return;
     }
     let room = r.max.y - pad - top;
+    // (tried at one size and scaled - type grows in step with its size - so only that size and the one chosen are
+    // made: every size laid out keeps its letters in the font's memory)
+    const AT: f32 = 32.0;
+    let f = egui::FontId::proportional(AT);
+    let widest = title.split_whitespace().map(|t| p.layout_no_wrap(t.to_string(), f.clone(), ink).size().x).fold(0.0, f32::max);
     let mut size = s * 0.2;
-    let g = loop {
-        let g = line(title, size, ink, 3);
-        if (g.size().y <= room && g.size().x <= w + 0.5) || size < s * 0.07 {
-            break g;
+    loop {
+        let k = size / AT;
+        let mut job = egui::text::LayoutJob::simple(title.to_string(), f.clone(), ink, w / k);
+        job.wrap.max_rows = 3;
+        let g = p.layout_job(job);
+        if (g.size().y * k <= room && !g.elided && widest * k <= w) || size < s * 0.07 {
+            break;
         }
         size *= 0.9;
-    };
-    let at = Pos2::new(r.min.x + pad, r.max.y - pad - g.size().y);
-    // a little heavier than the font's own weight
-    let b = (size * 0.03).max(0.5);
-    for dx in [0.0, b * 0.5, b] {
-        p.galley(at + Vec2::new(dx, 0.0), g.clone(), ink);
     }
+    let g = line(title, size, ink, 3);
+    let at = Pos2::new(r.min.x + pad, r.max.y - pad - g.size().y);
+    // (a little heavier than the font's own weight)
+    put(at, g, ink, size, (size * 0.03).max(0.5));
 }
 
 /// Covers shown as records instead of squares (click a cover to switch). Saved in the settings.

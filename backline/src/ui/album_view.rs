@@ -614,6 +614,10 @@ impl App {
                     let cs = Rect::from_min_size(head.min, Vec2::splat(64.0));
                     if let Some(id) = tex {
                         egui::Image::new(egui::load::SizedTexture::new(id, cs.size())).rounding(Rounding::same(6.0)).paint_at(ui, cs);
+                    } else if let Some(tr) = self.cur_track().filter(|t| t.cover.is_empty() || self.images.failed(&cover_url(&t.cover, 640))) {
+                        // (no picture: the drawn cover)
+                        crate::cover_names(&tr.title, &tr.artist, &tr.album);
+                        crate::paint_page_art(ui, &mut self.images, "", cs, false);
                     }
                     if let Some(tr) = self.cur_track() {
                         ptext_fit(p, Pos2::new(cs.max.x + 14.0, cs.center().y - 10.0), Align::Min, &tr.title, 2.4, head.width() - 80.0, OVER);

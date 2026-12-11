@@ -220,8 +220,16 @@ impl App {
         if let Some(t) = tr.as_ref() {
             crate::cover_names(&t.title, &t.artist, &t.album);
         }
-        match tr.as_ref().map(|t| t.cover.clone()) {
-            Some(c) if !c.is_empty() => {
+        // (a picture that isn't there - a file with none in it - is the drawn cover, in color or in ink, as one with
+        // no picture at all)
+        let cover = tr.as_ref().map(|t| t.cover.clone()).filter(|c| !c.is_empty());
+        let missing = cover.as_ref().is_none_or(|c| {
+            let url = crate::cover_url(c, size);
+            self.images.get(&url);
+            self.images.failed(&url)
+        });
+        match cover.filter(|_| !missing) {
+            Some(c) => {
                 let url = crate::cover_url(&c, size);
                 // (dotted at the size it's shown: a dot to a screen pixel)
                 let dith = if ink_cover || sw < 1.0 {
@@ -251,16 +259,29 @@ impl App {
                     }
                 }
             }
-            _ => crate::paint_drawn(&p, r, crate::take_names().as_ref(), ink_cover),
+            // in the screen's ink: its shading in dots, the names in ink ringed with the glass
+            None if ink_cover => {
+                let names = crate::take_names();
+                let px = (r.width() * ui.ctx().pixels_per_point()).round().clamp(32.0, 1280.0) as usize;
+                if let Some(id) = self.studio_dither(ui.ctx(), slot, DRAWN, px) {
+                    quad(id, 1.0);
+                }
+                if let Some(n) = names.as_ref() {
+                    crate::paint_drawn_words(&p, r, n, ink(), Some(scr()));
+                }
+            }
+            None => crate::paint_drawn(&p, r, crate::take_names().as_ref(), false),
         }
         p.rect_stroke(r.expand(2.0), 0.0, Stroke::new(1.0_f32, ink()));
     }
 
-    /// The cover printed in the screen's ink for one place (`slot`), `px` screen pixels across: the whole cover dotted
+    /// The cover printed in the screen's ink for one place (`slot`), `px` screen pixels across (`DRAWN`: the drawn
+    /// cover's shading): the whole cover dotted
     /// in the ink, a dot to a pixel (made off the frame, again when the size or the screen colour changes; meanwhile
     /// the last one of the same cover shows).
     fn studio_dither(&mut self, ctx: &egui::Context, slot: &'static str, cover: &str, px: usize) -> Option<egui::TextureId> {
-        let url = crate::api::cover_url(cover, if px > 640 { 1280 } else { 640 });
+        let drawn = cover == DRAWN;
+        let url = if drawn { String::new() } else { crate::api::cover_url(cover, if px > 640 { 1280 } else { 640 }) };
         let (_, glass, _, inkc, _) = crate::skin::studio_screen();
         let same = format!("{}|{:?}{:?}", cover, glass, inkc);
         let key = format!("{}|{}", same, px);
@@ -296,9 +317,11 @@ impl App {
             // (a screen whose ink is lighter than its glass - Amber, Blue - prints the picture's light parts in ink, so
             // it isn't a negative)
             let lum = |c: Color32| 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
-            let light = lum(inkc) > lum(scr());
+            // (the drawn cover's dots gather in the same corner on every screen)
+            let light = lum(inkc) > lum(scr()) && !drawn;
             std::thread::spawn(move || {
-                let Some(img) = crate::picture(&api, &url) else { return };
+                let img = if drawn { Some(drawn_tone(256)) } else { crate::picture(&api, &url) };
+                let Some(img) = img else { return };
                 let _ = tx.send(Msg::StudioDither(slot, key, dither(&img, inkc, px, light)));
                 ctx.request_repaint();
             });
@@ -1011,6 +1034,23 @@ impl TerrCam {
         c.turn += 0.08 * (0.17 * t).sin();
         c
     }
+}
+
+/// `studio_dither`'s name for the drawn cover (a song with no picture) printed in ink.
+const DRAWN: &str = "drawn:";
+
+/// The drawn cover's shading for a screen's ink, `n` across: white where the glass shows, darker where the ink's dots
+/// gather - thick in the top right corner, thinning out toward the bottom left, where the song's name is (a light
+/// dusting of them even there, so it reads as a printed cover).
+fn drawn_tone(n: usize) -> egui::ColorImage {
+    let pixels = (0..n * n)
+        .map(|i| {
+            let (x, y) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
+            let d = ((1.0 - x).powi(2) + y.powi(2)).sqrt() / 1.15;
+            Color32::from_gray(((0.18 + 0.64 * d.clamp(0.0, 1.0).powf(0.8)) * 255.0) as u8)
+        })
+        .collect();
+    egui::ColorImage { size: [n, n], pixels }
 }
 
 /// Between two covers dotted in ink, `t` of the way (0..1): each dot the new cover's once a hash of its place falls
