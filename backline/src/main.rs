@@ -1500,6 +1500,8 @@ app_state! {
     more: bool,
     /// stems: 0 idle, 1 downloading the tool, 2 splitting a track
     stem_busy: u8,
+    /// the song being split (or getting guitar and piano): its id and name
+    stem_song: (i64, String),
     stem_on: stems::On = stems::ALL,
     /// focus timer: 0 idle, 1 focus block, 2 break, 3 break over, 4 held (paused, or brought back after a restart)
     pomo: u8,

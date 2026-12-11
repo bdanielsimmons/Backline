@@ -2326,6 +2326,7 @@ impl App {
                     return;
                 };
                 self.stem_busy = 2;
+                self.stem_song = (t.id, t.title.clone());
                 self.set_note("SPLITTING. KEEP PRACTICING, IT TAKES A FEW MINUTES");
                 let id = t.id;
                 // the stored copy, or (not stored: storing tracks is off, or it never finished) the track fetched
@@ -2346,8 +2347,9 @@ impl App {
                 if self.stem_busy != 0 {
                     return;
                 }
-                let Some(id) = self.cur_track().map(|t| t.id) else { return };
+                let Some((id, title)) = self.cur_track().map(|t| (t.id, t.title.clone())) else { return };
                 self.stem_busy = 2;
+                self.stem_song = (id, title);
                 self.set_note("TAKING GUITAR AND PIANO OUT OF OTHER. KEEP PRACTICING, IT TAKES A FEW MINUTES");
                 self.bg(move |_| {
                     let r = stems::add_guitar_piano(id);
@@ -2378,6 +2380,10 @@ impl App {
                 self.set_note("ALL STEMS DELETED");
             }
             Action::StemDelete(id) => {
+                // (not while guitar and piano are being added to them)
+                if self.stem_busy == 2 && self.stem_song.0 == id {
+                    return;
+                }
                 // back to the whole song first if a mix of stems is playing
                 if self.cur_track().is_some_and(|t| t.id == id) && self.stem_on != stems::ALL {
                     self.apply_mix(stems::ALL);
