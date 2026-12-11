@@ -19,6 +19,7 @@ pub(crate) fn list_row(
     let heart = ROW_HEART.with(|h| h.take());
     let split = ROW_STEMS.with(|s| s.take());
     let art = ROW_ART.with(|a| a.borrow_mut().take());
+    let art_names = ROW_NAMES.with(|a| a.borrow_mut().take());
     let gutter = ROW_GUTTER.with(|g| g.take());
     let mic_id = ROW_MIC.with(|m| m.take());
     let w = ui.available_width();
@@ -132,6 +133,7 @@ pub(crate) fn list_row(
     }
     if let Some(url) = &art {
         let a = ART_PX * font::ui_scale();
+        crate::put_names(art_names);
         row_cover(ui, Rect::from_min_size(Pos2::new(tx, cy - a / 2.0), Vec2::splat(a)), url);
         tx += ART_W * font::ui_scale();
     } else if gutter {
@@ -221,6 +223,7 @@ pub(crate) fn goto_items(ui: &mut egui::Ui, acts: &mut Vec<Action>, t: &Track, t
             acts.push(Action::ShowFile(t.id));
             ui.close_menu();
         }
+    crate::cover_pick::cover_items(ui, acts, t, "Cover");
     if !tidal {
         return;
     }
@@ -540,6 +543,8 @@ thread_local! {
     static ROW_STEMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// set just before `list_row`: the row's cover (a picture's address; "" none) to show at its left
     static ROW_ART: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// set just before `list_row`: the names its cover is drawn from when it has no picture (`row_names`)
+    static ROW_NAMES: std::cell::RefCell<Option<crate::CoverNames>> = const { std::cell::RefCell::new(None) };
     /// set just before `list_row`: without a cover, the row still starts after the header's covers switch
     static ROW_GUTTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// set just before `list_row`: the row's song, for its microphone when it has lyrics
@@ -566,9 +571,16 @@ pub(crate) fn row_art(cover: &str) {
     }
 }
 
-/// A row's cover: the picture once it has come in (loaded in the background), a quiet square till then, the gem when
-/// there is none.
+/// With `row_art`: the song's (or album's) names, for its drawn cover when it has no picture.
+pub(crate) fn row_names(title: &str, artist: &str, album: &str) {
+    let n = crate::CoverNames { title: title.to_string(), artist: artist.to_string(), album: album.to_string() };
+    ROW_NAMES.with(|a| *a.borrow_mut() = Some(n));
+}
+
+/// A row's cover: the picture once it has come in (loaded in the background), a quiet square till then, a drawn
+/// cover (from the names `cover_names` gave it) when there is none.
 pub(crate) fn row_cover(ui: &egui::Ui, r: Rect, url: &str) {
+    let names = crate::take_names();
     let tex = if url.is_empty() {
         Some(None)
     } else {
@@ -579,7 +591,7 @@ pub(crate) fn row_cover(ui: &egui::Ui, r: Rect, url: &str) {
         Some(Some(id)) => {
             egui::Image::new(egui::load::SizedTexture::new(id, r.size())).rounding(Rounding::same(3.0)).paint_at(ui, r);
         }
-        Some(None) => paint_record(ui.painter(), r, None),
+        Some(None) => crate::paint_drawn(ui.painter(), r, names.as_ref(), false),
         None => {
             ui.painter().rect_filled(r, Rounding::same(3.0), Color32::from_black_alpha(45));
         }
@@ -979,6 +991,7 @@ pub(crate) fn tracks_list(
         row_lyrics(t.id);
         if art {
             row_art(&t.cover);
+            row_names(&t.title, &t.artist, &t.album);
         }
         let r = list_row(
             ui,
@@ -1199,6 +1212,7 @@ pub(crate) fn cards_list(ui: &mut egui::Ui, cards: &[Card], tags: bool, head: bo
     for (i, c) in cards.iter().enumerate() {
         // its cover at the left, as the songs have (covers on)
         row_art(&c.image);
+        row_names(&c.title, &c.subtitle, &c.title);
         if head {
             ROW_GUTTER.with(|g| g.set(true));
         }

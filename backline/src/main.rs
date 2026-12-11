@@ -72,6 +72,8 @@ mod playlist_link;
 mod search;
 #[path = "data/sources.rs"]
 mod sources;
+#[path = "data/chosen.rs"]
+mod chosen;
 #[path = "data/store.rs"]
 mod store;
 #[path = "data/sync.rs"]
@@ -154,6 +156,8 @@ mod history;
 mod icons;
 #[path = "ui/images.rs"]
 mod images;
+#[path = "ui/cover_pick.rs"]
+mod cover_pick;
 #[path = "ui/improv.rs"]
 mod improv;
 #[path = "ui/layout.rs"]
@@ -336,6 +340,10 @@ enum Msg {
     PlayErr(u64, String),
     Prefetched(i64, Vec<u8>),
     Img(String, Option<egui::ColorImage>),
+    /// CHOOSE A COVER: the pictures found online for a song, and whether its file has one of its own
+    CoverMatches(i64, Vec<String>, bool),
+    /// a cover chosen (or written into a file): what to say, or what went wrong
+    CoverDone(Result<String, String>),
     Lyrics(i64, Result<(Vec<(f32, String)>, bool), String>),
     Media(u8),
     LikeFailed(i64, bool, String),
@@ -692,6 +700,12 @@ enum Action {
     StopSequence,
     /// open the editor for a song's title and artist (not Tidal's), and save what was typed
     EditInfo(i64, String, String),
+    /// a file of yours (right-click: Cover): CHOOSE A COVER (looked for online), a picture of yours, no cover (the
+    /// drawn one), the chosen one written into the file
+    CoverChoose(i64),
+    CoverOwn(i64),
+    CoverNone(i64),
+    CoverIntoFile(i64),
     /// a song gone from Tidal plays from a copy of yours (a YouTube, SoundCloud or file song): (the Tidal song, yours)
     UseCopy(i64, i64),
     /// a song gone from Tidal: the copy it plays from taken away
@@ -2006,6 +2020,8 @@ app_state! {
     /// EDIT INFO for a song of yours (a file, YouTube, SoundCloud): its album, and a file's name (renamed on disk when
     /// changed)
     edit_extra: (String, String) = (String::new(), String::new()),
+    /// CHOOSE A COVER open for a file of yours
+    cover_pick: Option<crate::cover_pick::CoverPick>,
     /// DIARY: which page (0 diary, 1 routine, 2 listening, 3 masters); LISTENING on gospel
     diary_tab: u8,
     /// TUNES: yours (0) or the recommended ones (1), jazz or gospel; a recommended tune being looked at (its chart
@@ -2557,6 +2573,7 @@ impl App {
             || self.wa_preview.is_some()
             || self.peer_ask.is_some()
             || self.edit_info.is_some()
+            || self.cover_pick.is_some()
             || self.takes_open
             || self.news.is_some()
             || self.pack_in.is_some()
@@ -3372,6 +3389,8 @@ impl eframe::App for App {
             }
         }
         self.drain(ctx);
+        // (a drawn cover's names never carry over from the last frame)
+        crate::put_names(None);
         // the covers the rows asked for last frame: ready to draw this one (or known to have no picture)
         let wants: Vec<String> = ART_WANT.with(|w| std::mem::take(&mut *w.borrow_mut()));
         let mut ready: HashMap<String, Option<egui::TextureId>> = HashMap::new();
@@ -3699,6 +3718,7 @@ impl eframe::App for App {
         self.queue_save_panel(ctx, &mut acts);
         self.wa_preview_panel(ctx, &mut acts);
         self.edit_info_panel(ctx);
+        self.cover_pick_panel(ctx);
         self.takes_panel(ctx);
         self.skin_loading_panel(ctx);
         self.viz_panel(ctx);

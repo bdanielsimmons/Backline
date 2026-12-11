@@ -217,6 +217,9 @@ impl App {
             m.add_rect_with_uv(r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::from_white_alpha((a * 255.0) as u8));
             p.add(m);
         };
+        if let Some(t) = tr.as_ref() {
+            crate::cover_names(&t.title, &t.artist, &t.album);
+        }
         match tr.as_ref().map(|t| t.cover.clone()) {
             Some(c) if !c.is_empty() => {
                 let url = crate::cover_url(&c, size);
@@ -248,10 +251,7 @@ impl App {
                     }
                 }
             }
-            _ => {
-                p.rect_filled(r, 0.0, ghost());
-                crate::vicon::named(&p, r.shrink(r.width() * 0.3), "note", dim());
-            }
+            _ => crate::paint_drawn(&p, r, crate::take_names().as_ref(), ink_cover),
         }
         p.rect_stroke(r.expand(2.0), 0.0, Stroke::new(1.0_f32, ink()));
     }

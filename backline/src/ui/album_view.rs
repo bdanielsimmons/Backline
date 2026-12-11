@@ -423,6 +423,7 @@ impl App {
                     acts.push(Action::DeleteSong(t.clone()));
                     ui.close_menu();
                 }
+                crate::cover_pick::cover_items(ui, acts, t, "   Cover");
                 ui.separator();
             }
             for (i, name) in ["NONE", "SUBTLE", "SKIN COLOR"].iter().enumerate() {
@@ -483,6 +484,7 @@ impl App {
                 let slow = now - since > 1.5;
                 if !loading || slow {
                     let spin = (loading && slow).then_some(now as f32);
+                    self.names_now();
                     paint_record(p, Rect::from_center_size(center, Vec2::splat(a)), spin);
                 }
                 if loading {

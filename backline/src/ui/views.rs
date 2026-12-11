@@ -937,6 +937,7 @@ impl App {
             crate::row_lyrics(e.id);
             if art {
                 crate::row_art(&store::file_cover(&e.kind, &e.src, &e.cover));
+                crate::row_names(&e.title, &e.artist, &e.album);
             }
             let r = list_row(
                 ui,
@@ -1020,6 +1021,7 @@ impl App {
                 }
             };
             crate::row_art(&l.items.iter().map(|e| e.cover.clone()).find(|c| !c.is_empty()).unwrap_or_default());
+            crate::row_names(&l.name, "", &l.name);
             if let Some(r) = list_row(ui, k, Some(k + 1), || l.name.clone(), length, RowState::Normal, false, false) {
                 if r.clicked() {
                     self.open_saved_list(l, acts);
@@ -1965,6 +1967,7 @@ impl App {
             // its own picture, else its first song's cover
             let cover = if pl.art.is_empty() { pl.items.iter().map(|v| v.cover.clone()).find(|c| !c.is_empty()).unwrap_or_default() } else { crate::new_playlist::art_url(&pl.art) };
             crate::row_art(&cover);
+            crate::row_names(&pl.name, "", &pl.name);
             let link = pl.link.clone();
             if let Some(r) =
                 list_row(ui, row, Some(i + 1), || pl.name.clone(), || format!("{} tracks", n), RowState::Normal, false, false)
@@ -2080,6 +2083,7 @@ impl App {
             crate::row_lyrics(v.id);
             if art {
                 crate::row_art(&store::file_cover(&v.kind, &v.src, &v.cover));
+                crate::row_names(&v.title, &v.artist, &v.album);
             }
             // a loop shows as its name and where it is, the song after it
             let title = match v.loop_ab {

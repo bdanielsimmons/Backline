@@ -1351,6 +1351,7 @@ impl App {
         let two = bar.width() < NOW_BAR_WRAP;
         let row = if two { Rect::from_min_max(bar.min, Pos2::new(bar.max.x, bar.max.y - NOW_BAR_ROW2)) } else { bar };
         let cover = Rect::from_min_size(row.min + Vec2::new(6.0, 6.0), Vec2::splat(row.height() - 12.0));
+        crate::cover_names(&tr.title, &tr.artist, &tr.album);
         if tr.cover.is_empty() {
             crate::paint_page_art(ui, &mut self.images, "", cover, false);
         } else {

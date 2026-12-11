@@ -800,6 +800,7 @@ impl App {
             // the cover, then the screen: the time big, the song beside it
             let cover = Rect::from_min_size(r.min, Vec2::splat(r.height()));
             let bar_dur = self.cur_track().map_or(0.0, |t| t.duration);
+            self.names_now();
             match self.cur_track().map(|t| t.cover) {
                 // (Studio: the cover as every Studio cover is, in color or in the screen's ink; a click switches)
                 Some(_) if studio => {
@@ -868,6 +869,7 @@ impl App {
         if let Some(tr) = self.cur_track() {
             let cs = r.height() - 8.0;
             let cover = Rect::from_min_size(Pos2::new(r.min.x, r.center().y - cs / 2.0), Vec2::splat(cs));
+            crate::cover_names(&tr.title, &tr.artist, &tr.album);
             if tr.cover.is_empty() {
                 crate::paint_page_art(ui, &mut self.images, "", cover, false);
             } else {
@@ -1025,6 +1027,7 @@ impl App {
                 let cs = rh - 10.0;
                 let cr = Rect::from_min_size(Pos2::new(row0.min.x + if hw { 3.0 } else { 6.0 }, row0.center().y - cs / 2.0), Vec2::splat(cs));
                 let url = if tr.cover.is_empty() { String::new() } else { format!("thumb:{}", crate::api::cover_url(&tr.cover, 80)) };
+                crate::cover_names(&tr.title, &tr.artist, &tr.album);
                 crate::row_cover(ui, cr, &url);
                 if played {
                     ui.painter().rect_filled(cr, 3.0, Color32::from_black_alpha(130));
@@ -1359,6 +1362,7 @@ impl App {
         } else {
             let cover = Rect::from_min_size(row_a.min, Vec2::splat(row_a.height()));
             if let Some(tr) = self.cur_track() {
+                crate::cover_names(&tr.title, &tr.artist, &tr.album);
                 if tr.cover.is_empty() {
                     crate::paint_page_art(ui, &mut self.images, "", cover, false);
                 } else {
@@ -1470,6 +1474,7 @@ impl App {
         let s = font::ui_scale();
         let top = Rect::from_min_size(r.min, Vec2::new(r.width(), (r.height() * 0.46).clamp(90.0 * s, 128.0 * s)));
         let cover = Rect::from_min_size(top.min, Vec2::splat(top.height()));
+        self.names_now();
         match tr.as_ref().map(|t| t.cover.as_str()) {
             Some(c) if !c.is_empty() => crate::paint_held(ui, &mut self.images, "st_deck", &crate::cover_url(c, 320), cover, false),
             _ => crate::paint_page_art(ui, &mut self.images, "", cover, false),
@@ -1726,6 +1731,7 @@ impl App {
             {
                 let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(row));
                 cu.set_clip_rect(clip.intersect(ui.clip_rect()));
+                crate::cover_names(&tr.title, &tr.artist, &tr.album);
                 crate::row_cover(&cu, cr, &url);
             }
             let tx = cr.max.x + 12.0;

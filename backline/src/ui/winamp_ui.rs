@@ -245,6 +245,7 @@ impl App {
             // framed in the skin's colours
             raised(ui.painter(), cover.expand(4.0), false);
             inset(ui.painter(), cover.expand(1.0), pal().display);
+            crate::cover_names(&tr.title, &tr.artist, &tr.album);
             paint_held(ui, &mut self.images, "player", &url, cover, false);
         } else {
             paint_record(ui.painter(), cover, None);
@@ -1297,6 +1298,7 @@ impl App {
                 let cr = Rect::from_min_size(Pos2::new(r.min.x + 5.0 * tk, r.min.y + 3.0 * tk), Vec2::splat(cs));
                 let url = if tr.cover.is_empty() { String::new() } else { format!("thumb:{}", crate::api::cover_url(&tr.cover, 80)) };
                 if cr.intersects(list) {
+                    crate::cover_names(&tr.title, &tr.artist, &tr.album);
                     crate::row_cover(&heart_ui, cr, &url);
                 }
                 let tx = cr.max.x + 7.0 * tk;

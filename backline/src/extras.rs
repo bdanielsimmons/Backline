@@ -1198,6 +1198,13 @@ impl App {
     }
 
     /// The song's file, selected in the file manager: a file of yours, or a Tidal song stored here.
+    /// The playing song's names for the next cover painted (its drawn cover, when it has no picture).
+    pub(crate) fn names_now(&self) {
+        if let Some(t) = self.cur_track() {
+            crate::cover_names(&t.title, &t.artist, &t.album);
+        }
+    }
+
     pub(crate) fn show_file(&mut self, id: i64) {
         let path = match self.srcmap.get(&id) {
             Some(Src::File(p)) => Some(p.clone()),
@@ -2506,6 +2513,22 @@ mod tempo_tests {
         assert_eq!(tempo_in_notes("bpm: 180"), Some(180));
         assert_eq!(tempo_in_notes(""), None);
     }
+}
+
+/// Put a cover into an audio file's own tags (the front cover; one it had is replaced).
+pub(crate) fn write_cover(path: &str, bytes: Vec<u8>) -> Result<(), String> {
+    use lofty::picture::{MimeType, Picture, PictureType};
+    use lofty::prelude::*;
+    let mut tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    if tagged.primary_tag().is_none() {
+        let kind = tagged.primary_tag_type();
+        tagged.insert_tag(lofty::tag::Tag::new(kind));
+    }
+    let tag = tagged.primary_tag_mut().ok_or("no tag")?;
+    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { MimeType::Png } else { MimeType::Jpeg };
+    tag.remove_picture_type(PictureType::CoverFront);
+    tag.push_picture(Picture::new_unchecked(PictureType::CoverFront, Some(mime), None, bytes));
+    tag.save_to_path(path, lofty::config::WriteOptions::default()).map_err(|e| e.to_string())
 }
 
 /// Write a title and an artist into an audio file's own tags (ID3, Vorbis comments, MP4 atoms... whatever the file

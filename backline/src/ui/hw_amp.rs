@@ -314,6 +314,7 @@ impl App {
             let cs = rh - m.v(8.0);
             let cr = Rect::from_min_size(Pos2::new(row.min.x + m.v(4.0), row.center().y - cs / 2.0), Vec2::splat(cs));
             let url = if tr.cover.is_empty() { String::new() } else { format!("thumb:{}", crate::api::cover_url(&tr.cover, 80)) };
+            crate::cover_names(&tr.title, &tr.artist, &tr.album);
             crate::row_cover(&cu, cr, &url);
             if played {
                 lp.rect_filled(cr, m.v(2.0), Color32::from_black_alpha(130));

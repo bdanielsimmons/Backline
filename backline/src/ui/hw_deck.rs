@@ -87,6 +87,7 @@ impl App {
             }
             None => {
                 p.rect_filled(r, 0.0, Color32::from_rgb(30, 28, 26));
+                self.names_now();
                 paint_record(p, r.shrink(m.v(18.0)), None);
             }
         }

@@ -78,6 +78,17 @@ impl Images {
         self.hold.clear();
     }
 
+    /// A file's cover was chosen: the files' pictures are read again where they show.
+    pub(crate) fn forget_files(&mut self) {
+        let gone: Vec<String> = self.map.keys().filter(|u| u.contains("file:") || u.contains("fileown:")).cloned().collect();
+        for u in gone {
+            self.map.remove(&u);
+            self.requested.remove(&u);
+        }
+        self.avg.retain(|u, _| !u.contains("file:"));
+        self.hold.clear();
+    }
+
     /// Tried and failed (or no picture at all): nothing is coming.
     pub(crate) fn failed(&self, url: &str) -> bool {
         matches!(self.map.get(url), Some((None, _)))
@@ -123,6 +134,8 @@ pub(crate) fn picture(api: &Api, url: &str) -> Option<egui::ColorImage> {
     let bytes = match real.strip_prefix("file:") {
         Some(path) => sources::file_art(std::path::Path::new(path)),
         None if real.starts_with("img:") => std::fs::read(&real[4..]).ok(),
+        // (the file's own picture, whatever cover was chosen for it)
+        None if real.starts_with("fileown:") => sources::own_art_of(std::path::Path::new(&real[8..])),
         None => {
             let kept = cover_path(real);
             match std::fs::read(&kept).ok().filter(|b| b.len() > 100) {
@@ -235,39 +248,169 @@ pub(crate) fn gray_url(url: &str) -> String {
 }
 
 pub(crate) fn paint_art_g(ui: &egui::Ui, images: &mut Images, url: &str, rect: Rect, round: f32, gray: bool) {
+    let names = take_names();
     let round = round.min(0.0);
-    ui.painter().rect_filled(rect, Rounding::same(round), pal().ink2);
     if let Some(id) = art_tex(images, url, gray) {
+        ui.painter().rect_filled(rect, Rounding::same(round), pal().ink2);
         egui::Image::new(egui::load::SizedTexture::new(id, rect.size())).rounding(Rounding::same(round)).paint_at(ui, rect);
+    } else if !url.is_empty() && !images.failed(url) {
+        // still loading: a small turning ring
+        paint_record(ui.painter(), rect, Some(ui.input(|i| i.time) as f32));
+        ui.ctx().request_repaint();
     } else {
-        // no cover (yet): the record, turning while it loads
-        let loading = !url.is_empty() && !images.failed(url);
-        paint_record(ui.painter(), rect, loading.then(|| ui.input(|i| i.time) as f32));
-        if loading {
-            ui.ctx().request_repaint();
-        }
+        paint_drawn(ui.painter(), rect, names.as_ref(), gray);
     }
 }
 
-/// The stand-in for a missing picture: a quiet square with the Backline gem, or (`spin` = seconds) a small
-/// turning arc while it loads.
+/// The stand-in for a missing picture: the drawn cover (`paint_drawn`, from the names `cover_names` gave it), or
+/// (`spin` = seconds) a quiet square with a small turning arc while the picture loads.
 pub(crate) fn paint_record(p: &egui::Painter, rect: Rect, spin: Option<f32>) {
+    let names = take_names();
+    let Some(t) = spin else {
+        paint_drawn(p, rect, names.as_ref(), false);
+        return;
+    };
     let c = rect.center();
     let s = rect.width().min(rect.height());
     p.rect_filled(Rect::from_center_size(c, Vec2::splat(s)), 0.0, Color32::from_black_alpha(60));
-    let col = pal().ink2.gamma_multiply(0.7);
-    match spin {
-        Some(t) => {
-            // three quarters of a ring, turning
-            let r = s * 0.12;
-            let pts: Vec<Pos2> = (0..=24).map(|k| c + Vec2::angled(t * 4.0 + k as f32 / 24.0 * 4.7) * r).collect();
-            p.add(egui::Shape::line(pts, Stroke::new((s * 0.025).max(2.0), col)));
+    // three quarters of a ring, turning
+    let r = s * 0.12;
+    let pts: Vec<Pos2> = (0..=24).map(|k| c + Vec2::angled(t * 4.0 + k as f32 / 24.0 * 4.7) * r).collect();
+    p.add(egui::Shape::line(pts, Stroke::new((s * 0.025).max(2.0), pal().ink2.gamma_multiply(0.7))));
+}
+
+/// What a drawn cover is made from: the song's (or the album's, or the list's) names.
+#[derive(Clone, Default)]
+pub(crate) struct CoverNames {
+    pub(crate) title: String,
+    pub(crate) artist: String,
+    pub(crate) album: String,
+}
+
+thread_local! {
+    /// the names of the next cover painted (`cover_names`), taken by whatever paints it
+    static NAMES: std::cell::RefCell<Option<CoverNames>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The song (or album) the next cover painted belongs to: if it has no picture, its drawn cover is made from these.
+/// Set it just before the cover is painted; the painting takes it, picture or not.
+pub(crate) fn cover_names(title: &str, artist: &str, album: &str) {
+    let n = CoverNames { title: title.to_string(), artist: artist.to_string(), album: album.to_string() };
+    NAMES.with(|v| *v.borrow_mut() = Some(n));
+}
+
+pub(crate) fn take_names() -> Option<CoverNames> {
+    NAMES.with(|v| v.borrow_mut().take())
+}
+
+pub(crate) fn put_names(n: Option<CoverNames>) {
+    NAMES.with(|v| *v.borrow_mut() = n);
+}
+
+/// One of twelve set colours (30 degrees apart round the wheel) for a name: the same name, the same colour, always.
+pub(crate) fn name_hue(name: &str) -> f32 {
+    let mut h: u32 = 2166136261;
+    for c in name.chars() {
+        h ^= c as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    ((h % 12) * 30 + 10) as f32
+}
+
+/// A colour from hue (degrees), saturation and lightness (0..1), as CSS's hsl().
+pub(crate) fn hsl(h: f32, s: f32, l: f32) -> Color32 {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h.rem_euclid(360.0) / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let u = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgb(u(r), u(g), u(b))
+}
+
+/// A cover for a song with no picture (the owner's pick, 2026-12-11): a soft blend of two shades of one colour made
+/// from its album's name (the artist's when there's no album, else the song's), lit softly in the top left corner.
+/// Big enough (Now Playing, album cards), the name in big type at the foot and the artist small at the top; small
+/// (rows, the player) only the colour. One album, one colour; soft in dark looks and light ones; grey in Greyscale.
+pub(crate) fn paint_drawn(p: &egui::Painter, rect: Rect, names: Option<&CoverNames>, gray: bool) {
+    let s = rect.width().min(rect.height());
+    if s < 2.0 {
+        return;
+    }
+    let r = Rect::from_center_size(rect.center(), Vec2::splat(s));
+    let p = p.with_clip_rect(r.intersect(p.clip_rect()));
+    let light = {
+        let k = pal().ink;
+        (k.r() as u32 + k.g() as u32 + k.b() as u32) < 384
+    };
+    let key = names.map_or("", |n| [&n.album, &n.artist, &n.title].into_iter().map(|t| t.trim()).find(|t| !t.is_empty()).unwrap_or(""));
+    let sat = if names.is_none() || gray || crate::skin::mono() { 0.0 } else { 0.32 };
+    let h = name_hue(key);
+    let (l1, l2) = if light { (0.84, 0.68) } else { (0.40, 0.16) };
+    let (c1, c2) = (hsl(h, sat, l1), hsl(h, sat, l2));
+    let mid = c1.lerp_to_gamma(c2, 0.5);
+    // the blend, top left to bottom right
+    let mut m = egui::Mesh::default();
+    for (pos, col) in [(r.left_top(), c1), (r.right_top(), mid), (r.right_bottom(), c2), (r.left_bottom(), mid)] {
+        m.colored_vertex(pos, col);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(m));
+    // the light: the colour's neighbour, fading out from near the top left corner
+    let lc = hsl(h + 50.0, sat, l1);
+    let (o, rad) = (Pos2::new(r.min.x + s * 0.28, r.min.y + s * 0.22), s * 0.68);
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(o, lc);
+    const N: u32 = 40;
+    for k in 0..N {
+        m.colored_vertex(o + Vec2::angled(k as f32 / N as f32 * std::f32::consts::TAU) * rad, Color32::TRANSPARENT);
+        m.add_triangle(0, 1 + k, 1 + (k + 1) % N);
+    }
+    p.add(egui::Shape::mesh(m));
+    let Some(n) = names.filter(|_| s >= 96.0) else { return };
+    let ink = if light { hsl(h, sat.min(0.30), 0.24) } else { hsl(h, sat.min(0.30), 0.88) };
+    let pad = s * 0.08;
+    let w = s - pad * 2.0;
+    let line = |text: &str, size: f32, col: Color32, rows: usize| {
+        let mut job = egui::text::LayoutJob::simple(text.to_string(), egui::FontId::proportional(size), col, w);
+        job.wrap.max_rows = rows;
+        job.wrap.overflow_character = Some('\u{2026}');
+        p.layout_job(job)
+    };
+    // the artist, small at the top
+    let mut top = r.min.y + pad;
+    if !n.artist.trim().is_empty() {
+        let g = line(n.artist.trim(), s * 0.055, ink.gamma_multiply(0.8), 1);
+        top += g.size().y + pad * 0.5;
+        p.galley(Pos2::new(r.min.x + pad, r.min.y + pad), g, ink);
+    }
+    // the name, as big as fits under it (never off the edge), at the foot
+    let title = n.title.trim();
+    if title.is_empty() {
+        return;
+    }
+    let room = r.max.y - pad - top;
+    let mut size = s * 0.2;
+    let g = loop {
+        let g = line(title, size, ink, 3);
+        if (g.size().y <= room && g.size().x <= w + 0.5) || size < s * 0.07 {
+            break g;
         }
-        None => {
-            // the Backline gem, quietly
-            let g = Rect::from_center_size(c, Vec2::splat(s * 0.36));
-            vicon::gem(p, g, pal().ink2.gamma_multiply(0.75), pal().ink2.gamma_multiply(0.35));
-        }
+        size *= 0.9;
+    };
+    let at = Pos2::new(r.min.x + pad, r.max.y - pad - g.size().y);
+    // a little heavier than the font's own weight
+    let b = (size * 0.03).max(0.5);
+    for dx in [0.0, b * 0.5, b] {
+        p.galley(at + Vec2::new(dx, 0.0), g.clone(), ink);
     }
 }
 
@@ -355,6 +498,7 @@ pub(crate) fn paint_vinyl(p: &egui::Painter, rect: Rect, tex: Option<egui::Textu
 
 /// A page's own picture, round for an artist; a spinning record while it loads, a still one when there is none.
 pub(crate) fn paint_page_art(ui: &egui::Ui, images: &mut Images, url: &str, rect: Rect, artist: bool) {
+    let names = take_names();
     match images.get(url) {
         Some(id) => {
             let round = if artist { rect.width() * 0.5 } else { 0.0 };
@@ -363,7 +507,7 @@ pub(crate) fn paint_page_art(ui: &egui::Ui, images: &mut Images, url: &str, rect
                 ui.painter().circle_stroke(rect.center(), rect.width() * 0.5, Stroke::new(2.0_f32, pal().accent));
             }
         }
-        None if url.is_empty() || images.failed(url) => paint_record(ui.painter(), rect, None),
+        None if url.is_empty() || images.failed(url) => paint_drawn(ui.painter(), rect, names.as_ref(), false),
         None => {
             paint_record(ui.painter(), rect, Some(ui.input(|i| i.time) as f32));
             ui.ctx().request_repaint();
@@ -386,6 +530,7 @@ pub(crate) fn cover_quad(p: &egui::Painter, cs: [Pos2; 4], id: egui::TextureId, 
 
 /// A cover that changes smoothly: the old one stays until the new one is in, then the new fades in over it.
 pub(crate) fn paint_held(ui: &egui::Ui, images: &mut Images, slot: &'static str, url: &str, rect: Rect, gray: bool) {
+    let names = take_names();
     let (tex, prev, f) = images.held(slot, url, gray, ui.input(|i| i.time));
     let cs = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
     match tex {
@@ -398,6 +543,9 @@ pub(crate) fn paint_held(ui: &egui::Ui, images: &mut Images, slot: &'static str,
                 ui.ctx().request_repaint();
             }
         }
-        None => paint_art_g(ui, images, url, rect, 0.0, gray),
+        None => {
+            put_names(names);
+            paint_art_g(ui, images, url, rect, 0.0, gray)
+        }
     }
 }

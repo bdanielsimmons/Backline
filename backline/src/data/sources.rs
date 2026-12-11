@@ -139,7 +139,28 @@ fn tag_names(path: &Path) -> Option<(String, String, String)> {
 /// (cover / folder / front / album, .jpg or .png).
 pub fn file_art(path: &Path) -> Option<Vec<u8>> {
     use lofty::prelude::*;
-    if let Ok(tagged) = lofty::read_from_path(path) {
+    let tagged = lofty::read_from_path(path).ok();
+    // a cover you chose for it (or its album) comes first; "no cover" is none at all
+    let (artist, album) = tagged
+        .as_ref()
+        .and_then(|t| t.primary_tag().or_else(|| t.first_tag()))
+        .map(|t| (t.artist().map(|s| s.to_string()).unwrap_or_default(), t.album().map(|s| s.to_string()).unwrap_or_default()))
+        .unwrap_or_default();
+    if let Some(pic) = crate::chosen::get(path, &artist, &album) {
+        return if pic.is_empty() { None } else { std::fs::read(pic).ok() };
+    }
+    own_art(path, tagged.as_ref())
+}
+
+/// The picture a song file brings itself, whatever was chosen for it (to offer it back in CHOOSE A COVER).
+pub fn own_art_of(path: &Path) -> Option<Vec<u8>> {
+    own_art(path, lofty::read_from_path(path).ok().as_ref())
+}
+
+/// The picture inside a song file, else one beside it (cover.jpg, folder.png...).
+fn own_art(path: &Path, tagged: Option<&lofty::file::TaggedFile>) -> Option<Vec<u8>> {
+    use lofty::prelude::*;
+    if let Some(tagged) = tagged {
         for tag in tagged.tags() {
             if let Some(p) = tag.pictures().first() {
                 return Some(p.data().to_vec());
@@ -1178,6 +1199,37 @@ pub fn write_wav(path: &Path, ch: u16, rate: u32, data: &[i16]) -> Result<(), St
     std::fs::write(path, crate::band::wav_of(data, rate, ch)).map_err(|e| e.to_string())
 }
 
+// ------------------------------------------------------------ cover lookup
+/// Covers for a song found online (Apple's free music search, no account), only when you ask (CHOOSE A COVER): its
+/// album's when it names one, else the song's. Up to six web addresses of 600 pixel pictures, best match first.
+pub fn cover_matches(api: &crate::api::Api, artist: &str, album: &str, title: &str) -> Result<Vec<String>, String> {
+    let (what, entity) = if album.trim().is_empty() { (title, "song") } else { (album, "album") };
+    let term = format!("{} {}", artist.trim(), what.trim());
+    if term.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = format!("https://itunes.apple.com/search?term={}&media=music&entity={}&limit=12", urlenc(term.trim()), entity);
+    let b = api.fetch(&url)?;
+    let v: serde_json::Value = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+    Ok(itunes_art(&v))
+}
+
+/// The pictures in an Apple music search's answer, made 600 pixels across, each once, at most six.
+fn itunes_art(v: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in v["results"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let Some(u) = r["artworkUrl100"].as_str().filter(|u| u.starts_with("https://")) else { continue };
+        let big = u.replace("100x100bb", "600x600bb");
+        if !out.contains(&big) {
+            out.push(big);
+        }
+        if out.len() == 6 {
+            break;
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------ tune lookup
 fn urlenc(s: &str) -> String {
     let mut o = String::new();
@@ -1652,6 +1704,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn itunes_pictures_come_big_and_once() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"results":[{"artworkUrl100":"https://is1.mzstatic.com/a/100x100bb.jpg"},{"artworkUrl100":"https://is1.mzstatic.com/a/100x100bb.jpg"},{"artworkUrl100":"http://x/100x100bb.jpg"},{}]}"#,
+        )
+        .unwrap();
+        assert_eq!(itunes_art(&v), vec!["https://is1.mzstatic.com/a/600x600bb.jpg".to_string()]);
+    }
 
     #[test]
     fn fine_wave_shows_each_attack() {

@@ -85,6 +85,10 @@ impl App {
             }
             // one history for the whole library: every tab, page, tune and side page (history.rs)
             Action::Back => self.hist_go(true),
+            Action::CoverChoose(id) => self.cover_choose(id),
+            Action::CoverOwn(id) => self.cover_own(id),
+            Action::CoverNone(id) => self.cover_none(id),
+            Action::CoverIntoFile(id) => self.cover_into_file(id),
             Action::EditInfo(id, title, artist) => {
                 let m = meta::get(id).unwrap_or_default();
                 self.edit_kb = (

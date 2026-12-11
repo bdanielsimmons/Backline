@@ -300,6 +300,20 @@ impl App {
                         }
                     }
                 }
+                Msg::CoverMatches(id, found, own) => {
+                    if let Some(c) = self.cover_pick.as_mut().filter(|c| c.id == id) {
+                        c.found = Some(found);
+                        c.own = own;
+                    }
+                }
+                Msg::CoverDone(res) => {
+                    // (every file's picture read again: a choice can cover a whole album)
+                    self.images.forget_files();
+                    match res {
+                        Ok(note) => self.toast(&note),
+                        Err(e) => self.set_err(e),
+                    }
+                }
                 Msg::Img(url, img) => {
                     if let Some(ci) = &img {
                         let half = ci.pixels.len() / 2;
