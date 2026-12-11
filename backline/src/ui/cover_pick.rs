@@ -145,7 +145,7 @@ impl App {
                 None => Err("NO CHOSEN COVER TO SAVE".to_string()),
                 Some(pic) => std::fs::read(&pic)
                     .map_err(|e| e.to_string())
-                    .and_then(|b| crate::extras::write_cover(&path, b))
+                    .and_then(|b| crate::write_cover(&path, b))
                     .map(|_| "COVER SAVED INSIDE THE FILE".to_string())
                     .map_err(|e| format!("COULDN'T SAVE THE COVER IN THE FILE: {}", e)),
             };

@@ -194,7 +194,7 @@ pub(crate) fn tab(ui: &mut egui::Ui, cols: &[Vec<(i32, Color32)>], col_w: f32, f
         let mut out = Vec::new();
         for c in &cols {
             let mut ns = c.clone();
-            ns.sort_by(|a, b| b.0.cmp(&a.0));
+            ns.sort_by_key(|n| std::cmp::Reverse(n.0));
             let mut used = [false; 6];
             let mut placed = Vec::new();
             for (m, col) in ns {
@@ -227,7 +227,7 @@ pub(crate) fn tab(ui: &mut egui::Ui, cols: &[Vec<(i32, Color32)>], col_w: f32, f
         cols.iter()
             .map(|c| {
                 let mut ns = c.clone();
-                ns.sort_by(|a, b| b.0.cmp(&a.0));
+                ns.sort_by_key(|n| std::cmp::Reverse(n.0));
                 let mut used = [false; 6];
                 ns.iter()
                     .filter_map(|(m, col)| {

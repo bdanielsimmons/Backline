@@ -144,7 +144,7 @@ impl App {
         }
         app.wv_notes = practice_tools() && st["wv_notes"].as_bool().unwrap_or(false);
         if let Some(v) = st["export_pick"].as_u64() {
-            app.export_pick = (v as usize).min(crate::extras::EXPORT_AS.len() - 1);
+            app.export_pick = (v as usize).min(crate::EXPORT_AS.len() - 1);
         }
         app.export_dir = st["export_dir"].as_str().filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
         // (the folder for saved songs, picked on this computer)

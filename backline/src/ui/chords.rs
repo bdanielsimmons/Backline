@@ -465,6 +465,10 @@ impl App {
         }
         let mut hovered: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
+            // (4 px between chords as spacing, not a space after each: a space after the last in a row would count
+            // past the page's edge)
+            let gap = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = gap + 4.0;
             for s in &found {
                 let key = s.key();
                 let name = s.name(sp);
@@ -473,9 +477,11 @@ impl App {
                 // (as wide as `retro_btn` makes it)
                 let bw = ((crate::text_w(&name, 2.0) + 20.0).max(44.0) * crate::font::ui_scale())
                     .max(crate::winamp_ui::as_title(|| crate::text_w(&name, 2.0)) + 16.0);
-                let unit = Vec2::new(bw + if warn { 22.0 } else { 0.0 }, bh());
-                let r = ui
-                    .allocate_ui_with_layout(unit, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // (its width as drawn last time, the estimate till then: a button wider than guessed never runs
+                // past the page's edge)
+                let guess = bw + if warn { 22.0 } else { 0.0 };
+                let r = crate::views::together(ui, ("an_chord", &name, warn), guess, |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
                         // a little warning triangle before a chord that might not work
                         if warn {
                             let (r, resp) = ui.allocate_exact_size(Vec2::new(16.0, bh()), Sense::hover());
@@ -488,8 +494,7 @@ impl App {
                         } else {
                             "Partial match · Faint rings show the missing notes"
                         })
-                    })
-                    .inner;
+                    });
                 let picked = self.an_pick.as_deref() == Some(key.as_str());
                 if r.hovered() {
                     hovered = Some(key.clone());
@@ -497,7 +502,6 @@ impl App {
                 if r.clicked() {
                     self.an_pick = if picked { None } else { Some(key) };
                 }
-                ui.add_space(4.0);
             }
         });
         self.an_hover = hovered;

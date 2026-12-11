@@ -1217,7 +1217,7 @@ impl Sky {
     fn clip(&mut self, pts: &[Pos2], own: bool, out: &mut Vec<Vec<Pos2>>) {
         let (x0, cell, n) = (self.x0, self.cell, self.high.len() as i64);
         let add = |run: &mut Vec<Pos2>, q: Pos2| {
-            if run.last().map_or(true, |l| (*l - q).length_sq() > 1e-6) {
+            if run.last().is_none_or(|l| (*l - q).length_sq() > 1e-6) {
                 run.push(q);
             }
         };

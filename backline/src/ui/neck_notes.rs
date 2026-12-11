@@ -687,7 +687,7 @@ fn neck_drawing(ui: &egui::Ui, r: Rect, strings: &[usize], spots: &[(usize, u8, 
         let on = strings.contains(&s);
         p.line_segment([Pos2::new(nut, y(s)), Pos2::new(nut + 12.0 * fw, y(s))], Stroke::new(if on { 1.6_f32 } else { 1.0 }, pal().ink2));
         let open = theory::note_name(theory::STANDARD[s], true);
-        ptext(&p, Pos2::new(r.min.x + label_w, y(s)), Align::Max, &open, if small { 1.2 } else { 1.6 }, if on { pal().ink } else { pal().ink2 });
+        ptext(&p, Pos2::new(r.min.x + label_w, y(s)), Align::Max, open, if small { 1.2 } else { 1.6 }, if on { pal().ink } else { pal().ink2 });
     }
     if let Some(heat) = heat {
         for &(s, f, col) in heat {

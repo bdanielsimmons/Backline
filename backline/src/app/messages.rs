@@ -5,6 +5,159 @@
 use super::*;
 use crate::store::Version;
 
+// ------------------------------------------------------------------ messages
+pub(crate) enum Msg {
+    /// an album's or playlist's songs, fetched to queue them: (its name, the songs, next or at the end)
+    CardTracks(String, Result<Vec<Track>, String>, bool),
+    /// LISTENING: a record's songs found ("artist - album"), to play
+    RecordFound(String, Result<Vec<Track>, String>),
+    Code(String, String),
+    LoggedIn,
+    NeedLogin(String),
+    /// Tidal couldn't be reached at all (no internet): carry on with what is on this computer
+    NoInternet,
+    /// transcriptions brought in: the names, or what went wrong
+    CmImported(Result<Vec<String>, String>),
+    Page(Page, bool),
+    /// an artist followed or unfollowed (their id, followed now?, how it went)
+    Followed(String, bool, Result<(), String>),
+    /// an album or playlist saved to (true) or removed from your Tidal albums / playlists
+    CardSaved(Card, bool, Result<(), String>),
+    MoreTracks(u64, Vec<Track>),
+    /// the quick look at the library: its newest liked songs, how many in all, and its lists (or why not)
+    LibraryHead(Result<(Vec<Track>, usize, Vec<(String, Vec<Card>)>), String>),
+    /// the whole library, read again quietly
+    LibraryWhole(Page),
+    /// all of them read (true), or the reading stopped (false)
+    MoreTracksDone(u64, bool),
+    Err(String),
+    Audio(u64, i64, Vec<u8>),
+    PlayErr(u64, String),
+    Prefetched(i64, Vec<u8>),
+    Img(String, Option<egui::ColorImage>),
+    /// CHOOSE A COVER: the pictures found online for a song, and whether its file has one of its own
+    CoverMatches(i64, Vec<String>, bool),
+    /// a cover chosen (or written into a file): what to say, or what went wrong
+    CoverDone(Result<String, String>),
+    Lyrics(i64, Result<(Vec<(f32, String)>, bool), String>),
+    Media(u8),
+    LikeFailed(i64, bool, String),
+    /// release notes for the WHAT'S NEW panel: (tag, notes), newest first
+    News(Result<Vec<(String, String)>, String>),
+    /// the sound outputs changed (something plugged in or out, a Bluetooth device connected or gone): the default
+    /// one, all of them, and the Bluetooth ones
+    Outputs(String, Vec<String>, Vec<String>),
+    /// a share file written (where), or read (its contents)
+    ShareSaved(Result<String, String>),
+    ShareIn(Result<store::Share, String>),
+    /// a pack read (to tick what to bring in), and one saved (where)
+    PackIn(Result<pack::Opened, String>),
+    PackSaved(Result<String, String>),
+    /// SYNC: files that came from your other computer (read them again), and library parts (put them in)
+    SyncFiles(Vec<String>),
+    SyncLibrary(Vec<(String, serde_json::Value)>),
+    /// loops and bookmarks made, renamed or removed on your phone, for songs in the playlists it copied
+    PhoneMarks(Vec<sync::PhoneMarks>),
+    /// your own Tidal playlists, for adding to: (id, name)
+    TidalLists(Result<Vec<(String, String)>, String>),
+    /// a song put in a Tidal playlist: what to say
+    TidalListDone(Result<String, String>),
+    /// a song taken out of one of your Tidal playlists: (the playlist, the song, its nth time there), or why not
+    TidalListRemoved(String, i64, usize, Result<(), String>),
+    /// a new playlist made on your Tidal account (what to say), shown once the library is loaded again
+    TidalListMade(Result<String, String>),
+    /// a playlist link being read: how far it's got; then what it found (or why not)
+    PlaylistImportStep(String),
+    PlaylistImported(Result<playlist_link::Imported, String>),
+    /// your playlists from Apple's Music app, brought in (or why not)
+    MusicImported(Result<Vec<music_app::Brought>, String>),
+    /// one of your Tidal playlists renamed: (its id, the new name), or why not
+    TidalListRenamed(String, String, Result<(), String>),
+    /// a song is in that Tidal playlist already: (its id, its name, the song), to ask before adding it again
+    TidalListDupe(String, String, Track),
+    /// the other computer's song files (or why not); a song copied from it (or why not); the copying done (how many)
+    PeerFiles(Result<Vec<sync::Shared>, String>),
+    Copied(peer_files::Job, Result<PathBuf, String>),
+    CopyEnd(usize),
+    /// files / folders chosen or dropped: the audio found (and the folders to watch)
+    /// files added: the songs, the folders, and playlist files read (their name and songs)
+    Added(Vec<store::Ext>, Vec<String>, Vec<(String, Vec<i64>)>),
+    /// a rescan of the watched folders
+    Scanned(Vec<store::Ext>),
+    YtAdded(Result<store::Ext, String>),
+    /// A post read for SOCIAL's page (0 Instagram, 1 TikTok).
+    SocAdded(u8, Result<store::Ext, String>),
+    /// A clip's length, measured once its sound is in (its site didn't say).
+    ClipLen(i64, f32),
+    /// a YouTube search's videos (what was searched)
+    YtFound(String, Result<Vec<store::Ext>, String>),
+    YtTool(Result<PathBuf, String>),
+    Sc(Result<Vec<store::Ext>, String>),
+    ScSets(Result<Vec<(String, String)>, String>),
+    UpdateFound(Result<Option<update::Info>, String>),
+    /// a click in the macOS menu bar
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Menu(String),
+    Tuning(i64, Result<Option<(i32, f32)>, String>),
+    UpdateStaged(Result<(), String>),
+    YtList(String, Result<(String, Vec<store::Ext>), String>),
+    ScMeta(store::Ext),
+    Wave(i64, Option<Vec<u8>>),
+    /// The waveform's fine outline (`sources::wave_data`), for zooming in.
+    WaveFine(i64, Vec<[i8; 2]>, Vec<u8>),
+    /// The note view's map for a song and the stems it was made from (0: the whole song).
+    Notes(i64, u8, Option<notes::NoteMap>),
+    Exported(Result<String, String>),
+    /// EXPORT's new folder, picked
+    ExportDir(std::path::PathBuf),
+    /// a folder picked for saved songs (None: the usual one)
+    SongsDir(Option<std::path::PathBuf>),
+    /// the saved songs moved: (moved, couldn't be) or what went wrong
+    SongsMoved(Result<(usize, usize), String>),
+    /// LOOK UP result: tune name, who wrote it, other versions found on Tidal
+    /// A tune looked up: who wrote it, and recordings (from Tidal, or YouTube without it: those come with their links).
+    Lookup(String, Result<sources::Work, String>, Vec<(Track, u32)>, Vec<store::Ext>),
+    /// who wrote a tune and when, looked up on its own when the tune is opened
+    TuneDetails(String, Result<sources::Work, String>),
+    Chart(String, Result<(String, String, String), (String, Vec<String>)>),
+    Live(String, Result<(String, String, String), (String, Vec<String>)>),
+    Beats(i64, Option<band::BeatInfo>),
+    /// the beat worked out in the background as a song starts (kept for FIND BEAT)
+    BeatsBg(i64, Option<band::BeatInfo>),
+    /// tempo / key detected from a track's audio
+    Meta(i64, meta::Info),
+    /// Winamp skins found (the list, whether they add to what is shown)
+    WaList(Result<Vec<winamp::WaSkin>, String>, bool),
+    /// a Winamp skin fetched and turned into colours
+    WaSkin(Result<(winamp::WaSkin, skin::Pal, winamp::Art), String>),
+    /// Now Playing's blurred cover made (the cover's address, the picture)
+    NpBlur(String, egui::ColorImage),
+    /// Studio's cover printed in ink (which cover and screen, the picture)
+    StudioDither(&'static str, String, egui::ColorImage),
+    /// a playlist's original read again: (its place, its link, quiet, what's new there)
+    PlaylistUpdated(usize, String, bool, Result<playlist_link::Imported, String>),
+    /// Ambient Color worked out from a cover (its address): the colours and the look made in them
+    Ambient(String, skin::CustomLook, [Color32; 4], Result<(winamp::WaSkin, skin::Pal, winamp::Art), String>),
+    /// a free playlist font fetched
+    FontReady(Result<Vec<u8>, String>),
+    /// the file picked for the opening sound
+    IntroFile(Option<String>),
+    /// the tour's song, fetched
+    TourSong(Result<std::path::PathBuf, String>),
+    /// the backing track was saved (its path) or not
+    BandSaved(Result<String, String>),
+    /// a file's own tags were written (or why not)
+    TagsSaved(Result<String, String>),
+    /// a track's credits: (role, names)
+    Credits(Result<Vec<(String, String)>, String>),
+    /// Tidal's credits for Hardware's CREDITS screen (the song's id)
+    HwCredits(i64, Result<Vec<(String, String)>, String>),
+    /// stem separation finished for this track id
+    Stems(#[allow(dead_code)] i64, Result<(), String>),
+    /// the stem tool (runtime + model) finished downloading
+    StemTool(Result<(), String>),
+}
+
 impl App {
     pub(crate) fn drain(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.rx.try_recv() {
@@ -251,7 +404,7 @@ impl App {
                         self.stopped = true;
                         // a Tidal song out of reach (offline, or Tidal down): on to the next song that is on this
                         // computer - your files and the songs kept - rather than stopping
-                        let tidal = self.cur_track().is_some_and(|t| self.srcmap.get(&t.id).is_none());
+                        let tidal = self.cur_track().is_some_and(|t| !self.srcmap.contains_key(&t.id));
                         let here = |t: &Track| cache::has(t.id) || matches!(self.srcmap.get(&t.id), Some(Src::File(_)));
                         let next = self.cur.and_then(|c| (c + 1..self.queue.len()).find(|k| here(&self.queue[*k])));
                         match next.filter(|_| tidal) {

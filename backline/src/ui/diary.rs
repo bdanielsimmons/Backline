@@ -893,7 +893,7 @@ impl App {
         let in_p: Vec<(i64, usize)> = days.iter().copied().filter(|&(d, _)| key(d) == cur).collect();
         // the nearest days with notes (that fit) before and after this page
         let near_old = days.iter().map(|&(d, _)| d).find(|&d| key(d) < cur);
-        let near_new = days.iter().map(|&(d, _)| d).filter(|&d| key(d) > cur).next_back();
+        let near_new = days.iter().map(|&(d, _)| d).rfind(|&d| key(d) > cur);
         let words = page_words(&cur, in_p.is_empty(), in_p.len());
         let now = ui.input(|i| i.time);
         let mut go: Option<(i64, i8)> = None;

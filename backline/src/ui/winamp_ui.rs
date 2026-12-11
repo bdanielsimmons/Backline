@@ -1582,3 +1582,61 @@ pub(crate) fn skin_menu(ui: &mut egui::Ui, acts: &mut Vec<Action>, worn: Option<
         });
     });
 }
+
+impl App {
+    /// Put on a skin (downloaded or drawn by Backline). `announce`: say so in the status line (not at start-up).
+    pub(crate) fn wear_skin(
+        &mut self,
+        r: Result<(crate::winamp::WaSkin, crate::skin::Pal, crate::winamp::Art), String>,
+        announce: bool,
+    ) {
+        self.wa_loading = None;
+        match r {
+            Ok((s, p, art)) => {
+                crate::skin::set_custom(Some(p));
+                let st = match s.md5.as_str() {
+                    crate::looks::AMBIENT_MD5 => crate::skin::STYLE_AMBIENT,
+                    crate::looks::STREAMING_MD5 => crate::skin::STYLE_STREAMING,
+                    crate::looks::HARDWARE_MD5 => crate::skin::STYLE_HARDWARE,
+                    crate::looks::STUDIO_MD5 => crate::skin::STYLE_STUDIO,
+                    _ => 0,
+                };
+                crate::skin::STYLE.store(st, std::sync::atomic::Ordering::Relaxed);
+                // (Studio reads in its typewriter face; the others in theirs)
+                crate::studio_app::fonts_for_style(&self.ctx);
+                // (the Classic look or skin, to come back to from a style)
+                if st == 0 {
+                    self.classic_worn = Some((s.md5.clone(), s.name.clone()));
+                }
+                // Backline's own looks: every window's frame flat, in the playlist side's own colour
+                let flat = s.md5.starts_with("gen:").then(|| art.sheets.iter().find(|x| x.0 == "pledit")).flatten().and_then(|x| {
+                    let i = (50 * x.1[0] + 5) * 4;
+                    x.2.get(i..i + 3).map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]))
+                });
+                crate::winamp_ui::set_flat(flat);
+                self.wa_art = Some(crate::winamp_ui::WaTex::new(&self.ctx, art));
+                // a Winamp skin you just put on shows where its buttons are for a moment (some hide them in the
+                // picture); Backline's own looks are plain, so not those
+                if announce && !s.md5.starts_with("gen:") {
+                    self.wa_map_until = self.ctx.input(|i| i.time) + 3.0;
+                }
+                crate::winamp_ui::set_chrome(self.wa_art.as_ref());
+                self.apply_pl_font();
+                crate::setup_style(&self.ctx);
+                if announce {
+                    let what = if s.md5.starts_with("gen:") { "LOOK" } else { "WINAMP SKIN" };
+                    self.set_note(&format!("{}: {}", what, s.name.to_uppercase()));
+                }
+                if !s.md5.starts_with("gen:") {
+                    // remembered among the recent ones, newest first
+                    self.wa_recent.retain(|r| r.0 != s.md5);
+                    self.wa_recent.insert(0, (s.md5.clone(), s.name.clone()));
+                    self.wa_recent.truncate(8);
+                }
+                self.wa_worn = Some((s.md5, s.name));
+                self.dirty = true;
+            }
+            Err(e) => self.set_err(format!("WINAMP SKIN: {}", e)),
+        }
+    }
+}

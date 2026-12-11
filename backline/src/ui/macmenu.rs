@@ -1,5 +1,5 @@
 //! macOS only: the real menu bar at the top of the screen (Backline / File / Playback / View / Window / Help),
-//! so the app behaves like other Mac apps. Clicks arrive as `Msg::Menu(id)` and are handled in extras.rs.
+//! so the app behaves like other Mac apps. Clicks arrive as `Msg::Menu(id)` and are handled in messages.rs (`run_named`).
 //! Shortcuts use the Command key and never a bare letter, so typing in the search box is never stolen.
 
 use crate::Msg;

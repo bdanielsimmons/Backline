@@ -450,7 +450,7 @@ fn parse_credits(v: &Value) -> Vec<(String, String)> {
                 }
                 role_name.push(c);
             }
-            Some((role_name, names.join(", "))).filter(|_| !names.is_empty())
+            (!names.is_empty()).then(|| (role_name, names.join(", ")))
         })
         .collect()
 }

@@ -5,6 +5,7 @@
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use crate::rng::Rng;
 
 pub const SR: f32 = 44100.0;
 
@@ -188,25 +189,13 @@ fn sine(m: f32, dur: f32) -> Vec<f32> {
         .collect()
 }
 
-/// A small steady random source (each note's pluck the same every time).
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 40) as f32 / (1u64 << 24) as f32
-    }
-}
-
 /// A plucked string (Karplus-Strong): a burst of noise, softened twice, going round a loop a period long that
 /// averages and loses a little each time; read at the rate that puts it in tune.
 fn pluck(m: i32, dur: f32) -> Vec<f32> {
     let f = freq(m as f32);
     let p = ((SR / f).round() as usize).max(4);
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ (m as u64).wrapping_mul(0x1000_0001));
-    let mut r: Vec<f32> = (0..p).map(|_| rng.next() * 2.0 - 1.0).collect();
+    let mut r: Vec<f32> = (0..p).map(|_| rng.unit() * 2.0 - 1.0).collect();
     for _ in 0..2 {
         for i in 0..p {
             r[i] = 0.5 * (r[i] + r[(i + 1) % p]);
@@ -391,14 +380,14 @@ impl Drone {
                         .iter()
                         .map(|(h, a)| (0.0, *h, *a))
                         .collect(),
-                    DroneSound::Strings => [-9.0, -3.0, 4.0, 10.0].iter().map(|c| (rng.next(), *c, 0.25)).collect(),
-                    _ => [-7.0, 7.0].iter().map(|c| (rng.next(), *c, 0.5)).collect(),
+                    DroneSound::Strings => [-9.0, -3.0, 4.0, 10.0].iter().map(|c| (rng.unit(), *c, 0.25)).collect(),
+                    _ => [-7.0, 7.0].iter().map(|c| (rng.unit(), *c, 0.5)).collect(),
                 };
                 let (cut, depth) = match sound {
                     DroneSound::Strings => ((6.0 * f).min(5200.0), f * 0.8),
                     _ => ((4.2 * f).min(2600.0), f * 0.9),
                 };
-                let lfo_hz = if sound == DroneSound::Organ { 5.6 } else { 0.18 + rng.next() * 0.08 };
+                let lfo_hz = if sound == DroneSound::Organ { 5.6 } else { 0.18 + rng.unit() * 0.08 };
                 voices.push(Voice {
                     f,
                     lvl,
@@ -407,7 +396,7 @@ impl Drone {
                     sine_ph: 0.0,
                     lp: Lp::new(cut, 0.5),
                     cut,
-                    lfo_ph: rng.next(),
+                    lfo_ph: rng.unit(),
                     lfo_hz,
                     lfo_depth: depth,
                 });

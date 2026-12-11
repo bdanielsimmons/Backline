@@ -482,7 +482,7 @@ impl App {
                     .clicked()
                 {
                     if playing {
-                        acts.push(Action::Opt(crate::extras::Opt::Band));
+                        acts.push(Action::Opt(crate::Opt::Band));
                     } else {
                         let bars: String =
                             self.hm_vamp.iter().map(|d| format!("| {} ", chords[(*d as usize).min(6)].2)).collect();
@@ -493,9 +493,9 @@ impl App {
                         self.toast("The vamp is on the Chart");
                         // a band already going starts again on the vamp
                         if self.band_on {
-                            acts.push(Action::Opt(crate::extras::Opt::Band));
+                            acts.push(Action::Opt(crate::Opt::Band));
                         }
-                        acts.push(Action::Opt(crate::extras::Opt::Band));
+                        acts.push(Action::Opt(crate::Opt::Band));
                     }
                 }
                 if retro_btn(ui, "CLEAR", false).clicked() {

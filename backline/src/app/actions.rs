@@ -3,8 +3,351 @@
 //! tunes, the diary, tools).
 
 use super::*;
-use crate::extras::*;
 use crate::store::{Entry, Section, Version};
+
+pub(crate) enum Action {
+    Open(Card),
+    /// follow (true) or unfollow an artist on Tidal: their id
+    Follow(String, bool),
+    /// keep (true) or drop (false) an album or a playlist in your Tidal albums / playlists
+    SaveCard(Card, bool),
+    /// RECORD: start a take, or stop and keep it
+    RecToggle,
+    /// the last take, not listened to yet: keep it (true) or delete it, then start the new one
+    RecLast(bool),
+    /// play a take back (its id; you alone rather than the mix)
+    RecPlay(i64, bool),
+    /// a tune's chart on the lead sheet: yours if it is in TUNES, else looked up and shown without adding it
+    PreviewTune(String),
+    /// LISTENING: play a record (artist, album) from Tidal
+    PlayRecord(String, String),
+    /// a recommended tune into your TUNES (its chart looked up)
+    AddRecommended(String),
+    /// ROUTINE: this tune is the week's; a step opened; a step done (or undone) today
+    /// ROUTINE: the tune you are working on for a kind (empty: none)
+    SetTune(String, String),
+    RoutineDone(u8),
+    /// TRAINER: through 12 keys (true) or faster
+    TrainerKeys(bool),
+    /// the song's file, selected in the file manager
+    ShowFile(i64),
+    /// a file of yours that is no longer on disk: out of every list
+    FileGone(i64),
+    /// ALL TAKES: open or close it; delete a take (asked first)
+    TakesPanel(bool),
+    TakeDelete(i64),
+    /// an artist's bio opened in full (true) or back to its first lines: their id
+    BioOpen(String, bool),
+    /// a track's album, artist or radio
+    GoTo(i64, GoTo),
+    /// show who made a track (id, "artist - title")
+    Credits(i64, String),
+    /// a track with several artists: ask which one to open
+    PickArtist(Vec<(i64, String)>),
+    Home,
+    Library,
+    Search(String),
+    Back,
+    Forward,
+    /// put the windows back the classic way
+    /// the queue: 0 shuffle, 1 sort by artist, 2 sort by title, 3 reverse
+    QueueOp(u8),
+    /// pick the playlist font (index into winamp_ui::PL_FONTS)
+    PlFont(usize),
+    /// left / right balance, -100 to 100
+    Balance(i32),
+    /// the Winamp skin browser: open / close, search, load more, wear one
+    WaOpen,
+    WaSearch,
+    WaMore,
+    WaApply(winamp::WaSkin),
+    /// wear Backline's look n (skin::LOOKS), drawn as a skin
+    Look(usize),
+    /// your Custom look: its editor (two colours), worn as you pick
+    EditLook,
+    /// look for songs added to a playlist's original (Apple Music / Spotify) since it was last read; quietly or not
+    PlaylistUpdate(usize, bool),
+    /// wear Ambient Color (the playing album's colours)
+    Ambient,
+    /// wear the Streaming (false) or Hardware (true) style
+    Style(bool),
+    /// wear Studio
+    Studio,
+    /// back to the Classic style, in the look or skin worn in it last
+    Classic,
+    /// a style's own colour (what, which): 0 Streaming's accent, 1 Hardware's screen, 2 Ambient's feel, 3 its fade
+    StyleColor(u8, u8),
+    /// the opening sound: 0 off, 1 Backline's chime, 2 your file; 3 pick a file; 4 play it now
+    Intro(u8),
+    /// take a skin off the list of ones worn lately
+    WaForget(String),
+    /// a Winamp skin into your favourites, or out again: (md5, name)
+    WaFav(String, String),
+    /// play through another sound output (None = the system default)
+    SetDevice(Option<String>),
+    /// covers as spinning records, or square
+    ToggleVinyl,
+    Tab(Tab),
+    Play(Vec<Track>, usize),
+    PlayShuffled(Vec<Track>),
+    PlayIndex(usize),
+    PlayNext(Track),
+    /// every song of an album or playlist, played next (true) or added to the end of the queue
+    QueueCard(Card, bool),
+    /// these songs (a list's name for the note) into the queue: next (true) or at the end
+    QueueTracks(String, Vec<Track>, bool),
+    Enqueue(Track),
+    Remove(usize),
+    ClearQueue,
+    PlayBtn,
+    PauseBtn,
+    StopBtn,
+    Toggle,
+    Next,
+    Prev,
+    Seek(f32),
+    SeekRel(f32),
+    Volume(f32),
+    Shuffle,
+    Repeat,
+    ClearStatus,
+    CopyLog,
+    ToggleArt,
+    ToggleSpec,
+    /// Full screen visuals on or off.
+    Visuals,
+    ToggleLyrics,
+    ToggleFullscreen,
+    ToggleLike(Track),
+    /// move a song in the queue to play right after the one playing / after the songs you queued
+    QueueNext(usize),
+    QueueLater(usize),
+    MoveQueue(usize, usize),
+    /// the next of Backline's looks
+    Skin,
+    /// the sleep timer: fade out and stop in this many minutes (0: off)
+    Sleep(u32),
+    ToggleMini,
+    TogglePin,
+    ToggleEq,
+    TogglePractice,
+    /// SIMPLE in PREFERENCES: just the player, or the practice tools too
+    ToggleSimple,
+    /// move the whole A-B loop by its own length: on to the next phrase (true) or back to the one before
+    ShiftLoop(bool),
+    SetAAt(f32),
+    SetBAt(f32),
+    LoopToggle,
+    LoopClear,
+    Speed(u32),
+    ToggleCacheView,
+    /// the BACKLINE tab: skins, preferences, help, storage, the log
+    BacklinePage,
+    /// sound these notes (MIDI) as a chord
+    PlayNotes(Vec<i32>),
+    /// play a kept song (from LOOPS or the diary), and go to this loop of it
+    PlaySaved(store::Version, Option<(f32, f32)>),
+    /// play a kept song from this point (a bookmark, or a click on its strip in LOOPS)
+    PlayAt(store::Version, f32),
+    /// forget saved loop `usize` of this song
+    ForgetLoop(i64, usize),
+    /// rename a saved loop and set its note: (song, which, name, note)
+    /// a loop's name, note and group: (song, which, name, note, group)
+    EditLoop(i64, usize, String, String, String),
+    /// put a loop in a group (empty: no group)
+    LoopGroup(i64, usize, String),
+    /// chords one after another, this many seconds apart
+    PlaySequenceAt(Vec<Vec<i32>>, f32, String),
+    /// stop a sequence started with PlaySequenceAt
+    StopSequence,
+    /// open the editor for a song's title and artist (not Tidal's), and save what was typed
+    EditInfo(i64, String, String),
+    /// a file of yours (right-click: Cover): CHOOSE A COVER (looked for online), a picture of yours, no cover (the
+    /// drawn one), the chosen one written into the file
+    CoverChoose(i64),
+    CoverOwn(i64),
+    CoverNone(i64),
+    CoverIntoFile(i64),
+    /// a song gone from Tidal plays from a copy of yours (a YouTube, SoundCloud or file song): (the Tidal song, yours)
+    UseCopy(i64, i64),
+    /// a song gone from Tidal: the copy it plays from taken away
+    DropCopy(i64),
+    SaveInfo(i64, String, String),
+    /// load your Tidal library again
+    RefreshLibrary,
+    /// look at a picture big: its link, its title, and whether it is an artist's
+    ArtPreview(String, String, bool),
+    /// the log, under the BACKLINE tab
+    ShowLog,
+    ClearCache,
+    OpenCache,
+    /// pick another folder for saved songs (None: back to the usual one); the songs saved so far move there
+    SongsFolder(bool),
+    ToggleKeep,
+    Logout,
+    StartLogin,
+    // ---- sources
+    Section(Sec),
+    AddFiles,
+    AddFolder,
+    /// look through the watched folders again (FILES' + ADD menu)
+    Rescan,
+    ForgetFolder(usize),
+    AddYt,
+    /// SOCIAL: read the link in that page's box (0 Instagram, 1 TikTok).
+    AddSoc(u8),
+    /// search YouTube for what's in the YouTube page's box (this many videos)
+    YtSearch(usize),
+    /// a video in YouTube's search results clicked: kept in My Clips and played, as the phone does
+    YtPick(i64),
+    ScGo,
+    ScSets,
+    ScOpenSet(String),
+    CopyLink(String),
+    /// a list's songs as "Artist - Title" lines, copied: for a playlist converter to make it on another service
+    ShareList(Vec<Track>),
+    /// a song's "Artist - Title", copied (to paste into a search elsewhere)
+    CopyName(String),
+    /// a song off this computer: your own file to the Recycle Bin, or the saved copy of a streamed song
+    DeleteSong(Track),
+    ApplyUpdate,
+    ToggleHelp,
+    SetMode(u8),
+    QuitApp,
+    TogglePrefs,
+    FindTuning,
+    /// save your loops and playlists to a file / bring in a file from another computer
+    /// open the WHAT'S NEW panel (notes of the latest versions)
+    News,
+    /// a bookmark on the song where it is now
+    Bookmark,
+    ShareExport,
+    ShareImport,
+    /// the preview's go-ahead: save the export / bring the import in
+    ShareSave,
+    /// save a pack of the ticked pieces; open one (a file window); put the ticked pieces of the open pack in place
+    PackMake,
+    /// open a pack from a file (false) or from a folder (true: one unzipped, or the pieces put together by hand)
+    PackOpen(bool),
+    PackUnlock,
+    ShareTake,
+    /// put a song in one of your Tidal playlists: (playlist id, its name, the song, again: even if it's in it
+    /// already); an empty id makes a new playlist with that name
+    TidalListAdd(String, String, Track, bool),
+    /// take a song out of one of your own Tidal playlists: (playlist id, the song, its nth time in the list)
+    TidalListRemove(String, i64, usize),
+    /// open the panel to rename one of your own Tidal playlists: (its id, its name now)
+    TidalListRename(String, String),
+    /// put a song, or a loop of it (from, to, the loop's name), in one of your Backline playlists (by its place);
+    /// again: even if it's in it already (otherwise that is asked first)
+    PlaylistAdd(usize, Track, Option<(f32, f32, String)>, bool),
+    /// open the New Playlist panel (with this song in it)
+    PlaylistNew(Option<Track>),
+    /// open the New Playlist panel with these songs in it, named (a radio, a mix): you can change the name;
+    /// on Tidal (true) or in Backline
+    PlaylistNewFrom(String, Vec<Track>, bool),
+    /// read a playlist link from another app (Apple Music, Spotify), find its songs, then the New Playlist panel
+    PlaylistImport(String),
+    /// bring in your playlists from Apple's Music app (a Mac)
+    MusicImport,
+    /// open ADD TO PLAYLIST for a song, or a loop of it (from, to, the loop's name)
+    PlaylistPicker(Track, Option<(f32, f32, String)>),
+    /// copy songs from the other computer to this one (into your files)
+    CopyHere(Vec<sync::Shared>),
+    /// play a song from the other computer (a copy for now, not added to your files)
+    PlayFromThere(sync::Shared),
+    /// make the playlist the New Playlist panel describes
+    PlaylistMake(new_playlist::NewPl),
+    /// open the panel on one of your playlists: its name, description and cover
+    PlaylistEdit(usize),
+    PlaylistFromQueue,
+    PlaylistRemove(usize, usize),
+    PlaylistMove(usize, usize, i32),
+    PlaylistDelete(usize),
+    PlaylistOpen(Option<usize>),
+    RemoveList(usize),
+    YtKeep(i64),
+    ScBrowser,
+    ScKeep(i64),
+    Offline(bool),
+    GetYtDlp,
+    RemoveExt(i64),
+    /// a song out of a saved SoundCloud / YouTube playlist (by its link), kept out when it's read again
+    RemoveFromList(String, i64),
+    // ---- tunes
+    PickTune(Track),
+    AddToTune(usize, Track),
+    NewTuneFrom(Track),
+    NewTune,
+    /// look up who wrote this tune and when (MusicBrainz only, no Tidal search)
+    TuneDetails(usize),
+    OpenTune(Option<usize>),
+    RemoveTune(usize),
+    Status(usize, u8),
+    PlayTune(usize, bool),
+    AddCurrentToTune(usize),
+    LookUp(usize),
+    // ---- practice
+    SaveSection,
+    GoSection(usize),
+    DeleteSection(usize),
+    ToggleLibrary,
+    RemoveVersion(usize, usize),
+    Pomo,
+    /// hold the focus timer, or carry on with it
+    PomoHold,
+    /// bring in transcriptions: Guitar Pro files (false) or Backline transcription files (true)
+    CmImport(bool),
+    /// offline mode on (nothing goes out to the internet) or off
+    GoOffline(bool),
+    TimerPanel,
+    FindChart(usize, Option<String>),
+    LiveChart(String, Option<String>),
+    MetroPanel,
+    PlayAlong(String),
+    SaveLive,
+    Opt(Opt),
+    SetKnob(Knob, String),
+    ToggleNumerals,
+    Knob(Knob, i32),
+    StemGet,
+    StemSplit,
+    /// Split this song: now, or in line after the split going on (from a song's right-click menu).
+    StemSplitSong(Track),
+    /// Take this song out of the split line.
+    StemUnline(i64),
+    /// Take every song out of the split line (the one splitting goes on).
+    StemLineClear,
+    StemCancel,
+    StemToggle(usize),
+    StemSolo(usize),
+    StemAll,
+    /// The playing song, split in four: take guitar and piano out of its OTHER stem.
+    StemAddSix,
+    StemClear,
+    /// Delete one song's stems.
+    StemDelete(i64),
+    /// Show one song's stems in Explorer / Finder.
+    StemOpen(i64),
+    Continue,
+    Trainer,
+    TapTempo,
+    CountIn,
+    Chan,
+    Transpose(i32),
+    /// EXPORT: save one WAV with the panel's choices
+    Export,
+    /// open or shut the EXPORT panel
+    ExportPanel,
+    /// EXPORT: pick another folder for the files
+    ExportFolder,
+    // ---- diary / chart
+    SaveEntry,
+    RightTab(u8),
+    /// the lead sheet: its page in the library (in focus mode, the queue's window)
+    OpenChart,
+    ImportIreal(Option<usize>),
+}
 
 impl App {
     pub(crate) fn apply(&mut self, a: Action) {
@@ -747,7 +1090,7 @@ impl App {
             Action::ToggleKeep => {
                 self.keep_cache = !self.keep_cache;
                 self.dirty = true;
-                crate::extras::KEEP_ON.store(self.keep_cache, std::sync::atomic::Ordering::Relaxed);
+                crate::KEEP_ON.store(self.keep_cache, std::sync::atomic::Ordering::Relaxed);
                 let n = self.keep_everything();
                 self.set_note(&if !self.keep_cache {
                     "NOT SAVING NEW TRACKS".to_string()
@@ -1409,7 +1752,7 @@ impl App {
                     self.toast("Checking for new songs...");
                 }
                 self.bg(move |api| {
-                    let r = crate::playlist_link::update(&api, &url, &seen, &have, |_| {});
+                    let r = crate::playlist_link::update(api, &url, &seen, &have, |_| {});
                     Msg::PlaylistUpdated(pi, url, quiet, r)
                 });
             }

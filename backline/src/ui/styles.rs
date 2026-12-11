@@ -227,6 +227,7 @@ pub(crate) fn screen_marquee(p: &egui::Painter, at: Pos2, align: Align, text: &s
     // (whole letters only, as a display's character cells: the room cut to a whole number of them)
     let cells = (max_w / cw).floor().max(1.0) * cw;
     let clip = Rect::from_min_max(Pos2::new(x0, at.y - fid.size), Pos2::new(x0 + cells, at.y + fid.size)).intersect(p.clip_rect());
+    crate::test_hooks::clip_ok(clip);
     let cp = p.with_clip_rect(clip);
     for x in [x0 - off, x0 - off + (n + GAP) as f32 * cw] {
         lit(&cp, Pos2::new(x, at.y), egui::Align2::LEFT_CENTER, text, fid.clone(), col);

@@ -226,7 +226,7 @@ pub fn closeness(song: &Song, t: &Track) -> Option<i32> {
         2
     } else {
         let (ac, bc): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-        let max = (ac.len() / 6).max(1).min(3);
+        let max = (ac.len() / 6).clamp(1, 3);
         if edits(&ac, &bc, max) <= max {
             2
         } else {

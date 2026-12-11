@@ -8,6 +8,7 @@
 //!   nudge, or find the first hit; `LabLink::at`) and the METRONOME lays four clicks on the song's clock before it,
 //!   starting the song early when the loop's lead-in is too short.
 //! - WRITTEN OUT: the Chord Melodies notation (grips, staff, tab, in rhythm; hammer-ons and slides marked).
+//!
 //! Lengths read as note values on a grid ("a dotted 8th"), or seconds with Snap Off. The progression on the bench
 //! is `Store::lab_bench`; the kept ones `Store::lab`.
 
@@ -938,22 +939,24 @@ impl App {
                 self.lab_metro = !self.lab_metro;
                 self.dirty = true;
             }
-            if self.lab_over_loop() {
-                ui.add_space(10.0);
-                let tip = "Play the chords over the record";
-                if crate::check_box(ui, "HEAR MY CHORDS", self.lab_loop_chords).tip(tip).clicked() {
-                    self.lab_loop_chords = !self.lab_loop_chords;
-                    if !self.lab_loop_chords && self.lab_pass.take().is_some() {
-                        self.player.send(Cmd::StopOnce);
+            ui.add_space(10.0);
+            // (your chords' name and their volume wrap together, never the bar alone on the next line)
+            crate::views::together(ui, "lab_my_chords", 0.0, |ui| {
+                if self.lab_over_loop() {
+                    let tip = "Play the chords over the record";
+                    if crate::check_box(ui, "HEAR MY CHORDS", self.lab_loop_chords).tip(tip).clicked() {
+                        self.lab_loop_chords = !self.lab_loop_chords;
+                        if !self.lab_loop_chords && self.lab_pass.take().is_some() {
+                            self.player.send(Cmd::StopOnce);
+                        }
+                        self.dirty = true;
                     }
-                    self.dirty = true;
+                } else {
+                    crate::views::form_label(ui, "MY CHORDS");
                 }
-            } else {
-                ui.add_space(10.0);
-                crate::views::form_label(ui, "MY CHORDS");
-            }
-            ui.add_space(4.0);
-            self.lab_vol_bar(ui);
+                ui.add_space(4.0);
+                self.lab_vol_bar(ui);
+            });
             if !self.lab_note.is_empty() {
                 ui.add_space(10.0);
                 crate::views::dim_line(ui, &self.lab_note.clone(), 1.0, pal().accent);
@@ -1711,7 +1714,8 @@ impl App {
         }
         ui.add_space(6.0);
         let step = snap_step(self.lab_snap);
-        ui.horizontal_wrapped(|ui| {
+        // (the groups top-aligned, each its title over its keys, wrapping whole: `tool_group`)
+        ui.with_layout(egui::Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
             tool_group(ui, "LENGTH", |ui| {
                 if retro_btn(ui, "- SHORTER", false).tip("Shorten chord").clicked() && !running {
                     let c = &mut self.store.lab_bench.chords[i];
@@ -1824,11 +1828,30 @@ impl App {
 
 /// A labeled group of tools: its name small over them.
 fn tool_group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.vertical(|ui| {
-        let (r, _) = ui.allocate_exact_size(Vec2::new(crate::font::text_w(title, 1.0) + 4.0, 14.0), Sense::hover());
-        crate::font::keep_caps(|| ptext(ui.painter(), Pos2::new(r.min.x + 1.0, r.center().y), Align::LEFT, title, 1.0, pal().dim));
-        ui.horizontal(|ui| add(ui));
-    });
+    // (the group asks for its width as last drawn, so the wrapping row it sits in moves it whole to a new line
+    // when it doesn't fit, instead of letting it run off the page: a plain `vertical` there never wraps)
+    // (wider than the whole row, in a narrow window: it takes the row and wraps inside itself; its own width is
+    // measured again once there's room)
+    let id = egui::Id::new(("lab_tool_group", title));
+    let w = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let row = ui.max_rect().width();
+    let squeezed = w > row;
+    let r = ui
+        .allocate_ui_with_layout(Vec2::new(w.min(row), 0.0), egui::Layout::top_down(Align::Min), |ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(crate::font::text_w(title, 1.0) + 4.0, 14.0), Sense::hover());
+            crate::font::keep_caps(|| ptext(ui.painter(), Pos2::new(r.min.x + 1.0, r.center().y), Align::LEFT, title, 1.0, pal().dim));
+            if squeezed {
+                ui.horizontal_wrapped(|ui| add(ui));
+            } else {
+                ui.horizontal(|ui| add(ui));
+            }
+        })
+        .response
+        .rect;
+    if !squeezed && (r.width() - w).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(id, r.width()));
+        ui.ctx().request_repaint();
+    }
     ui.add_space(18.0);
 }
 

@@ -1858,7 +1858,7 @@ impl App {
                     }
                 });
                 if let Some(t) = &stem_note {
-                    dim_centered(ui, &t);
+                    dim_centered(ui, t);
                 }
                 // the split going on, when the row above shows something else
                 if busy && !drew_progress {

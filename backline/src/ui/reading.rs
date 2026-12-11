@@ -15,6 +15,7 @@
 
 use super::*;
 use crate::theory;
+use crate::rng::Rng;
 
 /// Keys in the order the courses bring them in: (name, tonic, sharps (+) or flats (-) in the signature).
 const KEYS: [(&str, i32, i32); 10] = [
@@ -401,28 +402,6 @@ pub(crate) fn book_path() -> std::path::PathBuf {
 }
 
 // ------------------------------------------------------------------ made-up lines
-
-/// A small random number maker.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn pick_weighted(&mut self, w: &[u32]) -> usize {
-        let total: u32 = w.iter().sum();
-        let mut r = (self.next() % total.max(1) as u64) as u32;
-        for (i, x) in w.iter().enumerate() {
-            if r < *x {
-                return i;
-            }
-            r -= x;
-        }
-        0
-    }
-}
 
 /// The frets a position covers (a stretch either side allowed).
 fn window(pos: u8) -> (u8, u8) {

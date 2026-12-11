@@ -1,7 +1,7 @@
 //! Your playlists from Apple's Music app on a Mac. Backline asks Music for them in AppleScript's JavaScript
 //! (`osascript -l JavaScript`; the Mac asks once to let Backline control Music): each playlist of your own with its
-//! songs' titles, artists, albums, lengths and, for a song that's a file on this Mac, where it is. LIBRARY > PLAYLISTS
-//! > FROM MUSIC brings them in (offered once, on a Mac with a Music library): a song that's a file plays from it, and a
+//! songs' titles, artists, albums, lengths and, for a song that's a file on this Mac, where it is. LIBRARY >
+//! PLAYLISTS > FROM MUSIC brings them in (offered once, on a Mac with a Music library): a song that's a file plays from it, and a
 //! song streamed from Apple Music (no file Backline can play: Apple's downloads are locked) is found on Tidal (logged
 //! in) or YouTube, as a playlist link's songs are (playlist_link.rs). Brought in again, a playlist from Music is
 //! replaced by what Music has now.

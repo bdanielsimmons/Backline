@@ -7,6 +7,7 @@
 //!   next voicing (the voices that moved lit up, a ghost where they were), the move in words, the voices' paths
 //!   through his order drawn as lines (VOICE LINES), the four stations to jump between, and FROM HERE: every voicing
 //!   of the family one move away (one voice moved, or two trading notes), to walk the map yourself.
+//!
 //! What a family shows is worked out once (FAM), not every frame.
 
 use super::*;
@@ -1541,7 +1542,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (j, s) in cad.steps.iter().enumerate() {
                 let num = ["2", "5", "1"][j];
-                if retro_btn_w(ui, &format!("{num}  {}", s.name), 170.0, j == k).tip(&format!("{} family", s.family)).clicked() {
+                if retro_btn_w(ui, &format!("{num}  {}", s.name), 170.0, j == k).tip(format!("{} family", s.family)).clicked() {
                     go = Some(j);
                 }
             }
@@ -1654,7 +1655,7 @@ impl App {
             }
             // Book II and the extra lessons: each chapter, and the string sets it's written on
             for (part, head) in [(2, "BOOK II"), (3, "QUINTAL HARMONY"), (4, "SECUNDAL HARMONY")] {
-                let chapters = chapters(&book, part);
+                let chapters = chapters(book, part);
                 if !chapters.is_empty() {
                     section_header(ui, head);
                     // (the string sets in a column of their own on the left, so they line up; the chapter after them)
@@ -1668,11 +1669,11 @@ impl App {
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                             ui.allocate_ui_with_layout(Vec2::new(most as f32 * (bw + 6.0), bh()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 ui.set_min_width(most as f32 * (bw + 6.0));
-                                for (si, fi) in chapter_sets(&book, name) {
+                                for (si, fi) in chapter_sets(book, name) {
                                     let s = &book.sets[si];
                                     let n = s.families[fi].order().len();
                                     let here = si == self.cb_set && fi == self.cb_fam;
-                                    if retro_btn_w(ui, &s.name, bw, here).tip(&format!("{n} voicings on the {} strings", s.label)).clicked() {
+                                    if retro_btn_w(ui, &s.name, bw, here).tip(format!("{n} voicings on the {} strings", s.label)).clicked() {
                                         go = Some((si, fi));
                                     }
                                 }

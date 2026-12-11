@@ -259,7 +259,7 @@ impl App {
         let ppp = ctx.pixels_per_point();
         let native = shown.as_ref().and_then(|s| self.images.size(&s.1)).map_or(640.0, |s| s[0].max(s[1]) as f32 / ppp);
         let room = (screen.width() - 80.0).min(screen.height() - 140.0);
-        let side = native.min(room).min(720.0).max(160.0);
+        let side = native.min(room).clamp(160.0, 720.0);
         egui::Area::new(egui::Id::new("art_preview"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

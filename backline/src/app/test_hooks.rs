@@ -120,7 +120,7 @@ impl App {
                     }
                     // (BACKLINE_CHAN=<n>: in that ear mode)
                     if let Some(c) = std::env::var("BACKLINE_CHAN").ok().and_then(|c| c.parse::<u32>().ok()) {
-                        app.chan = c % extras::CHAN_NAMES.len() as u32;
+                        app.chan = c % CHAN_NAMES.len() as u32;
                     }
                     app.srcmap.insert(t.id, Src::File(p));
                     app.queue = Arc::new(vec![t]);
@@ -1042,9 +1042,10 @@ pub(crate) fn scan_layout(ctx: &egui::Context) {
         if over > 3.0 && !scrolling {
             found.push(format!("cut \"{}\" by {:.0} px at {:.0},{:.0}", t.text, over, t.r.min.x, t.r.min.y));
         }
-        // over other words on the same layer (not the same words drawn twice a hair apart, for weight)
+        // over other words on the same layer (not the same words drawn twice a hair apart, for weight: up to an
+        // eighth of their height, as big type's bold is)
         for (j, u) in texts.iter().enumerate().skip(i + 1) {
-            if u.layer != t.layer || (u.text == t.text && (u.r.min - t.r.min).length() < 3.0) {
+            if u.layer != t.layer || (u.text == t.text && (u.r.min - t.r.min).length() < 3.0f32.max(t.r.height() * 0.125)) {
                 continue;
             }
             let w = vis[j];

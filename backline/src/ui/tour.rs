@@ -347,7 +347,7 @@ impl App {
             self.apply(Action::StopSequence);
         }
         if s.band && self.band_on {
-            self.apply(Action::Opt(crate::extras::Opt::Band));
+            self.apply(Action::Opt(crate::Opt::Band));
         }
         self.sec = s.sec;
         self.rtab = s.rtab;
@@ -446,7 +446,7 @@ impl App {
         }
         if act == 0 {
             if had_band && self.band_on {
-                self.apply(Action::Opt(crate::extras::Opt::Band));
+                self.apply(Action::Opt(crate::Opt::Band));
             }
             self.tour_volume(true);
             if was_paused && self.paused {
@@ -465,7 +465,7 @@ impl App {
         }
         self.tour_volume(false);
         if act != 2 && had_band && self.band_on {
-            self.apply(Action::Opt(crate::extras::Opt::Band));
+            self.apply(Action::Opt(crate::Opt::Band));
             if let Some(s) = self.tour_play.as_mut() {
                 s.band = false;
             }
@@ -479,7 +479,7 @@ impl App {
             }
             _ => {
                 if !self.band_on {
-                    self.apply(Action::Opt(crate::extras::Opt::Band));
+                    self.apply(Action::Opt(crate::Opt::Band));
                     if let Some(s) = self.tour_play.as_mut() {
                         s.band = true;
                     }
@@ -872,6 +872,13 @@ mod tests {
             include_str!("chords.rs"),
             include_str!("tools.rs"),
             include_str!("ear.rs"),
+            include_str!("side_nav.rs"),
+            include_str!("skins_page.rs"),
+            include_str!("eq_view.rs"),
+            include_str!("focus_timer.rs"),
+            include_str!("metro_ui.rs"),
+            include_str!("export_ui.rs"),
+            include_str!("lead_sheet.rs"),
         ]
         .concat();
         let styles = include_str!("styles.rs");

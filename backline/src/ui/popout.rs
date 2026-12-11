@@ -982,7 +982,7 @@ mod win {
         if !wglMakeCurrent(w.dc, w.glrc).as_bool() {
             return Err("its graphics couldn't be used".into());
         }
-        let gl32 = LoadLibraryA(PCSTR(b"opengl32.dll\0".as_ptr())).ok();
+        let gl32 = LoadLibraryA(PCSTR(c"opengl32.dll".as_ptr().cast())).ok();
         let gl = glow::Context::from_loader_function_cstr(|name| {
             let name = PCSTR(name.as_ptr() as *const u8);
             let f = wglGetProcAddress(name).map_or(0, |f| f as usize);
@@ -992,14 +992,14 @@ mod win {
             }
             gl32.and_then(|m| GetProcAddress(m, name)).map_or(std::ptr::null(), |f| f as usize as *const std::ffi::c_void)
         });
-        if let Some(f) = wglGetProcAddress(PCSTR(b"wglSwapIntervalEXT\0".as_ptr())) {
+        if let Some(f) = wglGetProcAddress(PCSTR(c"wglSwapIntervalEXT".as_ptr().cast())) {
             let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
             set(1);
         }
         // (a test copy says what it draws with, and whether it waits for the refresh)
         if crate::hidden_test_copy() {
             use glow::HasContext;
-            let wait = wglGetProcAddress(PCSTR(b"wglGetSwapIntervalEXT\0".as_ptr())).map_or(-1, |f| {
+            let wait = wglGetProcAddress(PCSTR(c"wglGetSwapIntervalEXT".as_ptr().cast())).map_or(-1, |f| {
                 let get: unsafe extern "system" fn() -> i32 = std::mem::transmute(f);
                 get()
             });
