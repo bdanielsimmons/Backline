@@ -15,6 +15,30 @@ static CAPTION: Mutex<Vec<[f32; 4]>> = Mutex::new(Vec::new());
 /// The skin's bars are the title bar now (the full window wearing a skin, not full screen).
 static ON: AtomicBool = AtomicBool::new(false);
 static HWND_V: AtomicIsize = AtomicIsize::new(0);
+/// Opened in the background (`quiet_start`): till when the window keeps out of the way.
+static QUIET_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Opened in the background: the window starts behind your other windows, and for its first seconds (while the
+/// skin's bars and its size settle) nothing brings it forward or gives it the keyboard - until you click it.
+pub(crate) fn quiet_start() {
+    if let Ok(mut q) = QUIET_UNTIL.lock() {
+        *q = Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
+    }
+}
+
+/// Still keeping out of the way.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn quiet_now() -> bool {
+    QUIET_UNTIL.lock().is_ok_and(|q| q.is_some_and(|t| std::time::Instant::now() < t))
+}
+
+/// Yours now (you clicked it): it comes forward as any window does.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn quiet_end() {
+    if let Ok(mut q) = QUIET_UNTIL.lock() {
+        *q = None;
+    }
+}
 
 /// Whether Windows is handling the title bar and the edges (else the app does it itself: `app_bar_strip`).
 pub(crate) fn active() -> bool {
@@ -64,6 +88,11 @@ pub(crate) fn install(cc: &eframe::CreationContext<'_>) {
     };
     if unsafe { SetWindowSubclass(HWND(h), Some(proc_), 0xB4C1, 0) }.as_bool() {
         HWND_V.store(h, Ordering::Relaxed);
+    }
+    // (opened in the background: at the back, before it's first shown)
+    if quiet_now() {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+        unsafe { SetWindowPos(HWND(h), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
     }
 }
 
@@ -180,6 +209,24 @@ unsafe extern "system" fn proc_(
     use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsZoomed, MINMAXINFO};
     const WM_GETMINMAXINFO: u32 = 0x0024;
     const WM_NCHITTEST: u32 = 0x0084;
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOZORDER, WINDOWPOS, WM_MOUSEACTIVATE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+        };
+        // opened in the background: shown, sized, its bars changed - but never given the keyboard, and anything
+        // that would move it in front sends it to the back; a click on it (or its taskbar button's menu) and it's an
+        // ordinary window again
+        if msg == WM_MOUSEACTIVATE || msg == WM_SYSCOMMAND {
+            quiet_end();
+        } else if msg == WM_WINDOWPOSCHANGING && quiet_now() {
+            if let Some(wp) = (lparam.0 as *mut WINDOWPOS).as_mut() {
+                wp.flags |= SWP_NOACTIVATE;
+                if wp.flags & SWP_NOZORDER != SWP_NOZORDER {
+                    wp.hwndInsertAfter = HWND_BOTTOM;
+                }
+            }
+        }
+    }
     if !ON.load(Ordering::Relaxed) {
         return DefSubclassProc(hwnd, msg, wparam, lparam);
     }

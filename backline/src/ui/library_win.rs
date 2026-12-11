@@ -16,6 +16,20 @@ pub(crate) fn divider() -> Color32 {
 /// The side list as a slim strip of icons (points, at the app's size).
 const NAV_RAIL: f32 = 58.0;
 
+/// The now-playing bar narrower than this (points): no room for the song beside the controls, which go under it.
+const NOW_BAR_WRAP: f32 = 460.0;
+/// The controls' own row then.
+const NOW_BAR_ROW2: f32 = 44.0;
+
+/// The height the now-playing bar adds, `w` wide: its controls' row when it's too narrow for them beside the song.
+fn now_bar_extra(w: f32) -> f32 {
+    if w < NOW_BAR_WRAP {
+        NOW_BAR_ROW2
+    } else {
+        0.0
+    }
+}
+
 /// The narrowest the whole side list goes: room for its name and the Listen / Practice switch, nothing cut.
 fn nav_least() -> f32 {
     let sc = font::ui_scale();
@@ -1321,7 +1335,8 @@ impl App {
     }
 
     /// The now-playing bar (a skin worn): the cover, the song and who, a heart, how far in - in the skin's colours.
-    /// Click it for NOW PLAYING.
+    /// Click it for NOW PLAYING. Narrower than `NOW_BAR_WRAP`, the controls take a row of their own under the song
+    /// (`now_bar_extra` more height), never over the cover.
     fn now_bar(&mut self, ui: &mut egui::Ui, bar: Rect, tr: &crate::api::Track, acts: &mut Vec<Action>) {
         let id = ui.id().with("now_bar");
         let resp = ui
@@ -1332,18 +1347,22 @@ impl App {
         // the window's foot: a shade apart from the page, a fine line over it
         p.rect_filled(bar, 0.0, if resp.hovered() { side_tone().lerp_to_gamma(pal().row_sel, 0.5) } else { side_tone() });
         p.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0_f32, divider()));
-        let cover = Rect::from_min_size(bar.min + Vec2::new(6.0, 6.0), Vec2::splat(bar.height() - 12.0));
+        // (narrow: the cover, the song and the heart on top, the controls in the middle of a row under them)
+        let two = bar.width() < NOW_BAR_WRAP;
+        let row = if two { Rect::from_min_max(bar.min, Pos2::new(bar.max.x, bar.max.y - NOW_BAR_ROW2)) } else { bar };
+        let cover = Rect::from_min_size(row.min + Vec2::new(6.0, 6.0), Vec2::splat(row.height() - 12.0));
         if tr.cover.is_empty() {
             crate::paint_page_art(ui, &mut self.images, "", cover, false);
         } else {
             crate::paint_held(ui, &mut self.images, "now_bar", &crate::cover_url(&tr.cover, 160), cover, false);
         }
         let tx = cover.max.x + 10.0;
-        let heart = Rect::from_min_size(Pos2::new(bar.max.x - 30.0, bar.center().y - 10.0), Vec2::new(crate::HEART_W, 20.0));
-        // the controls, in the middle (or after the words when the bar is narrow)
+        let heart = Rect::from_min_size(Pos2::new(bar.max.x - 30.0, row.center().y - 10.0), Vec2::new(crate::HEART_W, 20.0));
+        // the controls, in the middle (or after the words when the bar is a little narrow; their own row when more)
         let playing = self.cur.is_some() && !self.stopped && !self.paused;
-        let cw = 44.0;
-        let cx = bar.center().x.max(tx + 220.0 + cw).min(heart.min.x - 2.5 * cw - 20.0);
+        let cw: f32 = if two { ((bar.width() - 74.0) / 4.0).clamp(28.0, 44.0) } else { 44.0 };
+        let cx = if two { bar.center().x } else { bar.center().x.max(tx + 220.0 + cw).min(heart.min.x - 2.5 * cw - 20.0) };
+        let cy = if two { (row.max.y + bar.max.y) / 2.0 - 3.0 } else { bar.center().y - 2.0 };
         let mut clicked_control = false;
         // shuffle, previous, a round PLAY / PAUSE, next, repeat: smooth icons, as over the lists (shuffle and repeat
         // lit when on)
@@ -1368,7 +1387,7 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let c = Pos2::new(cx + (n as f32 - 2.0) * cw, bar.center().y - 2.0);
+            let c = Pos2::new(cx + (n as f32 - 2.0) * cw, cy);
             let d = if n == 2 {
                 34.0
             } else if n == 0 || n == 4 {
@@ -1404,7 +1423,7 @@ impl App {
                 clicked_control = true;
             }
         }
-        let room = (cx - 2.5 * cw - 12.0) - tx;
+        let room = if two { heart.min.x - 10.0 - tx } else { (cx - 2.5 * cw - 12.0) - tx };
         crate::row_text(&p, Pos2::new(tx, bar.min.y + 17.0), Align::Min, &crate::widgets::seek_said_fit(ui.ctx(), |t| crate::widgets::row_text_w(&p, t) <= room).unwrap_or_else(|| tr.title.clone()), room, pal().bar_txt);
         crate::row_text(&p, Pos2::new(tx, bar.min.y + 35.0), Align::Min, &tr.artist_album(), room, pal().ink2);
         // how far in: a thin line along the foot - click or drag it to move in the song
@@ -1509,7 +1528,7 @@ impl App {
             let mut rest = Rect::from_min_max(Pos2::new(side.max.x + if styled { 10.0 } else { 0.0 }, all.min.y), all.max);
             // (a Style has its own player)
             if let Some(tr) = self.cur_track().filter(|_| all.height() > 300.0 && !styled) {
-                let bar = Rect::from_min_max(Pos2::new(rest.min.x, rest.max.y - 64.0 * font::ui_scale()), rest.max);
+                let bar = Rect::from_min_max(Pos2::new(rest.min.x, rest.max.y - 64.0 * font::ui_scale() - now_bar_extra(rest.width())), rest.max);
                 rest.max.y = bar.min.y;
                 self.now_bar(ui, bar, &tr, acts);
             }
@@ -2144,7 +2163,7 @@ impl App {
         // with a skin and a song: the now-playing bar along the foot (click it for NOW PLAYING)
         if self.wa_art.is_some() && !self.mini && avail.height() > 200.0 && !flat {
             if let Some(tr) = self.cur_track() {
-                let bar = Rect::from_min_max(Pos2::new(avail.min.x, avail.max.y - 52.0), avail.max);
+                let bar = Rect::from_min_max(Pos2::new(avail.min.x, avail.max.y - 52.0 - now_bar_extra(avail.width())), avail.max);
                 avail.max.y = bar.min.y - 6.0;
                 self.now_bar(ui, bar, &tr, acts);
             }

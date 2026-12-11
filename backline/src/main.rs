@@ -3916,6 +3916,14 @@ fn main() -> eframe::Result<()> {
     }
     // crashes Windows saw since the last look (ones the log above can't hear of), into the log
     crashes::note_new();
+    // opened in the background (BACKLINE_QUIET=1, as when a new build is put in while you're busy): behind your other
+    // windows, never taking the keyboard (and not handed on to programs this one starts)
+    let quiet = std::env::var_os("BACKLINE_QUIET").is_some_and(|v| !v.is_empty());
+    if quiet {
+        std::env::remove_var("BACKLINE_QUIET");
+        frame_win::quiet_start();
+        crate::api::log("start: in the background (behind your windows, the keyboard left where it was)");
+    }
     let mut viewport =
         egui::ViewportBuilder::default().with_title("Backline").with_icon(Arc::new(app_icon())).with_min_inner_size(min_inner());
     // its size: 1280 x 820, or less on a screen without the room (a laptop's, scaled up), in the middle of it then so
@@ -3949,6 +3957,8 @@ fn main() -> eframe::Result<()> {
         if let Some(sz) = size {
             viewport = viewport.with_inner_size(sz).with_min_inner_size(sz).with_resizable(false);
         }
+    } else if quiet {
+        viewport = viewport.with_active(false);
     }
     // a skin worn last time (Windows): the window opens without the system title bar, so it never shows and then
     // goes (the skin's own bars are the app's; "gen:0" is Backline's plain look, which keeps the system's)
