@@ -876,15 +876,26 @@ pub(crate) fn track_cells(id: i64, title: &str, artist: &str, album: &str, kind:
     format!("{}\t{}\t{}\t{}|{}\t{}", title, artist, album, key, bpm, source_label(kind))
 }
 
-/// Where a track comes from ("tidal", "file", "yt", "sc"), by what it plays from: a song not on Tidal is in `src`;
-/// one that isn't (and isn't a Tidal song) says nothing.
+/// Where a track comes from ("tidal", "file", "yt", "sc", "tt" TikTok, "ig" Instagram), by what it plays from: a song
+/// not on Tidal is in `src`; one that isn't (and isn't a Tidal song) says nothing.
 pub(crate) fn track_kind(src: &HashMap<i64, crate::Src>, id: i64) -> &'static str {
     match src.get(&id) {
         Some(crate::Src::File(_)) => "file",
+        Some(crate::Src::Yt(v)) if v.contains("tiktok.com") => "tt",
+        Some(crate::Src::Yt(v)) if v.contains("instagram.com") => "ig",
         Some(crate::Src::Yt(v)) if v.starts_with("http") => "sc",
         Some(crate::Src::Yt(_)) => "yt",
         None if id > 0 => "tidal",
         None => "",
+    }
+}
+
+/// A saved song's source for the SOURCE column, from its kind and source: a clip ("yt") from TikTok or Instagram says so.
+pub(crate) fn ext_kind<'a>(kind: &'a str, src: &str) -> &'a str {
+    match (kind, crate::sources::site_of(src)) {
+        ("yt", "TikTok") => "tt",
+        ("yt", "Instagram") => "ig",
+        _ => kind,
     }
 }
 
@@ -895,6 +906,8 @@ pub(crate) fn source_label(kind: &str) -> &'static str {
         "file" => "File",
         "sc" => "SoundCloud",
         "yt" => "YouTube",
+        "tt" => "TikTok",
+        "ig" => "Instagram",
         _ => "",
     }
 }
@@ -1099,6 +1112,11 @@ pub(crate) fn song_items(ui: &mut egui::Ui, acts: &mut Vec<Action>, t: &Track, l
     }
     if practice_tools() && menu_item(ui, "Add to a Tune...") {
         acts.push(Action::PickTune(t.clone()));
+        ui.close_menu();
+    }
+    // (not split yet, the stems tool here: split now, or in line after the songs splitting)
+    if practice_tools() && !crate::stems::is_split(t.id) && crate::stems::tool_ready() && menu_item(ui, "Split into Stems") {
+        acts.push(Action::StemSplitSong(t.clone()));
         ui.close_menu();
     }
     // (a window of its own, to find one among many: you stay where you are)

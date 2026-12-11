@@ -891,7 +891,7 @@ impl App {
         }
         let order = crate::tracks::sort_order(list.len(), |i, c| {
             let e = &list[i];
-            crate::tracks::song_sort_key(e.id, &e.title, &e.artist, &e.album, e.dur, &e.kind, c)
+            crate::tracks::song_sort_key(e.id, &e.title, &e.artist, &e.album, e.dur, crate::tracks::ext_kind(&e.kind, &e.src), c)
         });
         for (pos, &i) in order.iter().enumerate() {
             let e = &list[i];
@@ -907,7 +907,7 @@ impl App {
                 ui,
                 pos,
                 Some(pos + 1),
-                || track_cells(e.id, &e.title, &e.artist, &e.album, &e.kind),
+                || track_cells(e.id, &e.title, &e.artist, &e.album, crate::tracks::ext_kind(&e.kind, &e.src)),
                 || {
                     if e.dur == 0.0 && e.cover.is_empty() && (which == 2 || which == 3 || which == 6) {
                         "(loading info)".to_string()
@@ -1238,7 +1238,7 @@ impl App {
         }
         ui.add_space(6.0);
         title_line(ui, "YOUTUBE", 3.0, pal().ink);
-        title_line(ui, "audio only, for practice", 2.0, pal().ink2);
+        title_line(ui, "audio only, for practice · TikTok and Instagram links too", 2.0, pal().ink2);
         ui.add_space(4.0);
         let have = sources::ytdlp_path().is_some();
         ui.horizontal_wrapped(|ui| {
@@ -1256,12 +1256,26 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let w = (ui.available_width() - 78.0).max(80.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
-            // (words search YouTube; a link adds that video or playlist)
-            let o = field(ui, &mut self.ed, F_YT, &mut self.yt_in, rect, "Search YouTube, or paste a link", false);
+            // (words search YouTube; a link adds that video or playlist, or a TikTok or Instagram post's sound)
+            let o = field(ui, &mut self.ed, F_YT, &mut self.yt_in, rect, "Search YouTube, or paste a YouTube, TikTok or Instagram link", false);
             if o.enter || retro_btn_w(ui, "GO", 70.0, false).tip("Search, or add the link").clicked() {
                 acts.push(Action::AddYt);
             }
         });
+        // an Instagram link (Instagram shows little to no one signed in): whose browser sign-in to use, the switch
+        // SoundCloud's page has too
+        if self.yt_in.contains("instagram.com") || self.yt_msg.contains("INSTAGRAM") || self.yt_msg.contains("SIGN-IN") || self.yt_msg.contains("BROWSER LOGIN") {
+            ui.horizontal_wrapped(|ui| {
+                let n = sources::SC_BROWSER.load(Ordering::Relaxed) as usize;
+                label(ui, "SIGN-IN FROM", 130.0);
+                if retro_btn_w(ui, sources::SC_BROWSERS[n], 110.0, n > 0)
+                    .tip("Browser signed in to Instagram · Firefox works best")
+                    .clicked()
+                {
+                    acts.push(Action::ScBrowser);
+                }
+            });
+        }
         if self.yt_busy || !self.yt_msg.is_empty() {
             let col = if self.yt_msg.starts_with("ERROR") || self.yt_msg.starts_with("PRESS") || self.yt_msg.starts_with("THAT") {
                 pal().red
@@ -1357,7 +1371,7 @@ impl App {
             let n = sources::SC_BROWSER.load(Ordering::Relaxed) as usize;
             label(ui, "SIGN-IN FROM", 130.0);
             if retro_btn_w(ui, sources::SC_BROWSERS[n], 110.0, n > 0)
-                .tip("Browser signed in to SoundCloud · Firefox works best")
+                .tip("Browser signed in to SoundCloud (and Instagram) · Firefox works best")
                 .clicked()
             {
                 acts.push(Action::ScBrowser);
@@ -1976,7 +1990,7 @@ impl App {
                 ui,
                 pos,
                 Some(pos + 1),
-                || track_cells(v.id, &title, &v.artist, &v.album, &v.kind),
+                || track_cells(v.id, &title, &v.artist, &v.album, crate::tracks::ext_kind(&v.kind, &v.src)),
                 || if col_on(2) { fmt_time(len) } else { String::new() },
                 state,
                 false,

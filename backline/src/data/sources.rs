@@ -415,13 +415,109 @@ fn last_line(bytes: &[u8]) -> String {
 pub static SC_BROWSER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub const SC_BROWSERS: [&str; 4] = ["OFF", "FIREFOX", "CHROME", "EDGE"];
 
-/// `--cookies-from-browser <name>` for SoundCloud requests when switched on.
+/// `--cookies-from-browser <name>` for SoundCloud and Instagram requests when switched on.
 fn cookie_args() -> Vec<String> {
     match SC_BROWSER.load(std::sync::atomic::Ordering::Relaxed) {
         1 => vec!["--cookies-from-browser".into(), "firefox".into()],
         2 => vec!["--cookies-from-browser".into(), "chrome".into()],
         3 => vec!["--cookies-from-browser".into(), "edge".into()],
         _ => Vec::new(),
+    }
+}
+
+/// Whether a link's site gets your browser's sign-in (when switched on): SoundCloud, and Instagram (which shows little
+/// to no one signed in).
+fn signs_in(url: &str) -> bool {
+    url.contains("soundcloud.com") || url.contains("instagram.com")
+}
+
+/// Which site a clip's source is from, by name: a YouTube video id, or a link (SoundCloud's, TikTok's, Instagram's).
+pub fn site_of(src: &str) -> &'static str {
+    if src.contains("tiktok.com") {
+        "TikTok"
+    } else if src.contains("instagram.com") {
+        "Instagram"
+    } else if src.starts_with("http") {
+        "SoundCloud"
+    } else {
+        "YouTube"
+    }
+}
+
+/// A TikTok video or an Instagram reel or post, its link tidied (nothing after `?` or `#`: share trackers), or None
+/// for anything else. Instagram's only a reel or post (a profile's link would read the whole profile).
+pub fn social_link(input: &str) -> Option<String> {
+    let t = input.trim();
+    let t = t.split(['?', '#']).next()?.trim();
+    let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let h = host.to_ascii_lowercase();
+    let h = h.trim_start_matches("www.").trim_start_matches("m.");
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let ok = match h {
+        "instagram.com" => segs.windows(2).any(|w| ["reel", "reels", "p", "tv"].contains(&w[0])),
+        "tiktok.com" => segs.windows(2).any(|w| ["video", "photo", "t"].contains(&w[0])),
+        "vm.tiktok.com" | "vt.tiktok.com" => !segs.is_empty(),
+        _ => false,
+    };
+    ok.then(|| format!("https://{}/{}", host, segs.join("/")))
+}
+
+/// Whether a link is a TikTok or Instagram one.
+fn is_social(url: &str) -> bool {
+    url.contains("tiktok.com") || url.contains("instagram.com")
+}
+
+/// A post's name from its caption: the first line, without its hashtags, mentions and emoji, cut short at a word;
+/// "TikTok by name" when that leaves nothing.
+fn social_title(v: &serde_json::Value, site: &str, who: &str) -> String {
+    let words = |s: &str| -> String {
+        let line = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+        let plain: String = line
+            .chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace() || c.is_ascii_punctuation() || "\u{2018}\u{2019}\u{201C}\u{201D}\u{2013}\u{2014}\u{2026}".contains(*c))
+            .collect();
+        let kept: Vec<&str> = plain.split_whitespace().filter(|w| !w.starts_with('#') && !w.starts_with('@')).collect();
+        let mut out = String::new();
+        for w in kept {
+            if out.chars().count() + w.chars().count() > 70 {
+                out.push_str("...");
+                break;
+            }
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(w);
+        }
+        out.trim_matches(|c: char| c == ':' || c == '-' || c.is_whitespace()).to_string()
+    };
+    let from_caption = words(v["description"].as_str().unwrap_or(""));
+    if from_caption.chars().any(char::is_alphanumeric) {
+        return from_caption;
+    }
+    let title = v["title"].as_str().unwrap_or("");
+    let from_title = words(title);
+    if !title.starts_with("Video by") && from_title.chars().any(char::is_alphanumeric) {
+        return from_title;
+    }
+    format!("{} by {}", site, who)
+}
+
+/// Whether yt-dlp's details offer any sound: a format with sound, or one it can't tell about.
+fn offers_sound(v: &serde_json::Value) -> bool {
+    match v["formats"].as_array() {
+        Some(fs) => fs.iter().any(|f| f["acodec"].as_str().is_none_or(|a| a != "none")),
+        None => true,
+    }
+}
+
+/// What yt-dlp says when Instagram shows a post to no one signed in, put plainly.
+fn insta_plain(err: String) -> String {
+    let e = err.to_lowercase();
+    if e.contains("empty media response") || e.contains("login") || e.contains("rate-limit") || e.contains("not available") {
+        "Instagram wants a sign-in - sign in to Instagram in your browser, then pick it under SIGN-IN FROM".to_string()
+    } else {
+        err
     }
 }
 
@@ -780,22 +876,44 @@ pub fn sc_sets(user: &str) -> Result<Vec<(String, String)>, String> {
 pub fn yt_info(vid: &str) -> Result<Ext, String> {
     let exe = ytdlp_path().ok_or_else(|| "yt-dlp is not installed - press GET YT-DLP".to_string())?;
     let url = media_url(vid);
+    let insta = url.contains("instagram.com");
     let out = command(&exe)
         .args(["--no-playlist", "--no-warnings", "--dump-single-json"])
-        .args(if url.contains("soundcloud.com") { cookie_args() } else { Vec::new() })
+        .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
         .arg(&url)
         .timed("reading a YouTube video")
         .map_err(|e| format!("could not run yt-dlp: {}", e))?;
     if !out.status.success() {
-        return Err(last_line(&out.stderr));
+        let e = last_line(&out.stderr);
+        return Err(if insta { insta_plain(e) } else { e });
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let site = site_of(vid);
+    // a TikTok or an Instagram post: named from its caption, by who posted it (TikTok's "artist" is its background
+    // track's), kept under its own link as the site gives it (a short link, or one with share trackers, the same post)
+    if is_social(&url) {
+        if insta && !offers_sound(&v) {
+            return Err("No sound came with that post. If it has sound, sign in to Instagram in your browser, then pick it under SIGN-IN FROM".to_string());
+        }
+        let who = v["uploader"].as_str().or_else(|| v["channel"].as_str()).unwrap_or(site).to_string();
+        let src = v["webpage_url"].as_str().and_then(social_link).unwrap_or_else(|| vid.to_string());
+        return Ok(Ext {
+            kind: "yt".to_string(),
+            id: hash_id(&format!("yt:{}", src)),
+            title: social_title(&v, site, &who),
+            src,
+            artist: who,
+            album: String::new(),
+            dur: v["duration"].as_f64().unwrap_or(0.0) as f32,
+            cover: v["thumbnail"].as_str().unwrap_or("").to_string(),
+        });
+    }
     let title = v["title"].as_str().unwrap_or("YouTube clip").to_string();
     let artist = v["artist"]
         .as_str()
         .or_else(|| v["uploader"].as_str())
         .or_else(|| v["channel"].as_str())
-        .unwrap_or(if vid.starts_with("http") { "SoundCloud" } else { "YouTube" })
+        .unwrap_or(site)
         .replace(" - Topic", "");
     Ok(Ext {
         kind: "yt".to_string(),
@@ -834,9 +952,18 @@ pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
     }
     let url = media_url(src);
     let t0 = Instant::now();
+    // TikTok: the video's own sound (its "audio" is the post's background track, which can leave the playing out; its
+    // "download" is watermarked and ends on TikTok's jingle). Instagram: its sound alone, else a video with sound
+    let formats = if url.contains("tiktok.com") {
+        "best[acodec!=none][vcodec!=none][format_id!=download]/best[acodec!=none][format_id!=download]/best"
+    } else if url.contains("instagram.com") {
+        "bestaudio[ext=m4a]/bestaudio/best[acodec!=none]/best"
+    } else {
+        "140/http_mp3_1_0/http_mp3_0_0/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio"
+    };
     let mut child = command(&exe)
-        .args(["--no-playlist", "--no-progress", "--no-continue", "-f", "140/http_mp3_1_0/http_mp3_0_0/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio"])
-        .args(if url.contains("soundcloud.com") { cookie_args() } else { Vec::new() })
+        .args(["--no-playlist", "--no-progress", "--no-continue", "-f", formats])
+        .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
         .arg("-o")
         .arg(tmp.join(format!("{}.%(ext)s", run)))
         .arg(&url)
@@ -898,7 +1025,8 @@ pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
         }
     }
     if !status.success() {
-        return Err(last_line(&stderr));
+        let e = last_line(&stderr);
+        return Err(if url.contains("instagram.com") { insta_plain(e) } else { e });
     }
     let path = found.ok_or_else(|| "yt-dlp finished but the file is missing".to_string())?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -1441,6 +1569,44 @@ pub fn find_chart(name: &str) -> Result<(String, String, String), (String, Vec<S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tiktok_and_instagram_links_are_known_and_tidied() {
+        use super::social_link;
+        assert_eq!(
+            social_link("  https://www.tiktok.com/@someone/video/7412345678901234567?is_from_webapp=1&sender_device=pc  ").as_deref(),
+            Some("https://www.tiktok.com/@someone/video/7412345678901234567")
+        );
+        assert_eq!(social_link("https://vm.tiktok.com/ZMabc123/").as_deref(), Some("https://vm.tiktok.com/ZMabc123"));
+        assert_eq!(social_link("https://www.tiktok.com/t/ZT8abcd/").as_deref(), Some("https://www.tiktok.com/t/ZT8abcd"));
+        assert_eq!(social_link("https://www.instagram.com/reel/Chunk8-jurw/?igsh=MWQ1ZGUxMzBkMA==").as_deref(), Some("https://www.instagram.com/reel/Chunk8-jurw"));
+        assert_eq!(social_link("instagram.com/p/Bs3mZiNhJl4").as_deref(), Some("https://instagram.com/p/Bs3mZiNhJl4"));
+        assert_eq!(social_link("https://www.instagram.com/someone/reel/Abc123/").as_deref(), Some("https://www.instagram.com/someone/reel/Abc123"));
+        // a profile, YouTube, words: not a post
+        for no in ["https://www.instagram.com/someone/", "https://www.tiktok.com/@someone", "https://youtu.be/dQw4w9WgXcQ", "reel guitar", ""] {
+            assert_eq!(social_link(no), None, "{}", no);
+        }
+        assert_eq!(super::site_of("https://www.tiktok.com/@a/video/1"), "TikTok");
+        assert_eq!(super::site_of("https://www.instagram.com/reel/x"), "Instagram");
+        assert_eq!(super::site_of("https://soundcloud.com/a/b"), "SoundCloud");
+        assert_eq!(super::site_of("dQw4w9WgXcQ"), "YouTube");
+    }
+
+    #[test]
+    fn a_posts_name_comes_from_its_caption() {
+        use super::social_title;
+        let v = serde_json::json!({"description": "Tag 1 Friend reverse this Video \u{1F929}\u{1F631} @skyandtami  are the Best #patrox #viral\nmore", "title": "x"});
+        assert_eq!(social_title(&v, "TikTok", "patrox"), "Tag 1 Friend reverse this Video are the Best");
+        let v = serde_json::json!({"description": "\u{201C}Gingerton\u{201D}\n\n@august loves dressing up", "title": "Video by instagram"});
+        assert_eq!(social_title(&v, "Instagram", "Instagram"), "\u{201C}Gingerton\u{201D}");
+        // nothing but tags: who posted it
+        let v = serde_json::json!({"description": "#guitar #jazz \u{1F3B8}", "title": "Video by someone"});
+        assert_eq!(social_title(&v, "Instagram", "someone"), "Instagram by someone");
+        let long = "word ".repeat(30);
+        let v = serde_json::json!({"description": long});
+        let t = social_title(&v, "TikTok", "a");
+        assert!(t.ends_with("...") && t.chars().count() <= 75, "{}", t);
+    }
+
     #[test]
     fn explorer_is_given_the_path_in_quotes() {
         assert_eq!(super::explorer_select("D:/Music/My Song (live).mp3"), r#"/select,"D:\Music\My Song (live).mp3""#);

@@ -371,7 +371,7 @@ impl App {
         // (where it plays from: the sources map knows a file or a clip even when no list of yours has it)
         let src = match (self.srcmap.get(&tr.id), self.ext_of(tr.id)) {
             (_, Some(e)) if e.kind == "sc" => "SoundCloud",
-            (Some(crate::Src::Yt(_)), _) => "YouTube",
+            (Some(crate::Src::Yt(v)), _) => crate::sources::site_of(v),
             (Some(crate::Src::File(_)), _) => "A file on this computer",
             (None, Some(e)) if e.kind == "yt" => "YouTube",
             (None, Some(_)) => "A file on this computer",

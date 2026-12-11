@@ -743,7 +743,7 @@ impl App {
         }
         let src = match self.ext_of(tr.id) {
             None => "Tidal",
-            Some(e) if e.kind == "yt" => "YouTube",
+            Some(e) if e.kind == "yt" => crate::sources::site_of(&e.src),
             Some(e) if e.kind == "sc" => "SoundCloud",
             _ => "A file on this computer",
         };

@@ -824,6 +824,12 @@ enum Action {
     Knob(extras::Knob, i32),
     StemGet,
     StemSplit,
+    /// Split this song: now, or in line after the split going on (from a song's right-click menu).
+    StemSplitSong(Track),
+    /// Take this song out of the split line.
+    StemUnline(i64),
+    /// Take every song out of the split line (the one splitting goes on).
+    StemLineClear,
     StemCancel,
     StemToggle(usize),
     StemSolo(usize),
@@ -1500,8 +1506,10 @@ app_state! {
     more: bool,
     /// stems: 0 idle, 1 downloading the tool, 2 splitting a track
     stem_busy: u8,
-    /// the song being split (or getting guitar and piano): its id and name
-    stem_song: (i64, String),
+    /// the split going on: the song, and whether it's guitar and piano taken out of its four
+    stem_job: Option<(Track, bool)>,
+    /// the songs waiting to split after it (the same), first in line first
+    stem_line: Vec<(Track, bool)>,
     stem_on: stems::On = stems::ALL,
     /// focus timer: 0 idle, 1 focus block, 2 break, 3 break over, 4 held (paused, or brought back after a restart)
     pomo: u8,

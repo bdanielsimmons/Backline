@@ -926,22 +926,36 @@ impl App {
             }
             Msg::Stems(id, r) => {
                 self.stem_busy = 0;
+                let job = self.stem_job.take().map(|j| j.0).filter(|t| t.id == id);
+                let name = job.as_ref().map_or(String::new(), |t| t.title.to_uppercase());
+                let more = !self.stem_line.is_empty();
                 match r {
                     Ok(()) => {
                         // remembered, so MY TRACKS > WITH STEMS can name it
-                        if let Some(t) = self.queue.iter().find(|t| t.id == id).cloned() {
+                        if let Some(t) = job.or_else(|| self.queue.iter().find(|t| t.id == id).cloned()) {
                             self.remember_song(&t);
                         }
-                        self.set_note("STEMS READY. USE THEM IN THE STEMS TAB")
+                        if more {
+                            self.set_note(&format!("{} IS SPLIT. ON TO THE NEXT IN LINE", name));
+                        } else {
+                            self.set_note("STEMS READY. USE THEM IN THE STEMS TAB")
+                        }
                     }
-                    Err(e) if e == "cancelled" => self.set_note("SPLIT CANCELED"),
-                    Err(e) => self.set_err(format!("STEMS FAILED: {}", e)),
+                    Err(e) if e == "cancelled" => self.set_note(if more { "SPLIT CANCELED. ON TO THE NEXT IN LINE" } else { "SPLIT CANCELED" }),
+                    Err(e) if name.is_empty() => self.set_err(format!("STEMS FAILED: {}", e)),
+                    Err(e) => self.set_err(format!("STEMS FAILED FOR {}: {}", name, e)),
                 }
+                // the next song in line
+                self.stem_next();
             }
             Msg::StemTool(r) => {
                 self.stem_busy = 0;
                 match r {
-                    Ok(()) => self.set_note("STEM TOOL READY. NOW SPLIT A TRACK"),
+                    Ok(()) => {
+                        self.set_note("STEM TOOL READY. NOW SPLIT A TRACK");
+                        // (songs put in line while it downloaded)
+                        self.stem_next();
+                    }
                     Err(e) => self.set_err(format!("STEM TOOL DOWNLOAD FAILED: {}", e)),
                 }
             }

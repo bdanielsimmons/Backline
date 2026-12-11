@@ -91,10 +91,20 @@ impl App {
                 app.practice = true;
                 app.more = true;
                 app.mtab = ["trainer", "pitch", "stems"].iter().position(|x| *x == t).unwrap_or(0) as u8;
-                // (BACKLINE_STEM_BUSY=<id>,<name>: as if that song were splitting, for picturing the tab meanwhile)
-                if let Some((id, name)) = std::env::var("BACKLINE_STEM_BUSY").ok().and_then(|v| v.split_once(',').and_then(|(i, n)| Some((i.parse::<i64>().ok()?, n.to_string())))) {
+                // (BACKLINE_STEM_BUSY=<id>,<name>[|<id>,<name>...]: as if the first song were splitting and the rest
+                // waiting in line, for picturing the tab meanwhile)
+                let jobs: Vec<(Track, bool)> = std::env::var("BACKLINE_STEM_BUSY")
+                    .unwrap_or_default()
+                    .split('|')
+                    .filter_map(|v| {
+                        let (i, n) = v.split_once(',')?;
+                        Some((Track { id: i.trim().parse().ok()?, title: n.to_string(), ..Default::default() }, false))
+                    })
+                    .collect();
+                if let Some((first, rest)) = jobs.split_first() {
                     app.stem_busy = 2;
-                    app.stem_song = (id, name);
+                    app.stem_job = Some(first.clone());
+                    app.stem_line = rest.to_vec();
                 }
                 // with the tour song playing, so the tab shows what it does (BACKLINE_REC_A=452: tuned to that A;
                 // BACKLINE_SONG=<file>: that song instead; BACKLINE_MENU=export: with the EXPORT panel open, on the

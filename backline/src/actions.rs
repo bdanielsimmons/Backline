@@ -1058,6 +1058,17 @@ impl App {
                     });
                     return;
                 }
+                // a TikTok video or an Instagram reel: its sound, as a clip
+                if let Some(url) = sources::social_link(&self.yt_in) {
+                    if sources::ytdlp_path().is_none() {
+                        self.yt_msg = "PRESS GET YT-DLP FIRST (ONE-TIME SETUP)".to_string();
+                        return;
+                    }
+                    self.yt_busy = true;
+                    self.yt_msg = format!("READING THE {}...", sources::site_of(&url).to_uppercase());
+                    self.bg(move |_| Msg::YtAdded(sources::yt_info(&url)));
+                    return;
+                }
                 // (not a link: words to search YouTube for)
                 let Some(vid) = sources::yt_video_id(&self.yt_in) else {
                     self.apply(Action::YtSearch(24));
@@ -1138,6 +1149,8 @@ impl App {
                 } else {
                     format!("USING YOUR {} SIGN-IN. CLOSE THAT BROWSER IF IT FAILS.", sources::SC_BROWSERS[n as usize])
                 };
+                // (the YouTube page's switch, for Instagram, says it there)
+                self.yt_msg = self.sc_msg.clone();
             }
             Action::TidalListAdd(uuid, name, t, again) => {
                 let (api, tx, ctx) = (self.api.clone(), self.tx.clone(), self.ctx.clone());
@@ -2317,45 +2330,23 @@ impl App {
                 self.stem_busy = 1;
                 self.bg(move |_| Msg::StemTool(stems::download_tool()));
             }
-            Action::StemSplit => {
-                if self.stem_busy != 0 {
-                    return;
-                }
-                let Some(t) = self.cur_track() else {
-                    self.set_note("PLAY A TRACK FIRST");
-                    return;
-                };
-                self.stem_busy = 2;
-                self.stem_song = (t.id, t.title.clone());
-                self.set_note("SPLITTING. KEEP PRACTICING, IT TAKES A FEW MINUTES");
-                let id = t.id;
-                // the stored copy, or (not stored: storing tracks is off, or it never finished) the track fetched
-                // again for the split
-                let src = self.srcmap.get(&t.id).cloned();
-                let (lossless, api, six) = (self.prefer_lossless, self.api.clone(), stems::uses_six());
-                self.bg(move |_| {
-                    api::log(&format!("stems: split {} asked for ({} parts)", id, if six { 6 } else { 4 }));
-                    let r = crate::fetch_audio(&api, id, lossless, false, src).and_then(|b| {
-                        api::log(&format!("stems: {} bytes of audio, splitting", b.len()));
-                        stems::separate(b, id, six)
-                    });
-                    api::log(&format!("stems: {} -> {:?}", id, r));
-                    Msg::Stems(id, r)
-                });
-            }
+            Action::StemSplit => match self.cur_track() {
+                Some(t) => self.stem_ask(t, false),
+                None => self.set_note("PLAY A TRACK FIRST"),
+            },
+            Action::StemSplitSong(t) => self.stem_ask(t, false),
             Action::StemAddSix => {
-                if self.stem_busy != 0 {
-                    return;
+                if let Some(t) = self.cur_track() {
+                    self.stem_ask(t, true);
                 }
-                let Some((id, title)) = self.cur_track().map(|t| (t.id, t.title.clone())) else { return };
-                self.stem_busy = 2;
-                self.stem_song = (id, title);
-                self.set_note("TAKING GUITAR AND PIANO OUT OF OTHER. KEEP PRACTICING, IT TAKES A FEW MINUTES");
-                self.bg(move |_| {
-                    let r = stems::add_guitar_piano(id);
-                    api::log(&format!("stems: guitar and piano for {} -> {:?}", id, r));
-                    Msg::Stems(id, r)
-                });
+            }
+            Action::StemUnline(id) => {
+                self.stem_line.retain(|j| j.0.id != id);
+                self.set_note("TAKEN OUT OF THE SPLIT LINE");
+            }
+            Action::StemLineClear => {
+                self.stem_line.clear();
+                self.set_note("SPLIT LINE CLEARED");
             }
             Action::StemCancel => stems::CANCEL.store(true, std::sync::atomic::Ordering::Relaxed),
             Action::StemToggle(i) => {
@@ -2380,8 +2371,8 @@ impl App {
                 self.set_note("ALL STEMS DELETED");
             }
             Action::StemDelete(id) => {
-                // (not while guitar and piano are being added to them)
-                if self.stem_busy == 2 && self.stem_song.0 == id {
+                // (not while they're being split, or guitar and piano added to them)
+                if self.stem_job.as_ref().is_some_and(|j| j.0.id == id) {
                     return;
                 }
                 // back to the whole song first if a mix of stems is playing

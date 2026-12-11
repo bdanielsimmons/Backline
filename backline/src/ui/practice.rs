@@ -1763,10 +1763,19 @@ impl App {
                 } else {
                     "Split into drums, bass, vocals and other"
                 };
-                // (a split or the tool's download going on: whose song it is, when it isn't this one)
+                // a split or the tool's download going on; this song's place: splitting now, or waiting in line
                 let busy = self.stem_busy != 0;
-                let other_job = (self.stem_busy == 2 && Some(self.stem_song.0) != tid).then(|| self.stem_song.1.to_uppercase());
-                // the progress and Cancel
+                let job_here = self.stem_busy == 2 && self.stem_job.as_ref().is_some_and(|j| Some(j.0.id) == tid);
+                let waiting = self.stem_line.len();
+                let in_line = self.stem_line.iter().position(|j| Some(j.0.id) == tid);
+                // (under it: whose song is splitting when it isn't this one, its name as written, and how many wait)
+                let job_note = match self.stem_job.as_ref().filter(|_| self.stem_busy == 2) {
+                    Some(j) if !job_here && waiting > 0 => Some(format!("SPLITTING: {}   ·   {} waiting", j.0.title, waiting)),
+                    Some(j) if !job_here => Some(format!("SPLITTING: {}", j.0.title)),
+                    Some(_) if waiting > 0 => Some(format!("{} WAITING AFTER IT", waiting)),
+                    _ => None,
+                };
+                // the progress, Cancel, and (songs waiting) Clear Line
                 let sb = self.stem_busy;
                 let progress = |ui: &mut egui::Ui, acts: &mut Vec<Action>| {
                     if sb == 1 {
@@ -1774,11 +1783,15 @@ impl App {
                     } else {
                         let (d, t) = (stems::DONE.load(Ordering::Relaxed), stems::TOTAL.load(Ordering::Relaxed));
                         lcd_box(ui, &format!("{} {}/{}", stems::stage_text(), d, t), 240.0, pal().ink2);
-                        if retro_btn(ui, "CANCEL", false).clicked() {
+                        if retro_btn(ui, "CANCEL", false).tip("Stops this split · The songs in line go on").clicked() {
                             acts.push(Action::StemCancel);
                         }
                     }
+                    if waiting > 0 && retro_btn(ui, "CLEAR LINE", false).tip("Takes the waiting songs out of the line").clicked() {
+                        acts.push(Action::StemLineClear);
+                    }
                 };
+                let mut drew_progress = false;
                 centered_row(ui, "stems_0", |ui| {
                     label(ui, "STEMS", 56.0);
                     if demo {
@@ -1808,12 +1821,22 @@ impl App {
                             let (this, all) = stems::sizes(id);
                             stem_note = Some(format!("THIS SONG'S STEMS: {}   ALL STEMS: {}", cache::fmt_size(this), cache::fmt_size(all)));
                             // (not while guitar and piano are being added to them)
-                            if !(self.stem_busy == 2 && self.stem_song.0 == id) {
+                            if !job_here {
                                 stem_files = Some(id);
                             }
                         }
-                    } else if busy {
+                    } else if job_here || sb == 1 {
                         progress(ui, acts);
+                        drew_progress = true;
+                    } else if let Some(k) = in_line {
+                        // waiting its turn
+                        let place = if k == 0 { "NEXT IN LINE".to_string() } else { format!("IN LINE: {} OF {}", k + 1, waiting) };
+                        lcd_box(ui, &place, 240.0, pal().ink2);
+                        if let Some(id) = tid {
+                            if retro_btn(ui, "REMOVE", false).tip("Takes it out of the split line").clicked() {
+                                acts.push(Action::StemUnline(id));
+                            }
+                        }
                     } else if !stems::tool_ready() {
                         if retro_btn_w(ui, "GET STEMS TOOL (150 MB)", 240.0, false)
                             .tip("One-time download · Splits songs into drums, bass, vocals, guitar, piano and other on this PC")
@@ -1823,7 +1846,9 @@ impl App {
                         }
                     } else {
                         let len = self.track_len();
-                        if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false).tip(split_tip).clicked() {
+                        // (one splitting: this one waits its turn)
+                        let tip = if busy { format!("{} · Splits after the songs ahead of it", split_tip) } else { split_tip.to_string() };
+                        if retro_btn_w(ui, "SPLIT THIS TRACK", 190.0, false).tip(tip).clicked() {
                             acts.push(Action::StemSplit);
                         }
                         // what it will cost before you press it
@@ -1835,21 +1860,29 @@ impl App {
                 if let Some(t) = &stem_note {
                     dim_centered(ui, &t);
                 }
-                // the split going on, under this song's stems
-                if busy && (parts > 0 || demo) {
+                // the split going on, when the row above shows something else
+                if busy && !drew_progress {
                     centered_row(ui, "stems_busy", |ui| progress(ui, acts));
                 }
-                if let Some(name) = &other_job {
-                    dim_centered(ui, &format!("SPLITTING: {}", name));
+                if let Some(t) = &job_note {
+                    dim_centered(ui, t);
                 }
                 // only the old 4-part model here: the upgrade to six (it replaces that one); a song already in four, with
-                // the 6-part model here, gets guitar and piano taken out of its OTHER (its other stems stay as they are)
-                if self.stem_busy == 0 && !demo {
-                    let upgrade = stems::only_four();
-                    let add = !upgrade && parts == 4 && stems::tool_ready();
+                // the 6-part model here, gets guitar and piano taken out of its OTHER (its other stems stay as they are;
+                // one splitting: it waits its turn)
+                if !demo {
+                    let upgrade = self.stem_busy == 0 && stems::only_four();
+                    let add = !stems::only_four() && parts == 4 && stems::tool_ready() && !job_here;
                     if upgrade || add {
                         centered_row(ui, "stems_six", |ui| {
-                            if upgrade {
+                            if let (Some(k), Some(id), false) = (in_line, tid, upgrade) {
+                                // (waiting its turn)
+                                let place = if k == 0 { "NEXT IN LINE".to_string() } else { format!("IN LINE: {} OF {}", k + 1, waiting) };
+                                lcd_box(ui, &format!("GUITAR AND PIANO: {}", place), 330.0, pal().ink2);
+                                if retro_btn(ui, "REMOVE", false).tip("Takes it out of the split line").clicked() {
+                                    acts.push(Action::StemUnline(id));
+                                }
+                            } else if upgrade {
                                 if retro_btn_w(ui, "UPGRADE TO 6 PARTS (136 MB)", 280.0, false)
                                     .tip("Adds guitar and piano stems · Replaces the 4-part model")
                                     .clicked()
