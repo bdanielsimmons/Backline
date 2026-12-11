@@ -382,6 +382,10 @@ enum Msg {
     /// a rescan of the watched folders
     Scanned(Vec<store::Ext>),
     YtAdded(Result<store::Ext, String>),
+    /// A post read for SOCIAL's page (0 Instagram, 1 TikTok).
+    SocAdded(u8, Result<store::Ext, String>),
+    /// A clip's length, measured once its sound is in (its site didn't say).
+    ClipLen(i64, f32),
     /// a YouTube search's videos (what was searched)
     YtFound(String, Result<Vec<store::Ext>, String>),
     YtTool(Result<PathBuf, String>),
@@ -468,6 +472,10 @@ enum Sec {
     Tidal,
     Files,
     Yt,
+    /// SOCIAL > INSTAGRAM: Instagram reels and posts (kept with the YouTube clips, shown apart)
+    Insta,
+    /// SOCIAL > TIKTOK: TikTok videos (the same)
+    Tiktok,
     Sc,
     Tunes,
     Diary,
@@ -497,8 +505,10 @@ impl Sec {
 }
 
 /// The sources Backline plays from: (key, name). A song's source is "tidal" for Tidal, otherwise its kind
-/// ("file", "sc", "yt"). Adding a source is one more line here.
-pub(crate) const SOURCES: [(&str, &str); 4] = [("tidal", "TIDAL"), ("file", "FILES"), ("sc", "SOUNDCLOUD"), ("yt", "YOUTUBE")];
+/// ("file", "sc", "yt"; an Instagram or TikTok clip, kept as "yt", is "ig" / "tt": `tracks::ext_kind`). Adding a
+/// source is one more line here.
+pub(crate) const SOURCES: [(&str, &str); 6] =
+    [("tidal", "TIDAL"), ("file", "FILES"), ("sc", "SOUNDCLOUD"), ("yt", "YOUTUBE"), ("ig", "INSTAGRAM"), ("tt", "TIKTOK")];
 
 /// Which text field has the keyboard (0 = none), where its caret is, and where a selection starts (it runs from
 /// there to the caret).
@@ -708,6 +718,8 @@ enum Action {
     Rescan,
     ForgetFolder(usize),
     AddYt,
+    /// SOCIAL: read the link in that page's box (0 Instagram, 1 TikTok).
+    AddSoc(u8),
     /// search YouTube for what's in the YouTube page's box (this many videos)
     YtSearch(usize),
     /// a video in YouTube's search results clicked: kept in My Clips and played, as the phone does
@@ -1339,6 +1351,10 @@ app_state! {
     yt_busy: bool,
     yt_msg: String,
     yt_in: String,
+    /// SOCIAL (0 Instagram, 1 TikTok): reading a link, what each page said, each page's link box
+    soc_busy: bool,
+    soc_msg: [String; 2],
+    soc_in: [String; 2],
     sc_in: String,
     marker_drag: u8,
     /// Now Playing's seek bar: the loop end being dragged there (1: A, 2: B)

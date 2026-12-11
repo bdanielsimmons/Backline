@@ -713,6 +713,50 @@ impl App {
                     }
                 }
             }
+            Msg::SocAdded(k, r) => {
+                self.soc_busy = false;
+                let i = (k as usize).min(1);
+                match r {
+                    Ok(e) => {
+                        self.soc_msg[i] = format!("ADDED: {}", e.title);
+                        self.soc_in[i].clear();
+                        self.register(&e.to_version());
+                        if !self.store.yt.iter().any(|x| x.id == e.id) {
+                            self.here.insert(e.id);
+                            self.store.yt.insert(0, e.clone());
+                            self.store_dirty = true;
+                        }
+                        // (Instagram doesn't say how long a post is: measured once its sound is in)
+                        if e.dur <= 0.0 {
+                            let (api, lossless, id, src) = (self.api.clone(), self.prefer_lossless, e.id, e.src.clone());
+                            self.bg(move |_| {
+                                let secs = crate::fetch_audio(&api, id, lossless, false, Some(crate::Src::Yt(src))).map_or(0.0, crate::sources::bytes_duration);
+                                Msg::ClipLen(id, secs)
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        api::log(&format!("social: {}", e));
+                        self.soc_msg[i] = format!("ERROR: {}", api::plain(&e));
+                    }
+                }
+            }
+            Msg::ClipLen(id, secs) => {
+                if secs > 0.0 {
+                    for e in self.store.yt.iter_mut().chain(self.store.hearts.iter_mut()).filter(|e| e.id == id) {
+                        e.dur = secs;
+                    }
+                    if let Some(v) = self.store.songs.get_mut(&id) {
+                        v.dur = secs;
+                    }
+                    if self.queue.iter().any(|t| t.id == id) {
+                        for t in std::sync::Arc::make_mut(&mut self.queue).iter_mut().filter(|t| t.id == id) {
+                            t.duration = secs;
+                        }
+                    }
+                    self.store_dirty = true;
+                }
+            }
             Msg::YtFound(q, r) => {
                 self.yt_busy = false;
                 match r {

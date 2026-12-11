@@ -199,6 +199,15 @@ Second line: comp lighter here.", m.1.note);
             }
             Ok("mine") => app.sec = Sec::Mine,
             Ok("yt") => app.sec = Sec::Yt,
+            // SOCIAL's pages (BACKLINE_YT_Q=<a link>: that post read in)
+            Ok(p @ ("insta" | "tiktok")) => {
+                let k = (p == "tiktok") as u8;
+                app.sec = if k == 0 { Sec::Insta } else { Sec::Tiktok };
+                if let Ok(q) = std::env::var("BACKLINE_YT_Q") {
+                    app.soc_in[k as usize] = q;
+                    app.apply(Action::AddSoc(k));
+                }
+            }
             // YouTube searched for BACKLINE_YT_Q (its videos' page once they're in)
             Ok("ytsearch") => {
                 app.sec = Sec::Yt;

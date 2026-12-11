@@ -359,6 +359,17 @@ pub fn named(p: &egui::Painter, r: Rect, name: &str, col: Color32) {
             pen.frame(0.06, 0.2, 0.94, 0.8, 0.16);
             pen.poly(&[(0.42, 0.36), (0.66, 0.5), (0.42, 0.64)]);
         }
+        // a camera: a rounded square, its lens, a dot
+        "instagram" => {
+            pen.frame(0.1, 0.1, 0.9, 0.9, 0.24);
+            pen.ring(&pen.arc(0.5, 0.5, 0.19, 0.0, 360.0));
+            pen.dot(0.72, 0.28, 0.05);
+        }
+        // a short video: a phone stood up, a play sign on it
+        "tiktok" => {
+            pen.frame(0.24, 0.06, 0.76, 0.94, 0.12);
+            pen.poly(&[(0.42, 0.36), (0.64, 0.5), (0.42, 0.64)]);
+        }
         "note" => {
             pen.line(&[(0.38, 0.76), (0.38, 0.14), (0.84, 0.06), (0.84, 0.66)]);
             pen.dot(0.27, 0.76, 0.12);

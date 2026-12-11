@@ -1058,15 +1058,12 @@ impl App {
                     });
                     return;
                 }
-                // a TikTok video or an Instagram reel: its sound, as a clip
+                // an Instagram or TikTok link: it belongs on its own page under SOCIAL, and goes there
                 if let Some(url) = sources::social_link(&self.yt_in) {
-                    if sources::ytdlp_path().is_none() {
-                        self.yt_msg = "PRESS GET YT-DLP FIRST (ONE-TIME SETUP)".to_string();
-                        return;
-                    }
-                    self.yt_busy = true;
-                    self.yt_msg = format!("READING THE {}...", sources::site_of(&url).to_uppercase());
-                    self.bg(move |_| Msg::YtAdded(sources::yt_info(&url)));
+                    let k = url.contains("tiktok.com") as u8;
+                    self.soc_in[k as usize] = std::mem::take(&mut self.yt_in);
+                    self.apply(Action::Section(if k == 0 { Sec::Insta } else { Sec::Tiktok }));
+                    self.apply(Action::AddSoc(k));
                     return;
                 }
                 // (not a link: words to search YouTube for)
@@ -1081,6 +1078,32 @@ impl App {
                 self.yt_busy = true;
                 self.yt_msg = "READING THE VIDEO...".to_string();
                 self.bg(move |_| Msg::YtAdded(sources::yt_info(&vid)));
+            }
+            Action::AddSoc(k) => {
+                let k = k.min(1);
+                let i = k as usize;
+                if self.soc_busy || self.soc_in[i].trim().is_empty() {
+                    return;
+                }
+                let Some(url) = sources::social_link(&self.soc_in[i]) else {
+                    self.soc_msg[i] = if k == 0 { "PASTE AN INSTAGRAM REEL OR POST LINK" } else { "PASTE A TIKTOK VIDEO LINK" }.to_string();
+                    return;
+                };
+                // (the other site's link: to its own page)
+                let theirs = url.contains("tiktok.com") as u8;
+                if theirs != k {
+                    self.soc_in[theirs as usize] = std::mem::take(&mut self.soc_in[i]);
+                    self.apply(Action::Section(if theirs == 0 { Sec::Insta } else { Sec::Tiktok }));
+                    self.apply(Action::AddSoc(theirs));
+                    return;
+                }
+                if sources::ytdlp_path().is_none() {
+                    self.soc_msg[i] = "PRESS GET YT-DLP FIRST (ONE-TIME SETUP)".to_string();
+                    return;
+                }
+                self.soc_busy = true;
+                self.soc_msg[i] = if k == 0 { "READING THE POST..." } else { "READING THE VIDEO..." }.to_string();
+                self.bg(move |_| Msg::SocAdded(k, sources::yt_info(&url)));
             }
             Action::ScGo => {
                 if self.sc_busy {
@@ -1149,8 +1172,6 @@ impl App {
                 } else {
                     format!("USING YOUR {} SIGN-IN. CLOSE THAT BROWSER IF IT FAILS.", sources::SC_BROWSERS[n as usize])
                 };
-                // (the YouTube page's switch, for Instagram, says it there)
-                self.yt_msg = self.sc_msg.clone();
             }
             Action::TidalListAdd(uuid, name, t, again) => {
                 let (api, tx, ctx) = (self.api.clone(), self.tx.clone(), self.ctx.clone());

@@ -53,7 +53,18 @@ pub fn probe_duration(path: &Path) -> f32 {
     if let Some(e) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(e);
     }
-    let Ok(probed) = symphonia::default::get_probe().format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+    media_duration(mss, &hint)
+}
+
+/// The length of audio in memory (a clip whose site didn't say how long it is, once its sound is in).
+pub fn bytes_duration(bytes: Vec<u8>) -> f32 {
+    let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    media_duration(mss, &Hint::new())
+}
+
+/// Length in seconds of what `mss` holds (see `probe_duration`).
+fn media_duration(mss: MediaSourceStream, hint: &Hint) -> f32 {
+    let Ok(probed) = symphonia::default::get_probe().format(hint, mss, &FormatOptions::default(), &MetadataOptions::default())
     else {
         return 0.0;
     };
@@ -415,7 +426,7 @@ fn last_line(bytes: &[u8]) -> String {
 pub static SC_BROWSER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub const SC_BROWSERS: [&str; 4] = ["OFF", "FIREFOX", "CHROME", "EDGE"];
 
-/// `--cookies-from-browser <name>` for SoundCloud and Instagram requests when switched on.
+/// `--cookies-from-browser <name>` for SoundCloud requests when switched on.
 fn cookie_args() -> Vec<String> {
     match SC_BROWSER.load(std::sync::atomic::Ordering::Relaxed) {
         1 => vec!["--cookies-from-browser".into(), "firefox".into()],
@@ -425,10 +436,10 @@ fn cookie_args() -> Vec<String> {
     }
 }
 
-/// Whether a link's site gets your browser's sign-in (when switched on): SoundCloud, and Instagram (which shows little
-/// to no one signed in).
+/// Whether a link's site gets your browser's sign-in (when switched on): SoundCloud only. Never Instagram (the owner:
+/// an account used by a program gets flagged; a reel's own link plays to anyone, as in a browser, and that's enough).
 fn signs_in(url: &str) -> bool {
-    url.contains("soundcloud.com") || url.contains("instagram.com")
+    url.contains("soundcloud.com")
 }
 
 /// Which site a clip's source is from, by name: a YouTube video id, or a link (SoundCloud's, TikTok's, Instagram's).
@@ -463,8 +474,8 @@ pub fn social_link(input: &str) -> Option<String> {
     ok.then(|| format!("https://{}/{}", host, segs.join("/")))
 }
 
-/// Whether a link is a TikTok or Instagram one.
-fn is_social(url: &str) -> bool {
+/// Whether a link is a TikTok or Instagram one (a clip that shows under REELS, not YouTube).
+pub fn is_social(url: &str) -> bool {
     url.contains("tiktok.com") || url.contains("instagram.com")
 }
 
@@ -511,11 +522,12 @@ fn offers_sound(v: &serde_json::Value) -> bool {
     }
 }
 
-/// What yt-dlp says when Instagram shows a post to no one signed in, put plainly.
+/// What yt-dlp says when Instagram won't hand over a post, put plainly (a private or removed post, or too many asked
+/// for in a while).
 fn insta_plain(err: String) -> String {
     let e = err.to_lowercase();
     if e.contains("empty media response") || e.contains("login") || e.contains("rate-limit") || e.contains("not available") {
-        "Instagram wants a sign-in - sign in to Instagram in your browser, then pick it under SIGN-IN FROM".to_string()
+        "Instagram didn't share that post - it may be private or removed, or Instagram wants a break: try again later".to_string()
     } else {
         err
     }
@@ -893,7 +905,7 @@ pub fn yt_info(vid: &str) -> Result<Ext, String> {
     // track's), kept under its own link as the site gives it (a short link, or one with share trackers, the same post)
     if is_social(&url) {
         if insta && !offers_sound(&v) {
-            return Err("No sound came with that post. If it has sound, sign in to Instagram in your browser, then pick it under SIGN-IN FROM".to_string());
+            return Err("No sound came with that post".to_string());
         }
         let who = v["uploader"].as_str().or_else(|| v["channel"].as_str()).unwrap_or(site).to_string();
         let src = v["webpage_url"].as_str().and_then(social_link).unwrap_or_else(|| vid.to_string());

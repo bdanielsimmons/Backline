@@ -41,14 +41,27 @@ mod practice;
 pub(crate) use practice::STEM_ICONS;
 
 /// "45 SEC", "12 MIN", "1 H 05 MIN"
-/// 0 = a file, 2 = SoundCloud, 1 = YouTube.
+/// 0 = a file, 2 = SoundCloud, 1 = YouTube, 3 = Instagram, 4 = TikTok.
 fn heart_group(e: &Ext) -> u8 {
     if e.kind == "file" {
         0
     } else if e.src.contains("soundcloud.com") {
         2
+    } else if e.src.contains("instagram.com") {
+        3
+    } else if e.src.contains("tiktok.com") {
+        4
     } else {
         1
+    }
+}
+
+/// Which of the clips (all kept with YouTube's) a page shows: 1 YouTube's own, 3 Instagram's, 4 TikTok's.
+fn clip_group(e: &Ext) -> u8 {
+    match crate::sources::site_of(&e.src) {
+        "Instagram" => 3,
+        "TikTok" => 4,
+        _ => 1,
     }
 }
 
@@ -71,6 +84,8 @@ const F_T_KEY: u32 = 3;
 const F_T_NOTES: u32 = 4;
 const F_V_NOTE: u32 = 5;
 const F_YT: u32 = 6;
+/// SOCIAL's link boxes: Instagram, TikTok
+const F_SOC: [u32; 2] = [121, 122];
 const F_TUNE: u32 = 7;
 const F_MINS: u32 = 8;
 const F_BPM: u32 = 9;
@@ -523,7 +538,7 @@ impl App {
                 acts.push(Action::BacklinePage);
             } else if i != cur {
                 let to_practice = practice_tools() && i == 1;
-                let music: Vec<Sec> = [Sec::Mine, Sec::Lists, Sec::Tidal, Sec::Files, Sec::Sc, Sec::Yt]
+                let music: Vec<Sec> = [Sec::Mine, Sec::Lists, Sec::Tidal, Sec::Files, Sec::Sc, Sec::Yt, Sec::Insta, Sec::Tiktok]
                     .into_iter()
                     .filter(|s| *s != Sec::Tidal || !self.offline)
                     .collect();
@@ -580,6 +595,8 @@ impl App {
             (Sec::Files, "FILES"),
             (Sec::Sc, "SOUNDCLOUD"),
             (Sec::Yt, "YT"),
+            (Sec::Insta, "INSTAGRAM"),
+            (Sec::Tiktok, "TIKTOK"),
             (Sec::Mine, "|"),
             (Sec::Mine, "MY TRACKS"),
             (Sec::Lists, "LISTS"),
@@ -727,14 +744,14 @@ impl App {
             tracks = Vec::new();
             for id in stems::split_ids() {
                 match self.store.songs.get(&id) {
-                    Some(v) if shows(&v.kind) => tracks.push(v.to_track()),
+                    Some(v) if shows(crate::tracks::ext_kind(&v.kind, &v.src)) => tracks.push(v.to_track()),
                     Some(_) => {}
                     None => unnamed += 1,
                 }
             }
             tracks.sort_by_cached_key(|t| (t.artists_text().to_lowercase(), t.title.clone()));
         } else {
-            tracks = self.store.hearts.iter().filter(|e| shows(&e.kind)).map(|e| e.to_track()).collect();
+            tracks = self.store.hearts.iter().filter(|e| shows(crate::tracks::ext_kind(&e.kind, &e.src))).map(|e| e.to_track()).collect();
         }
         if shows("tidal") && !self.offline && !self.mine_stems {
             match &self.lib_page {
@@ -862,17 +879,30 @@ impl App {
     }
 
     // ---------------------------------------------------------------- FILES
-    /// `which`: 0 files, 1 YouTube clips, 2 kept SoundCloud tracks, 3 SoundCloud search results
+    /// `which`: 0 files, 1 YouTube clips, 2 kept SoundCloud tracks, 3 SoundCloud search results, 4-6 the liked files /
+    /// YouTube / SoundCloud songs, 7 a YouTube playlist's or search's videos, 8 / 9 Instagram's / TikTok's clips, 10 /
+    /// 11 the liked ones
     fn ext_list(&self, ui: &mut egui::Ui, acts: &mut Vec<Action>, which: u8) {
         let yt = which != 0 && which != 4;
-        let hearts: Vec<Ext>;
+        let liked_list = (4..=6).contains(&which) || which == 10 || which == 11;
+        let some: Vec<Ext>;
         let list = match which {
             0 => &self.store.files,
-            1 => &self.store.yt,
             2 => &self.store.sc,
-            4..=6 => {
-                hearts = self.store.hearts.iter().filter(|e| heart_group(e) == which - 4).cloned().collect();
-                &hearts
+            // (the clips are kept together; each page shows its own site's)
+            1 | 8 | 9 => {
+                let g = match which {
+                    8 => 3,
+                    9 => 4,
+                    _ => 1,
+                };
+                some = self.store.yt.iter().filter(|e| clip_group(e) == g).cloned().collect();
+                &some
+            }
+            4..=6 | 10 | 11 => {
+                let g = if which >= 10 { which - 7 } else { which - 4 };
+                some = self.store.hearts.iter().filter(|e| heart_group(e) == g).cloned().collect();
+                &some
             }
             7 => &self.yt_results,
             _ => &self.sc_results,
@@ -881,8 +911,10 @@ impl App {
         // the column names once a page: not again over the liked songs when the page's own list has them above
         let above = match which {
             4 => !self.store.files.is_empty(),
-            5 => !self.store.yt.is_empty(),
+            5 => self.store.yt.iter().any(|e| clip_group(e) == 1),
             6 => !self.store.sc.is_empty(),
+            10 => self.store.yt.iter().any(|e| clip_group(e) == 3),
+            11 => self.store.yt.iter().any(|e| clip_group(e) == 4),
             _ => false,
         };
         let art = crate::row_arts_on();
@@ -935,7 +967,7 @@ impl App {
                     // (Edit info... comes with the song's own items)
                     crate::song_items(ui, acts, &e.to_track(), liked, false);
                     crate::link_item(ui, acts, crate::track_link(&e.to_track(), Some(e)));
-                    if (4..=6).contains(&which) {
+                    if liked_list {
                         // (taking it out of LIKED is Remove from My Tracks, above)
                     } else if which == 3 || which == 7 {
                         // a saved playlist's page: take a song out of it (kept out when it's read again)
@@ -1127,7 +1159,8 @@ impl App {
         self.ext_list(ui, acts, if yt { 7 } else { 3 });
     }
 
-    /// The hearts you gave to this kind of source (0 files, 1 YouTube, 2 SoundCloud); stored on this PC only.
+    /// The hearts you gave to this kind of source (0 files, 1 YouTube, 2 SoundCloud, 3 Instagram, 4 TikTok); stored on
+    /// this PC only.
     fn liked_block(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, group: u8) {
         let n = self.store.hearts.iter().filter(|e| heart_group(e) == group).count();
         if n == 0 {
@@ -1138,7 +1171,7 @@ impl App {
         ui.add_space(4.0);
         play_buttons(ui, &tracks, acts, false);
         ui.add_space(4.0);
-        self.ext_list(ui, acts, 4 + group);
+        self.ext_list(ui, acts, if group >= 3 { group + 7 } else { 4 + group });
     }
 
     pub(crate) fn files_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
@@ -1238,7 +1271,7 @@ impl App {
         }
         ui.add_space(6.0);
         title_line(ui, "YOUTUBE", 3.0, pal().ink);
-        title_line(ui, "audio only, for practice · TikTok and Instagram links too", 2.0, pal().ink2);
+        title_line(ui, "audio only, for practice", 2.0, pal().ink2);
         ui.add_space(4.0);
         let have = sources::ytdlp_path().is_some();
         ui.horizontal_wrapped(|ui| {
@@ -1256,26 +1289,12 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let w = (ui.available_width() - 78.0).max(80.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
-            // (words search YouTube; a link adds that video or playlist, or a TikTok or Instagram post's sound)
-            let o = field(ui, &mut self.ed, F_YT, &mut self.yt_in, rect, "Search YouTube, or paste a YouTube, TikTok or Instagram link", false);
+            // (words search YouTube; a link adds that video or playlist; an Instagram or TikTok link goes to its own page)
+            let o = field(ui, &mut self.ed, F_YT, &mut self.yt_in, rect, "Search YouTube, or paste a link", false);
             if o.enter || retro_btn_w(ui, "GO", 70.0, false).tip("Search, or add the link").clicked() {
                 acts.push(Action::AddYt);
             }
         });
-        // an Instagram link (Instagram shows little to no one signed in): whose browser sign-in to use, the switch
-        // SoundCloud's page has too
-        if self.yt_in.contains("instagram.com") || self.yt_msg.contains("INSTAGRAM") || self.yt_msg.contains("SIGN-IN") || self.yt_msg.contains("BROWSER LOGIN") {
-            ui.horizontal_wrapped(|ui| {
-                let n = sources::SC_BROWSER.load(Ordering::Relaxed) as usize;
-                label(ui, "SIGN-IN FROM", 130.0);
-                if retro_btn_w(ui, sources::SC_BROWSERS[n], 110.0, n > 0)
-                    .tip("Browser signed in to Instagram · Firefox works best")
-                    .clicked()
-                {
-                    acts.push(Action::ScBrowser);
-                }
-            });
-        }
         if self.yt_busy || !self.yt_msg.is_empty() {
             let col = if self.yt_msg.starts_with("ERROR") || self.yt_msg.starts_with("PRESS") || self.yt_msg.starts_with("THAT") {
                 pal().red
@@ -1306,7 +1325,7 @@ impl App {
             return;
         }
         self.saved_lists(ui, acts, "yt");
-        if self.store.yt.is_empty() {
+        if !self.store.yt.iter().any(|e| clip_group(e) == 1) {
             para(
                 ui,
                 if have { "Search for a song above, or paste a link." } else { "Press GET YT-DLP once, then search for a song or paste a link." },
@@ -1322,13 +1341,87 @@ impl App {
             );
         } else {
             section_header(ui, "MY CLIPS");
-            let tracks: Vec<Track> = self.store.yt.iter().map(|e| e.to_track()).collect();
+            let tracks: Vec<Track> = self.store.yt.iter().filter(|e| clip_group(e) == 1).map(|e| e.to_track()).collect();
             ui.add_space(4.0);
             play_buttons(ui, &tracks, acts, false);
             ui.add_space(4.0);
             self.ext_list(ui, acts, 1);
         }
         self.liked_block(ui, acts, 1);
+        ui.add_space(20.0);
+    }
+
+    // ----------------------------------------------------------- SOCIAL
+    /// SOCIAL > INSTAGRAM (`k` 0) or TIKTOK (1): a post's link in, its sound kept as a clip (through yt-dlp, as
+    /// YouTube's; never signed in), the clips from that site, the liked ones.
+    pub(crate) fn social_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, k: u8) {
+        let k = k.min(1);
+        let i = k as usize;
+        let (name, what, hint) = if k == 0 {
+            ("INSTAGRAM", "a reel's sound, for practice", "Paste an Instagram reel or post link")
+        } else {
+            ("TIKTOK", "a video's sound, for practice", "Paste a TikTok video link")
+        };
+        ui.add_space(6.0);
+        title_line(ui, name, 3.0, pal().ink);
+        title_line(ui, what, 2.0, pal().ink2);
+        ui.add_space(4.0);
+        let have = sources::ytdlp_path().is_some();
+        if !have {
+            ui.horizontal_wrapped(|ui| {
+                label(ui, "ONE-TIME SETUP", 150.0);
+                if retro_btn(ui, "GET YT-DLP", true).tip("Download yt-dlp from GitHub (reads the posts)").clicked() {
+                    acts.push(Action::GetYtDlp);
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            let w = (ui.available_width() - 78.0).max(80.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
+            let o = field(ui, &mut self.ed, F_SOC[i], &mut self.soc_in[i], rect, hint, false);
+            if o.enter || retro_btn_w(ui, "GO", 70.0, false).tip("Add its sound").clicked() {
+                acts.push(Action::AddSoc(k));
+            }
+        });
+        if self.soc_busy || !self.soc_msg[i].is_empty() {
+            let col = if self.soc_msg[i].starts_with("ERROR") || self.soc_msg[i].starts_with("PRESS") || self.soc_msg[i].starts_with("PASTE") {
+                pal().red
+            } else {
+                pal().ink2
+            };
+            if self.soc_busy {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            para(ui, &self.soc_msg[i].clone(), col);
+        }
+        let g = 3 + k;
+        if !self.store.yt.iter().any(|e| clip_group(e) == g) {
+            para(
+                ui,
+                if k == 0 { "Copy a reel's link (Share > Copy link) and paste it above." } else { "Copy a video's link (Share > Copy link) and paste it above." },
+                pal().ink2,
+            );
+            if practice_tools() {
+                para(ui, "Loop it, slow it down or split it into stems like any song.", pal().ink2);
+            }
+            para(
+                ui,
+                if k == 0 {
+                    "Public posts only, never your account. Using Instagram this way may go against its terms. It is for personal use only, at your own discretion."
+                } else {
+                    "Public videos only, never your account. Using TikTok this way may go against its terms. It is for personal use only, at your own discretion."
+                },
+                pal().dim,
+            );
+        } else {
+            section_header(ui, if k == 0 { "MY REELS" } else { "MY TIKTOKS" });
+            let tracks: Vec<Track> = self.store.yt.iter().filter(|e| clip_group(e) == g).map(|e| e.to_track()).collect();
+            ui.add_space(4.0);
+            play_buttons(ui, &tracks, acts, false);
+            ui.add_space(4.0);
+            self.ext_list(ui, acts, 8 + k);
+        }
+        self.liked_block(ui, acts, g);
         ui.add_space(20.0);
     }
 
@@ -1371,7 +1464,7 @@ impl App {
             let n = sources::SC_BROWSER.load(Ordering::Relaxed) as usize;
             label(ui, "SIGN-IN FROM", 130.0);
             if retro_btn_w(ui, sources::SC_BROWSERS[n], 110.0, n > 0)
-                .tip("Browser signed in to SoundCloud (and Instagram) · Firefox works best")
+                .tip("Browser signed in to SoundCloud · Firefox works best")
                 .clicked()
             {
                 acts.push(Action::ScBrowser);
