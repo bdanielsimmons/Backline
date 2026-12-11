@@ -1398,7 +1398,18 @@ impl Tip for egui::Response {
         let w = lines.iter().map(|l| text_w(l, px)).fold(0.0, f32::max) + 16.0;
         let screen = self.ctx.screen_rect();
         let x = (m.x + 12.0).min(screen.max.x - w - 4.0).max(4.0);
-        let y = if m.y + 24.0 + h > screen.max.y { m.y - h - 8.0 } else { m.y + 20.0 };
+        // under the pointer, and clear of what it explains: a tall key's tip goes under the key, not over it (above it
+        // at the screen's foot); a big area's (a cover, a list) stays by the pointer
+        let small = self.rect.height() <= 96.0;
+        let below = if small { (m.y + 20.0).max(self.rect.max.y + 4.0) } else { m.y + 20.0 };
+        let above = if small { (m.y - 8.0).min(self.rect.min.y - 4.0) } else { m.y - 8.0 };
+        let y = if below + h + 4.0 <= screen.max.y {
+            below
+        } else if above - h >= screen.min.y + 4.0 {
+            above - h
+        } else {
+            m.y - h - 8.0
+        };
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
         let p = self.ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("tip")));
         fill_rect(&p, r, pal().display);

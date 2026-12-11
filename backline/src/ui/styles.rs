@@ -680,12 +680,16 @@ impl App {
         let p = ui.painter().clone();
         let dur = self.cur_track().map_or(0.0, |t| t.duration);
         let pos = if self.cur.is_some() { self.pos() } else { 0.0 };
-        let tw = 44.0;
+        let (t_pos, t_dur) = (fmt_time(pos), fmt_time(dur));
+        // (room for the times at the text size worn - a tall deck's bigger text stays clear of its edge - sized from the
+        // song's length, so the line keeps still as the time counts up)
+        let zeros: String = t_dur.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        let tw = (font::keep_caps(|| text_w(&zeros, 1.4).max(text_w(&t_pos, 1.4))) + 10.0).max(44.0);
         let studio = style() == STYLE_STUDIO;
         let tcol = if studio { crate::studio::dim() } else { fg2() };
         crate::font::keep_caps(|| {
-            ptext(&p, Pos2::new(r.min.x + tw - 6.0, r.center().y), Align::Max, &fmt_time(pos), 1.4, tcol);
-            ptext(&p, Pos2::new(r.max.x - tw + 6.0, r.center().y), Align::Min, &fmt_time(dur), 1.4, tcol);
+            ptext(&p, Pos2::new(r.min.x + tw - 6.0, r.center().y), Align::Max, &t_pos, 1.4, tcol);
+            ptext(&p, Pos2::new(r.max.x - tw + 6.0, r.center().y), Align::Min, &t_dur, 1.4, tcol);
         });
         if studio {
             let line = Rect::from_min_max(Pos2::new(r.min.x + tw, r.center().y - 5.0), Pos2::new(r.max.x - tw, r.center().y + 5.0));
