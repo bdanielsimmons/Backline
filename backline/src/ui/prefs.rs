@@ -269,7 +269,11 @@ impl App {
                             self.cache_at = std::time::Instant::now();
                         }
                         let (n, bytes) = self.cache_stats;
-                        para(ui, "With SAVING on, played songs are kept on this computer. They start instantly and play offline.", pal().ink2);
+                        para(
+                            ui,
+                            "With SAVING on, played songs are kept on this computer. They start instantly and play offline. Your clips (YouTube, Instagram, TikTok, SoundCloud) are always kept, from when you add them: a post can be taken down.",
+                            pal().ink2,
+                        );
                         ui.horizontal_wrapped(|ui| {
                             if retro_btn(ui, if self.keep_cache { "SAVING: ON" } else { "SAVING: OFF" }, self.keep_cache).clicked() {
                                 acts.push(Action::ToggleKeep);
@@ -277,7 +281,7 @@ impl App {
                             if retro_btn(ui, "OPEN FOLDER", false).clicked() {
                                 acts.push(Action::OpenCache);
                             }
-                            if retro_btn(ui, "CLEAR SAVED SONGS", false).clicked() {
+                            if retro_btn(ui, "CLEAR SAVED SONGS", false).tip("Delete the saved songs (your clips stay)").clicked() {
                                 acts.push(Action::ClearCache);
                             }
                             if retro_btn(ui, "CLEAR STEMS", false).tip("Delete all stems").clicked() {

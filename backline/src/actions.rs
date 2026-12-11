@@ -718,9 +718,11 @@ impl App {
                 self.show_prefs = true;
             }
             Action::ClearCache => {
-                cache::clear();
+                // (your clips stay: a post can be taken down, and its sound with it)
+                let clips: HashSet<i64> = self.store.yt.iter().chain(self.store.sc.iter()).map(|e| e.id).collect();
+                cache::clear(&clips);
                 self.cache_stats = cache::stats();
-                self.set_note("LOCAL CACHE CLEARED");
+                self.set_note("SAVED SONGS CLEARED (YOUR CLIPS STAY)");
             }
             Action::OpenCache => cache::open_folder(),
             Action::SongsFolder(pick) => {
@@ -1724,6 +1726,7 @@ impl App {
                         self.store.yt.insert(0, e);
                         self.store_dirty = true;
                     }
+                    self.save_clips(Duration::ZERO);
                     self.set_note("SAVED TO MY CLIPS");
                 }
             }
@@ -1734,6 +1737,7 @@ impl App {
                         self.store.sc.insert(0, e);
                         self.store_dirty = true;
                     }
+                    self.save_clips(Duration::ZERO);
                     self.set_note("SAVED TO MY SOUNDCLOUD");
                 }
             }

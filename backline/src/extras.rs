@@ -1542,6 +1542,35 @@ impl App {
     // ------------------------------------------------------------ sources
     /// Every song you still have somewhere: your clips, liked songs, saved playlists, your playlists, tunes, the queue
     /// and the song left playing.
+    /// One of your clips (MY CLIPS, MY REELS, MY TIKTOKS, MY SOUNDCLOUD): always kept on this computer.
+    pub(crate) fn is_clip(&self, id: i64) -> bool {
+        self.store.yt.iter().chain(self.store.sc.iter()).any(|e| e.id == id)
+    }
+
+    /// Every clip of yours saved on this computer, whatever SAVING is set to: the ones that aren't yet, downloaded in
+    /// the background one at a time (after `wait`). On adding one, and at the start. Linked to another computer
+    /// (SYNC), only the ones brought in here (`here`), as the keep sweep: linking never makes a computer download the
+    /// other's songs (the owner's rule) - those are kept when played.
+    pub(crate) fn save_clips(&self, wait: Duration) {
+        if sources::ytdlp_path().is_none() {
+            return;
+        }
+        let linked = crate::sync::linked();
+        let todo: Vec<(i64, Option<Src>)> = self
+            .store
+            .yt
+            .iter()
+            .chain(self.store.sc.iter())
+            .filter(|e| !cache::has(e.id) && (!linked || self.here.contains(&e.id)))
+            .map(|e| (e.id, self.src_of(e.id)))
+            .filter(|(_, s)| matches!(s, Some(Src::Yt(_))))
+            .collect();
+        let n = clip_line(&self.api, &self.ctx, todo, wait);
+        if n > 0 {
+            crate::api::log(&format!("clips: {} to save on this computer", n));
+        }
+    }
+
     pub(crate) fn songs_in_use(&self) -> HashSet<i64> {
         let mut u: HashSet<i64> = HashSet::new();
         u.extend(self.store.yt.iter().chain(self.store.sc.iter()).chain(self.store.hearts.iter()).map(|e| e.id));
@@ -2507,6 +2536,50 @@ pub(crate) static KEEP: std::sync::LazyLock<std::sync::Mutex<KeepLine>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new((std::collections::VecDeque::new(), HashSet::new(), false)));
 /// keeping songs is on (off stops the downloader after the song it is on)
 pub(crate) static KEEP_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Your clips (MY CLIPS, MY REELS, MY TIKTOKS, MY SOUNDCLOUD) waiting to be saved on this computer - whatever SAVING
+/// is set to, as a post can be taken down and its sound with it - one download at a time in the background; the ones
+/// lined up since Backline started (one that failed waits for the next start), and whether the saver is running.
+static CLIP_LINE: std::sync::LazyLock<std::sync::Mutex<KeepLine>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new((std::collections::VecDeque::new(), HashSet::new(), false)));
+
+/// Clips to save (`CLIP_LINE`), the saver started if it isn't running (after `wait`: at the start, once Backline is
+/// up). How many were lined up.
+pub(crate) fn clip_line(api: &crate::api::Api, ctx: &egui::Context, todo: Vec<(i64, Option<Src>)>, wait: Duration) -> usize {
+    let Ok(mut k) = CLIP_LINE.lock() else { return 0 };
+    let mut added = 0;
+    for (id, src) in todo {
+        if k.1.insert(id) {
+            k.0.push_back((id, src));
+            added += 1;
+        }
+    }
+    if added > 0 && !k.2 {
+        k.2 = true;
+        let (api, ctx) = (api.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            loop {
+                let next = CLIP_LINE.lock().ok().and_then(|mut k| {
+                    let n = k.0.pop_front();
+                    if n.is_none() {
+                        k.2 = false;
+                    }
+                    n
+                });
+                let Some((id, src)) = next else { break };
+                if !cache::has(id) {
+                    match crate::fetch_audio(&api, id, false, true, src) {
+                        // (its saved mark, in the lists)
+                        Ok(_) => ctx.request_repaint(),
+                        Err(e) => crate::api::log(&format!("clips: {} not saved: {}", id, e)),
+                    }
+                }
+            }
+        });
+    }
+    added
+}
 
 /// Add songs to the line to keep, and start the downloader if it is not running. How many were added.
 pub(crate) fn keep_queue(api: &crate::api::Api, todo: Vec<(i64, Option<Src>)>) -> usize {

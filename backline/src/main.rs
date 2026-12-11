@@ -2333,6 +2333,8 @@ impl App {
         cache::scan();
         // (saved copies of YouTube and SoundCloud songs nothing has any more, left from before: deleted)
         app.drop_unused_copies(&cache::ids());
+        // (your clips not on this computer yet: saved, once Backline is up)
+        app.save_clips(Duration::from_secs(20));
         // every stored song gets its details in its own tags (from the liked list, the lists you made and the songs
         // played lately), in the background; offline, the songs are listed from those tags
         let mut known: Vec<Track> = crate::api::load_liked();
@@ -2795,6 +2797,12 @@ impl App {
         self.kbps = if dur > 1.0 { (bytes as f32 * 8.0 / 1000.0 / dur) as u32 } else { 0 };
     }
 
+    /// A song played is kept on this computer: SAVING on, or a song you practise, one gone from Tidal that plays from
+    /// your copy, or one of your clips (a post can be taken down).
+    pub(crate) fn keeps(&self, id: i64) -> bool {
+        self.keep_cache || self.practised(id) || self.store.my_copies.contains_key(&id) || self.is_clip(id)
+    }
+
     /// A song with saved loops or bookmarks: it stays on this computer, so practising it never waits on Tidal.
     pub(crate) fn practised(&self, id: i64) -> bool {
         self.store.sections.get(&id).is_some_and(|l| !l.is_empty()) || self.store.marks.get(&id).is_some_and(|l| !l.is_empty())
@@ -2952,8 +2960,9 @@ impl App {
         self.buffering = true;
         let lossless = self.prefer_lossless;
         let src = self.src_of(t.id);
-        // (a song gone from Tidal that plays from your copy keeps it, so it plays at once from then on)
-        let keep = self.keep_cache || self.practised(t.id) || self.store.my_copies.contains_key(&t.id);
+        // (a song gone from Tidal that plays from your copy keeps it, so it plays at once from then on; a clip of
+        // yours is always kept)
+        let keep = self.keeps(t.id);
         // (a YouTube song not saved here comes down whole before it plays)
         if matches!(src, Some(Src::Yt(_))) && !cache::has(t.id) {
             self.set_note("GETTING THE SONG FROM YOUTUBE...");
@@ -2996,7 +3005,7 @@ impl App {
         self.prefetching = next.id;
         let id = next.id;
         let lossless = self.prefer_lossless;
-        let keep = self.keep_cache || self.practised(id) || self.store.my_copies.contains_key(&id);
+        let keep = self.keeps(id);
         let src = self.src_of(id);
         let (api, tx, ctx) = (self.api.clone(), self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {

@@ -471,14 +471,18 @@ pub fn remove(id: i64) {
 }
 
 /// Every saved song deleted (only those: a picked folder may hold other files).
-pub fn clear() {
+/// Every saved song deleted, but `spare`'s (your clips).
+pub fn clear(spare: &HashSet<i64>) {
     for d in places() {
         for f in song_files(&d) {
+            if song_of(&f.file_name().unwrap_or_default().to_string_lossy()).is_some_and(|(id, _)| spare.contains(&id)) {
+                continue;
+            }
             let _ = std::fs::remove_file(f);
         }
     }
     if let Ok(mut s) = set().lock() {
-        s.clear();
+        s.retain(|id| spare.contains(id));
     }
 }
 

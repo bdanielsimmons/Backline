@@ -706,6 +706,8 @@ impl App {
                             self.store.yt.insert(0, e);
                             self.store_dirty = true;
                         }
+                        // (its sound saved here now, not when first played: the video can be taken down)
+                        self.save_clips(Duration::ZERO);
                     }
                     Err(e) => {
                         api::log(&format!("youtube: {}", e));
@@ -726,13 +728,16 @@ impl App {
                             self.store.yt.insert(0, e.clone());
                             self.store_dirty = true;
                         }
-                        // (Instagram doesn't say how long a post is: measured once its sound is in)
+                        // (Instagram doesn't say how long a post is: measured once its sound is in - the copy saved
+                        // here, as every clip's is, the post can be taken down)
                         if e.dur <= 0.0 {
                             let (api, lossless, id, src) = (self.api.clone(), self.prefer_lossless, e.id, e.src.clone());
                             self.bg(move |_| {
-                                let secs = crate::fetch_audio(&api, id, lossless, false, Some(crate::Src::Yt(src))).map_or(0.0, crate::sources::bytes_duration);
+                                let secs = crate::fetch_audio(&api, id, lossless, true, Some(crate::Src::Yt(src))).map_or(0.0, crate::sources::bytes_duration);
                                 Msg::ClipLen(id, secs)
                             });
+                        } else {
+                            self.save_clips(Duration::ZERO);
                         }
                     }
                     Err(e) => {
