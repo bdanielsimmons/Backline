@@ -976,19 +976,19 @@ pub fn yt_info(vid: &str) -> Result<Ext, String> {
     })
 }
 
-/// Download the audio of a clip (AAC in an m4a, which the player can decode) and return the bytes. YouTube turns a
-/// run away now and then (a 403 on the download, or its "not a bot" check) and lets the next one through: tried once
-/// more after a moment, then said in plain words.
+/// Download the audio of a clip (AAC in an m4a, which the player can decode) and return the bytes. YouTube's
+/// challenges are answered every time (QuickJS: a few seconds more a song, but let through); a run YouTube still turns
+/// away (a 403 on the download, or its "not a bot" check) is tried once more after a moment, then said in plain words.
 pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
     let site = site_of(src);
     keep_ytdlp_current();
+    if site == "YouTube" {
+        js_on();
+    }
     match yt_fetch_once(src) {
         Err(e) if turned_away(&e) => {
             crate::api::log(&format!("youtube {}: turned away, trying once more ({})", src, e));
-            // (YouTube's challenges answered from now on, with QuickJS: a few seconds more a song, but let through)
-            if site != "YouTube" || !js_on() {
-                std::thread::sleep(Duration::from_secs(3));
-            }
+            std::thread::sleep(Duration::from_secs(3));
             yt_fetch_once(src).map_err(|e| yt_plain(site, e))
         }
         r => r.map_err(|e| yt_plain(site, e)),
@@ -1017,19 +1017,20 @@ fn qjs_path() -> PathBuf {
     ytdlp_dir().join(if cfg!(windows) { "qjs.exe" } else { "qjs" })
 }
 
-/// Whether yt-dlp answers YouTube's challenges this session (switched on the first time YouTube turns a song away).
+/// Whether yt-dlp answers YouTube's challenges this session (switched on with the first YouTube song).
 static JS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Switch on answering YouTube's challenges, fetching QuickJS the first time: whether it's on (false: no QuickJS for
-/// this computer, or it couldn't be fetched; tried again next time).
+/// this computer, or it couldn't be fetched; fetched at most once a session, so songs don't each wait on GitHub).
 fn js_on() -> bool {
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
     static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static TRIED: AtomicBool = AtomicBool::new(false);
     let _one = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
     if JS_ON.load(Ordering::Relaxed) {
         return true;
     }
-    let ok = qjs_path().is_file() || {
+    let ok = qjs_path().is_file() || !TRIED.swap(true, Ordering::Relaxed) && {
         let r = qjs_download();
         match &r {
             Ok(p) => crate::api::log(&format!("youtube: QuickJS in place to answer YouTube's challenges ({})", p.display())),
