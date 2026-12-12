@@ -611,7 +611,7 @@ impl App {
         }
         self.retro_menu(ui);
         ui.separator();
-        if crate::menu_item(ui, "  Full screen  (G)") {
+        if crate::menu_item(ui, &format!("  {}", self.bound_tip("Full screen", &[crate::prefs::Cmd::Visuals]))) {
             self.vis_set_full(!self.vis_full, false);
             ui.close_menu();
         }

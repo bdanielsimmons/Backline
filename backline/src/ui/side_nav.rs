@@ -250,11 +250,7 @@ impl App {
             let resp = ui
                 .interact(cell, ui.id().with(("mode", k)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .tip(if k == 0 {
-                    "Listen"
-                } else {
-                    "Practice: loop, slow down, band  (P)"
-                });
+                .tip(if k == 0 { "Listen".to_string() } else { self.bound_tip("Practice: loop, slow down, band", &[crate::prefs::Cmd::Practice]) });
             let studio = crate::studio::on();
             if studio {
                 crate::studio::key(&p, cell.expand(2.0), on, resp.is_pointer_button_down_on(), resp.hovered());
@@ -305,9 +301,10 @@ impl App {
         let d = 30.0 * sc;
         let mut y = gem.max.y + 10.0;
         if practice_tools() {
+            let prac = self.bound_tip("Practice: loop, slow down, band", &[crate::prefs::Cmd::Practice]);
             for (k, (icon, on, tip)) in [
                 ("headphones", !self.practice, "Listen"),
-                ("wave", self.practice, "Practice: loop, slow down, band  (P)"),
+                ("wave", self.practice, prac.as_str()),
             ]
             .into_iter()
             .enumerate()

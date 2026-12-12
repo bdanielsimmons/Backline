@@ -1005,7 +1005,7 @@ impl App {
         if bare(ui, "prev", false, false, "Previous", x0 - 1.5 * gap) {
             acts.push(Action::Prev);
         }
-        if bare(ui, if playing { "pause" } else { "play" }, false, true, if playing { "Pause  (Space)" } else { "Play  (Space)" }, x0 - 0.5 * gap + 4.0) {
+        if bare(ui, if playing { "pause" } else { "play" }, false, true, &self.bound_tip(if playing { "Pause" } else { "Play" }, &[crate::prefs::Cmd::PlayPause]), x0 - 0.5 * gap + 4.0) {
             acts.push(Action::Toggle);
         }
         if bare(ui, "skip", false, false, "Next", x0 + 0.5 * gap + 8.0) {
@@ -1023,7 +1023,7 @@ impl App {
             let icon = Rect::from_center_size(Pos2::new(x0 + 1.5 * gap + 8.0, cy), Vec2::splat(26.0 * 0.62));
             crate::widgets::rep_one_mark(ui.painter(), icon, over);
         }
-        if !slim && bare(ui, "heart", liked_now, false, if liked_now { "Remove from My Tracks  (H)" } else { "Add to My Tracks  (H)" }, x0 + 2.5 * gap + 8.0) {
+        if !slim && bare(ui, "heart", liked_now, false, &self.bound_tip(if liked_now { "Remove from My Tracks" } else { "Add to My Tracks" }, &[crate::prefs::Cmd::Like]), x0 + 2.5 * gap + 8.0) {
             if let Some(t) = &cur_t {
                 acts.push(Action::ToggleLike(t.clone()));
             }
@@ -1089,11 +1089,11 @@ impl App {
                 }
                 let ob = foot_icon(ui, "headphones", over, "Output device");
                 self.output_popup(ui, &ob, acts);
-                if practice_tools() && retro_btn(ui, "PRACTICE", self.practice).tip("Practice mode  (P)").clicked() {
+                if practice_tools() && retro_btn(ui, "PRACTICE", self.practice).tip(self.bound_tip("Practice mode", &[crate::prefs::Cmd::Practice])).clicked() {
                     acts.push(Action::TogglePractice);
                 }
                 let spd = retro_btn(ui, &crate::tools::speed_label(self.speed), self.speed != 100)
-                    .tip("Speed  (Up/Down) · Right-click for more");
+                    .tip(format!("{} · Right-click for more", self.bound_tip("Speed", &[crate::prefs::Cmd::SpeedUp, crate::prefs::Cmd::SpeedDown])));
                 if spd.clicked() {
                     acts.push(Action::Speed(crate::tools::next_speed(self.speed)));
                 }
@@ -1130,7 +1130,7 @@ impl App {
                 self.pop_toggle();
                 ui.close_menu();
             }
-            if menu_item(ui, &format!("   {}", if self.fullscreen { "Exit Full Screen  (F)" } else { "Full Screen  (F)" })) {
+            if menu_item(ui, &format!("   {}", self.bound_tip(if self.fullscreen { "Exit Full Screen" } else { "Full Screen" }, &[crate::prefs::Cmd::Fullscreen]))) {
                 acts.push(Action::ToggleFullscreen);
                 ui.close_menu();
             }
@@ -1165,7 +1165,7 @@ impl App {
                 ui.close_menu();
             }
             ui.separator();
-            if menu_item(ui, &format!("   {}", if self.fullscreen { "Exit Full Screen  (F)" } else { "Full Screen  (F)" })) {
+            if menu_item(ui, &format!("   {}", self.bound_tip(if self.fullscreen { "Exit Full Screen" } else { "Full Screen" }, &[crate::prefs::Cmd::Fullscreen]))) {
                 acts.push(Action::ToggleFullscreen);
                 ui.close_menu();
             }
@@ -1205,7 +1205,7 @@ impl App {
             }
         }
         ui.separator();
-        if menu_item(ui, &format!("   {}", if self.fullscreen { "Exit Full Screen  (F)" } else { "Full Screen  (F)" })) {
+        if menu_item(ui, &format!("   {}", self.bound_tip(if self.fullscreen { "Exit Full Screen" } else { "Full Screen" }, &[crate::prefs::Cmd::Fullscreen]))) {
             acts.push(Action::ToggleFullscreen);
             ui.close_menu();
         }

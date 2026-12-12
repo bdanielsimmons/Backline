@@ -253,7 +253,7 @@ impl App {
         let ch = ui
             .interact(cover, ui.id().with("winamp_cover"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .tip("Now Playing  (A)");
+            .tip(self.bound_tip("Now Playing", &[crate::prefs::Cmd::Art]));
         if ch.clicked() {
             acts.push(Action::ToggleArt);
         }
@@ -646,7 +646,7 @@ impl App {
         }
         // transport
         use crate::prefs::Cmd;
-        let kt = |word: &str, c: Cmd| format!("{}  ({})", word, self.key_text(c));
+        let kt = |word: &str, c: Cmd| self.bound_tip(word, &[c]);
         let buttons: [(&str, f32, f32, f32, Action, String); 5] = [
             ("prev", 16.0, 0.0, 23.0, Action::Prev, kt("Previous", Cmd::Prev)),
             ("play", 39.0, 23.0, 23.0, Action::PlayBtn, kt("Play", Cmd::Play)),

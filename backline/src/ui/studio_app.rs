@@ -44,7 +44,7 @@ impl App {
         let cs = (r.height() * 0.32).clamp(56.0 * s, 92.0 * s);
         let cover = Rect::from_min_size(r.min, Vec2::splat(cs));
         self.studio_cover(ui, cover, "studio_deck", 320);
-        let ch = ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+        let ch = ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(self.bound_tip("Now Playing", &[crate::prefs::Cmd::Art]));
         if ch.clicked() {
             acts.push(Action::ToggleArt);
         }

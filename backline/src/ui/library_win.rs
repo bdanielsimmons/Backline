@@ -243,7 +243,7 @@ impl App {
         ui.set_min_width(240.0);
         let before = acts.len();
         let mut done = false;
-        if menu_item(ui, "Visuals, full screen  (G)") {
+        if menu_item(ui, &self.bound_tip("Visuals, full screen", &[crate::prefs::Cmd::Visuals])) {
             acts.push(Action::Visuals);
         }
         // what the player's chips do, for a skin's deck (it has none)
@@ -337,7 +337,7 @@ impl App {
         let resp = ui
             .interact(bar, id, Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .tip("Now Playing  (A)");
+            .tip(self.bound_tip("Now Playing", &[crate::prefs::Cmd::Art]));
         let p = ui.painter().clone();
         // the window's foot: a shade apart from the page, a fine line over it
         p.rect_filled(bar, 0.0, if resp.hovered() { side_tone().lerp_to_gamma(pal().row_sel, 0.5) } else { side_tone() });

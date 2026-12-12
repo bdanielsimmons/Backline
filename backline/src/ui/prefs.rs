@@ -113,6 +113,24 @@ pub fn key_label(k: Key) -> String {
     }
 }
 
+/// A key as a tip names it: "Left", "Space", "K", "[".
+pub fn tip_key(k: Key) -> String {
+    match k {
+        Key::ArrowLeft => "Left".into(),
+        Key::ArrowRight => "Right".into(),
+        Key::ArrowUp => "Up".into(),
+        Key::ArrowDown => "Down".into(),
+        _ => {
+            let s = key_label(k);
+            if s.chars().count() == 1 {
+                s
+            } else {
+                k.name().to_string()
+            }
+        }
+    }
+}
+
 pub fn binds_to_json(b: &[Option<Key>]) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     for (i, c) in CMDS.iter().enumerate() {
@@ -199,6 +217,21 @@ impl App {
     pub(crate) fn key_text(&self, cmd: Cmd) -> String {
         let i = CMDS.iter().position(|c| c.cmd == cmd).unwrap_or(0);
         self.binds.get(i).copied().flatten().map_or("(none)".to_string(), key_label)
+    }
+
+    /// A tip with the keys bound to `cmds` (Preferences can change them): "Words  (Key)" or "Words  (Up/Down)", just
+    /// the words when none is bound.
+    pub(crate) fn bound_tip(&self, words: &str, cmds: &[Cmd]) -> String {
+        let keys: Vec<String> = cmds
+            .iter()
+            .filter_map(|c| CMDS.iter().position(|d| d.cmd == *c).and_then(|i| self.binds.get(i).copied().flatten()))
+            .map(tip_key)
+            .collect();
+        if keys.is_empty() {
+            words.to_string()
+        } else {
+            format!("{}  ({})", words, keys.join("/"))
+        }
     }
 
     pub(crate) fn prefs_overlay(&mut self, ctx: &egui::Context, acts: &mut Vec<Action>) {

@@ -739,7 +739,7 @@ impl App {
             if let Some(id) = tid.filter(|id| !self.is_demo(*id)) {
                 let w4 = chip_w("+ MARK");
                 let mb = crate::chip(ui, chip_at(w1 + w2 + w3 + 9.0, w4), "+ MARK", false, "wv_mark").tip(
-                    "Add bookmark  (K) · Right-click for color",
+                    format!("{} · Right-click for color", self.bound_tip("Add bookmark", &[crate::prefs::Cmd::Bookmark])),
                 );
                 if mb.clicked() {
                     self.add_mark(id, shown);
@@ -1062,7 +1062,7 @@ impl App {
         centered_row(ui, "ab_row", |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             crate::strip(ui, |ui| {
-                if retro_btn_w(ui, "A", 34.0, false).tip("Set loop start  ([)").clicked() && active {
+                if retro_btn_w(ui, "A", 34.0, false).tip(self.bound_tip("Set loop start", &[crate::prefs::Cmd::MarkA])).clicked() && active {
                     acts.push(Action::SetAAt(pos));
                 }
                 self.num_step(
@@ -1077,7 +1077,7 @@ impl App {
             });
             divider(ui);
             crate::strip(ui, |ui| {
-                if retro_btn_w(ui, "B", 34.0, false).tip("Set loop end  (])").clicked() && active {
+                if retro_btn_w(ui, "B", 34.0, false).tip(self.bound_tip("Set loop end", &[crate::prefs::Cmd::MarkB])).clicked() && active {
                     acts.push(Action::SetBAt(pos));
                 }
                 self.num_step(
@@ -1095,17 +1095,17 @@ impl App {
         centered_row(ui, "loop_btns", |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let ink = pal().ink;
-            if crate::icon_btn_w(ui, &crate::IC_REW, false, ink, 34.0).tip("Back 2 seconds  (,)").clicked() {
+            if crate::icon_btn_w(ui, &crate::IC_REW, false, ink, 34.0).tip(self.bound_tip("Back 2 seconds", &[crate::prefs::Cmd::Back2])).clicked() {
                 acts.push(Action::SeekRel(-2.0));
             }
             if crate::icon_btn_w(ui, &crate::IC_PREV, false, ink, 34.0)
-                .tip("Restart loop  (.)")
+                .tip(self.bound_tip("Restart loop", &[crate::prefs::Cmd::ToA]))
                 .clicked()
             {
                 acts.push(Action::Seek(self.loop_a.unwrap_or(0.0)));
             }
             divider(ui);
-            if crate::icon_btn_w(ui, &crate::IC_REP, self.loop_on && both, ink, 34.0).tip("Loop on/off  (\\)").clicked() {
+            if crate::icon_btn_w(ui, &crate::IC_REP, self.loop_on && both, ink, 34.0).tip(self.bound_tip("Loop on/off", &[crate::prefs::Cmd::LoopToggle])).clicked() {
                 acts.push(Action::LoopToggle);
             }
             if crate::icon_btn_w(ui, &crate::IC_X, false, ink, 34.0).tip("Clear loop").clicked() {
@@ -1413,10 +1413,7 @@ impl App {
         }
         centered_row(ui, "marks_add", |ui| {
             if retro_btn(ui, &format!("+ BOOKMARK AT {}", fmt_t(now)), false)
-                .tip(format!(
-                    "Add bookmark  ({}) · Or Alt+click the waveform",
-                    self.key_text(crate::prefs::Cmd::Bookmark)
-                ))
+                .tip(format!("{} · Or Alt+click the waveform", self.bound_tip("Add bookmark", &[crate::prefs::Cmd::Bookmark])))
                 .clicked()
             {
                 self.add_mark(id, now);

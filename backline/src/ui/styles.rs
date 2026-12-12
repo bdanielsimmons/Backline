@@ -835,7 +835,7 @@ impl App {
                 screen_marquee(&p, Pos2::new(scr.max.x - 10.0, scr.center().y - 9.0), Align::Max, &crate::widgets::seek_said_fit(ui.ctx(), |t| screen_w(&p, t, 1.3) <= w).unwrap_or_else(|| tr.title.clone()), 1.3, w, amber());
                 screen_marquee(&p, Pos2::new(scr.max.x - 10.0, scr.center().y + 9.0), Align::Max, &tr.artist_album(), 1.1, w, amber().gamma_multiply(0.65));
             }
-            let sh = ui.interact(scr, id.with("screen"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+            let sh = ui.interact(scr, id.with("screen"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(self.bound_tip("Now Playing", &[crate::prefs::Cmd::Art]));
             if sh.clicked() {
                 acts.push(Action::ToggleArt);
             }
@@ -886,7 +886,7 @@ impl App {
             }
             // (a click on the song: Now Playing)
             let song = Rect::from_min_max(cover.min, Pos2::new(tx + room, cover.max.y));
-            let sh = ui.interact(song, id.with("song"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+            let sh = ui.interact(song, id.with("song"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(self.bound_tip("Now Playing", &[crate::prefs::Cmd::Art]));
             if sh.clicked() {
                 acts.push(Action::ToggleArt);
             }
@@ -1483,7 +1483,7 @@ impl App {
         if hw {
             p.rect_stroke(cover, 3.0, Stroke::new(1.0_f32, Color32::from_black_alpha(200)));
         }
-        let ch = ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Now Playing  (A)");
+        let ch = ui.interact(cover, id.with("cover"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(self.bound_tip("Now Playing", &[crate::prefs::Cmd::Art]));
         if ch.clicked() {
             acts.push(Action::ToggleArt);
         }
