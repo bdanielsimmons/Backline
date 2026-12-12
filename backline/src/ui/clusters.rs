@@ -332,10 +332,10 @@ impl App {
         let mut out = CardAct::None;
         // (whether the pointer was on the card last frame: its buttons show)
         let id = ui.id().with(("vcard", *grip, name));
-        let hot = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false) || cards_hot();
+        let was = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         // (Hardware: the keys under each card always there, HEAR one of them)
         let hw = crate::hardware();
-        let hot = hot || hw;
+        let hot = was || cards_hot() || hw;
         let bg = ui.painter().add(egui::Shape::Noop);
         let mut box_at = Rect::NOTHING;
         let resp = ui.allocate_ui_with_layout(Vec2::new(cw, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -414,8 +414,10 @@ impl App {
             ui.add_space(4.0);
         });
         let r = resp.response.rect.expand(4.0);
+        // (drawn again only when the pointer comes or goes: checked against what was kept, not the always-on look,
+        // which would draw it again every frame)
         let now = ui.rect_contains_pointer(r);
-        if now != hot {
+        if now != was {
             ui.ctx().data_mut(|d| d.insert_temp(id, now));
             ui.ctx().request_repaint();
         }

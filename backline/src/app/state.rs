@@ -815,6 +815,9 @@ app_state! {
     cb_cad_start: usize,
     cb_cad_pick: [usize; 2] = [0, 0],
     cb_cad_step: usize,
+    /// TYPES: the chord type (in chord_book::CHORD_TYPES; m7b5 to start) and the root its grips are moved to
+    cb_type: usize = 5,
+    cb_type_root: i32,
     lab_pass: Option<Instant>,
     lab_last_pos: Option<(Instant, f32)>,
     lab_line_drag: Option<(f32, f32)>,

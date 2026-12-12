@@ -285,7 +285,38 @@ thread_local! {
     static NECK_VIEW: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     /// The open family: (the book, set, family, order) it was made for.
     static FAM: RefCell<Option<(usize, usize, usize, cb::Order, Arc<Fam>)>> = const { RefCell::new(None) };
+    /// TYPES' cards: (the set's shapes, type, root) they were made for, and each shape's index with its grip there.
+    static TYPE_CARDS: RefCell<Option<(usize, usize, i32, Arc<Vec<(usize, cb::TypeGrip)>>)>> = const { RefCell::new(None) };
 }
+
+/// TYPES' grips for each string set, found on a thread of their own (a few hundred ms a set): the book they're from,
+/// the set, and the shapes (None while they're being found).
+type ShapesFound = (std::sync::Weak<cb::Book>, usize, Option<Arc<Vec<cb::Shape>>>);
+static SHAPES: std::sync::Mutex<Vec<ShapesFound>> = std::sync::Mutex::new(Vec::new());
+
+/// A string set's shapes for TYPES: None the first time (they're then found on a thread, and the page drawn again
+/// when they're in).
+fn cb_shapes(ctx: &egui::Context, book: &Arc<cb::Book>, si: usize) -> Option<Arc<Vec<cb::Shape>>> {
+    let mut found = SHAPES.lock().unwrap();
+    // (an older book's go)
+    found.retain(|e| e.0.upgrade().is_some_and(|b| Arc::ptr_eq(&b, book)));
+    if let Some(e) = found.iter().find(|e| e.1 == si) {
+        return e.2.clone();
+    }
+    found.push((Arc::downgrade(book), si, None));
+    let (book, ctx) = (book.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let shapes = Arc::new(book.sets[si].shapes());
+        if let Some(e) = SHAPES.lock().unwrap().iter_mut().find(|e| e.1 == si && e.0.upgrade().is_some_and(|b| Arc::ptr_eq(&b, &book))) {
+            e.2 = Some(shapes);
+        }
+        ctx.request_repaint();
+    });
+    None
+}
+
+/// The roots TYPES moves a type to.
+const TYPE_ROOTS: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 
 /// How long a move takes to slide (seconds), and how long AUTO stays on each voicing.
 const SLIDE: f32 = 0.45;
@@ -507,7 +538,16 @@ impl App {
                     };
                 }
             }
-            if part >= 2 {
+            if self.cb_view == 5 {
+                // TYPES: every string set (each with all its families: the book, Book II and the lessons)
+                let names: Vec<String> = book.sets.iter().map(set_label).collect();
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                if let Some(k) = dropdown(ui, "cb_set", "STRING SET", &refs, self.cb_set, 150.0) {
+                    let s = &book.sets[k];
+                    let fi = s.families.iter().position(|f| f.name == fam.name).or_else(|| s.families.iter().position(|f| cb_part(&f.name) == part)).unwrap_or(0);
+                    pick = Some((k, fi));
+                }
+            } else if part >= 2 {
                 // a chapter, then the string sets it's written on
                 let chapters = chapters(&book, part);
                 let labels: Vec<&str> = chapters.iter().map(|c| chapter_title(c)).collect();
@@ -556,22 +596,23 @@ impl App {
             }
             ui.add_space(10.0);
             // the views as a small switch of icons, each named on hover (the owner's pick over a row of words)
-            // (the switch's order on screen; cb_view keeps its old numbers: 0 cards, 1 walk, 2 how, 3 2-5-1, 4 map)
-            const SHOWN: [u8; 5] = [4, 0, 1, 3, 2];
-            let cur = SHOWN.iter().position(|v| *v == self.cb_view.min(4)).unwrap_or(1);
+            // (the switch's order on screen; cb_view keeps its old numbers: 0 cards, 1 walk, 2 how, 3 2-5-1, 4 map, 5 types)
+            const SHOWN: [u8; 6] = [4, 0, 1, 3, 5, 2];
+            let cur = SHOWN.iter().position(|v| *v == self.cb_view.min(5)).unwrap_or(1);
             let tips = [
                 "Map: all string sets and families",
                 "Cards: every voicing",
                 "Walk: voice leading, voicing to voicing",
                 "2-5-1: the voicings through a 2-5-1",
+                "Chord types: every grip of one type, in any key",
                 "How It Works",
             ];
-            if let Some(v) = crate::icon_switch(ui, &["map", "cards", "walk", "=2-5-1", "book"], cur, &tips) {
+            if let Some(v) = crate::icon_switch(ui, &["map", "cards", "walk", "=2-5-1", "search", "book"], cur, &tips) {
                 self.cb_view = SHOWN[v];
                 self.cb_auto = None;
                 self.dirty = true;
             }
-            if !fam.video.is_empty() && crate::line_icon_btn(ui, "video", "Video lesson on YouTube").clicked() {
+            if self.cb_view != 5 && !fam.video.is_empty() && crate::line_icon_btn(ui, "video", "Video lesson on YouTube").clicked() {
                 crate::views::open_link(&format!("https://www.youtube.com/watch?v={}", fam.video));
             }
             // in a window of its own (to keep it beside the chart and the song; the main window goes back to where it
@@ -646,6 +687,10 @@ impl App {
         }
         if self.cb_view == 3 {
             self.cb_cadence(ui, acts, set);
+            return;
+        }
+        if self.cb_view == 5 {
+            self.cb_types(ui, acts, &book, set);
             return;
         }
         let n = f.cards.len();
@@ -1584,6 +1629,137 @@ impl App {
                 }
             }
         }
+    }
+
+    /// TYPES: every grip of one chord type on these strings, moved to a root: the book's own, the book's grips heard
+    /// over another of their notes, and the ones a rule away. WALK opens the voicing it comes from (the rule tried).
+    fn cb_types(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, book: &Arc<cb::Book>, set: &cb::Set) {
+        let Some(shapes) = cb_shapes(ui.ctx(), book, self.cb_set) else {
+            page_text(ui, "Finding every grip on these strings…", 1.9, pal().ink2);
+            return;
+        };
+        let t = self.cb_type.min(cb::CHORD_TYPES.len() - 1);
+        let root = self.cb_type_root.rem_euclid(12);
+        let rname = TYPE_ROOTS[root as usize];
+        ui.horizontal_wrapped(|ui| {
+            let names: Vec<String> = cb::CHORD_TYPES
+                .iter()
+                .enumerate()
+                .map(|(k, c)| format!("{}  ({})", c.name, shapes.iter().filter(|s| s.types.contains(&k)).count()))
+                .collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            if let Some(k) = dropdown(ui, "cb_type", "TYPE", &refs, t, 150.0) {
+                self.cb_type = k;
+                self.dirty = true;
+            }
+            ui.add_space(8.0);
+            if let Some(k) = dropdown(ui, "cb_type_root", "ROOT", &TYPE_ROOTS, root as usize, 70.0) {
+                self.cb_type_root = k as i32;
+                self.dirty = true;
+            }
+        });
+        // (worked out once for this type and root: the book first, then its grips over another root, then the rules;
+        // root in the bass first, then the 3rd, the 5th, the 7th; low on the neck first)
+        let key = Arc::as_ptr(&shapes) as usize;
+        let cards = TYPE_CARDS.with(|c| c.borrow().as_ref().filter(|x| x.0 == key && x.1 == t && x.2 == root).map(|x| x.3.clone()));
+        let cards = cards.unwrap_or_else(|| {
+            let mut v: Vec<(usize, cb::TypeGrip)> = shapes.iter().enumerate().filter_map(|(k, s)| s.on(t, root, rname, &set.strings).map(|g| (k, g))).collect();
+            let bass = |r: i32| match r {
+                0 => 0,
+                3 | 4 | 5 => 1,
+                6 | 7 | 8 => 2,
+                9 | 10 | 11 => 3,
+                _ => 4,
+            };
+            let low = |g: &[Option<u8>; 6]| g.iter().flatten().copied().filter(|f| *f > 0).min().unwrap_or(0);
+            v.sort_by_key(|(k, g)| (Self::cb_type_from(&shapes[*k]), bass(shapes[*k].rel[0]), low(&g.grip)));
+            let v = Arc::new(v);
+            TYPE_CARDS.with(|c| *c.borrow_mut() = Some((key, t, root, v.clone())));
+            v
+        });
+        let ty = cb::CHORD_TYPES[t].name;
+        let mut walk: Option<usize> = None;
+        egui::ScrollArea::vertical().id_salt("cb_types").auto_shrink([false, false]).show(ui, |ui| {
+            if cards.is_empty() {
+                page_text(ui, &format!("No {ty} grips on these strings."), 1.9, pal().ink2);
+            } else {
+                let on = if set.label.is_empty() { &set.name } else { &set.label };
+                page_text(ui, &format!("Every {rname}{ty} grip on the {on} strings."), 1.9, pal().ink);
+            }
+            for (from, head) in [(0, "IN THE BOOK"), (1, "SAME GRIP, ANOTHER ROOT"), (2, "A RULE AWAY")] {
+                let here: Vec<&(usize, cb::TypeGrip)> = cards.iter().filter(|(k, _)| Self::cb_type_from(&shapes[*k]) == from).collect();
+                if here.is_empty() {
+                    continue;
+                }
+                section_header(ui, &format!("{head} ({})", here.len()));
+                cb_grid(ui, |ui| {
+                    for (k, g) in here {
+                        if self.cb_type_card(ui, acts, &shapes[*k], g, root, set) {
+                            walk = Some(*k);
+                        }
+                    }
+                });
+            }
+            ui.add_space(20.0);
+        });
+        // WALK: the voicing it comes from, in its family, with the rule that makes it tried on the neck
+        if let Some(k) = walk {
+            let s = &shapes[k];
+            let fam = &set.families[s.fam];
+            let f = Self::cb_fam(book, self.cb_set, s.fam, self.cb_walk_order());
+            let at = f.walk.steps.iter().position(|st| st.at == s.at).unwrap_or(0);
+            self.cb_fam = s.fam;
+            self.cb_at = at;
+            self.cb_view = 1;
+            self.cb_anim = None;
+            self.cb_try = s.rule.as_ref().and_then(|(kind, pcs)| {
+                let mut rules = fam.resolutions(set, &f.walk, at);
+                rules.extend(fam.passing(set, &f.walk, at));
+                rules.extend(fam.rules(&f.walk, at, &set.strings));
+                rules.iter().position(|r| r.kind == *kind && r.pcs == *pcs && r.strings == set.strings).map(|r| (at, r))
+            });
+            self.dirty = true;
+        }
+    }
+
+    /// Where a TYPES grip comes from: 0 the book as written, 1 a grip of the book over another of its notes, 2 a rule.
+    fn cb_type_from(s: &cb::Shape) -> u8 {
+        match (&s.rule, s.reread) {
+            (None, false) => 0,
+            (None, true) => 1,
+            _ => 2,
+        }
+    }
+
+    /// A TYPES card: the shared voicing card with the notes and degrees, and where it comes from (the rule's change in
+    /// words on hover). True when its WALK is clicked.
+    fn cb_type_card(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, s: &cb::Shape, g: &cb::TypeGrip, root: i32, set: &cb::Set) -> bool {
+        let fam = &set.families[s.fam];
+        let family = if fam.own_roots { chapter_title(&fam.name).to_string() } else { format!("{} in {}", fam.name, theory::note_name(fam.root, fam.sharps)) };
+        let over = if s.reread { format!(", with its {} as the root", s.heard_on) } else { String::new() };
+        let source = match &s.rule {
+            None => format!("In the book as {}{over}", s.from),
+            Some((kind, _)) => format!("{kind} from {}{over}", s.from),
+        };
+        let full = match &s.rule {
+            None => format!("{source}.\n{family}"),
+            Some(_) => format!("{source}.\n{}\n{family}", s.how),
+        };
+        let extra = |ui: &mut egui::Ui, w: f32| {
+            card_text(ui, w, &format!("{}   ({})", g.spelled.join(" "), g.degrees.join(" ")), pal().ink2);
+            card_text(ui, w, &source, pal().ink);
+            dim_line(ui, if s.rule.is_some() { &s.how } else { &family }, &full);
+        };
+        let notes = grip_pitches(&g.grip);
+        let tl: Vec<(i32, Color32)> = step_tint(&notes).iter().map(|(m, col)| (m.rem_euclid(12), *col)).collect();
+        let tint = |pc: i32| tl.iter().find(|t| t.0 == pc).map(|t| t.1);
+        // (the staff spelled the way the root is: sharps on F#)
+        let keep = self.chord_sp.sharps;
+        self.chord_sp.sharps = g.spelled.iter().any(|n| n.contains('#')) && !g.spelled.iter().any(|n| n.len() > 1 && n.ends_with('b'));
+        let more = crate::clusters::CardMore { text: Some(&extra), star: None, walk: true };
+        let act = self.voicing_card_with(ui, acts, &g.grip, root, &g.name, &tint, false, false, more);
+        self.chord_sp.sharps = keep;
+        matches!(act, crate::clusters::CardAct::Walk)
     }
 
     /// MAP: which families each string set has (Book I and the augmented scale as a grid, a cell's number its voicings),

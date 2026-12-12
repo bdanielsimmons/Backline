@@ -1416,17 +1416,21 @@ impl Family {
             }
         }
         // his rules first, then the moves, then the rest
-        let rank = |k: &str| match k {
-            "Core rule" | "The chain" => 0,
-            "Diminished to altered" | "Altered to diminished" | "Diminished to dominant" => 1,
-            "Voice exchange" | "Next inversion" => 2,
-            "Tritone" | "Rule of the fifth" | "Rule of the fourth" | "String transference" | "Octave transference" => 3,
-            "Same notes" | "Add a bass" | "Add a top note" => 4,
-            "Planing" => 5,
-            _ => 6,
-        };
-        out.sort_by_key(|r| rank(r.kind));
+        out.sort_by_key(|r| rule_rank(r.kind));
         out
+    }
+}
+
+/// Where a kind of rule comes in RULES: his rules first, then the moves, then the rest.
+fn rule_rank(kind: &str) -> u8 {
+    match kind {
+        "Core rule" | "The chain" => 0,
+        "Diminished to altered" | "Altered to diminished" | "Diminished to dominant" => 1,
+        "Voice exchange" | "Next inversion" => 2,
+        "Tritone" | "Rule of the fifth" | "Rule of the fourth" | "String transference" | "Octave transference" => 3,
+        "Same notes" | "Add a bass" | "Add a top note" => 4,
+        "Planing" => 5,
+        _ => 6,
     }
 }
 
@@ -2315,6 +2319,220 @@ impl Set {
     }
 }
 
+/// A chord type TYPES looks for: its name, and over its root (in half steps) the tones it must have, at least one of
+/// `any` (when there are some), and the others it may have. The root may always be there; nothing else may.
+pub struct ChordType {
+    pub name: &'static str,
+    need: &'static [i32],
+    any: &'static [i32],
+    may: &'static [i32],
+}
+
+/// The types TYPES offers, in its menu's order.
+pub const CHORD_TYPES: [ChordType; 15] = [
+    ChordType { name: "maj7", need: &[4, 11], any: &[], may: &[2, 7, 9] },
+    ChordType { name: "maj7#11", need: &[4, 6, 11], any: &[], may: &[2, 7, 9] },
+    ChordType { name: "maj7#5", need: &[4, 8, 11], any: &[], may: &[2, 6] },
+    ChordType { name: "6", need: &[4, 9], any: &[], may: &[2, 7] },
+    ChordType { name: "m7", need: &[3, 10], any: &[], may: &[2, 5, 7, 9] },
+    ChordType { name: "m7b5", need: &[3, 6, 10], any: &[], may: &[2, 5, 8] },
+    ChordType { name: "m(maj7)", need: &[3, 11], any: &[], may: &[2, 5, 7, 9] },
+    ChordType { name: "m6", need: &[3, 9], any: &[], may: &[2, 5, 7] },
+    ChordType { name: "dim7", need: &[3, 6, 9], any: &[], may: &[2, 5, 8, 11] },
+    ChordType { name: "7", need: &[4, 10], any: &[], may: &[2, 7, 9] },
+    ChordType { name: "7sus4", need: &[5, 10], any: &[], may: &[2, 7, 9] },
+    ChordType { name: "7#11", need: &[4, 6, 10], any: &[], may: &[2, 7, 9] },
+    ChordType { name: "7b9", need: &[1, 4, 10], any: &[], may: &[3, 6, 7, 9] },
+    ChordType { name: "7alt", need: &[4, 10], any: &[1, 3, 8], may: &[6] },
+    ChordType { name: "7#5", need: &[4, 8, 10], any: &[], may: &[2, 6] },
+];
+
+impl ChordType {
+    /// Whether notes over a root (half steps up from it, each once) play this type.
+    pub fn fits(&self, rel: &[i32]) -> bool {
+        self.need.iter().all(|t| rel.contains(t))
+            && (self.any.is_empty() || self.any.iter().any(|t| rel.contains(t)))
+            && rel.iter().all(|t| *t == 0 || self.need.contains(t) || self.any.contains(t) || self.may.contains(t))
+    }
+
+    /// A tone's degree in this type: a minor type's 3rd is its b3, a m7b5's (or dim7's) flat 5th its b5, a sus
+    /// chord's 4th its 4, a dim7's 4th note its 6.
+    pub fn degree(&self, iv: i32) -> &'static str {
+        let minor = self.need.contains(&3);
+        let has7 = self.need.contains(&10) || self.need.contains(&11);
+        match iv.rem_euclid(12) {
+            0 => "R",
+            1 => "b9",
+            2 => "9",
+            3 if minor => "b3",
+            3 => "#9",
+            4 => "3",
+            5 if self.need.contains(&5) => "4",
+            5 => "11",
+            6 if minor => "b5",
+            6 => "#11",
+            7 => "5",
+            8 if self.need.contains(&8) => "#5",
+            8 => "b13",
+            9 if has7 => "13",
+            9 => "6",
+            10 => "b7",
+            _ => "7",
+        }
+    }
+}
+
+/// The letter a degree is spelled on, counted from the root's (1 the root, 3 the 3rd...).
+fn degree_letter(d: &str) -> usize {
+    match d {
+        "R" => 1,
+        "b9" | "9" | "#9" => 2,
+        "b3" | "3" => 3,
+        "4" | "11" | "#11" => 4,
+        "b5" | "5" | "#5" => 5,
+        "6" | "b13" | "13" => 6,
+        _ => 7,
+    }
+}
+
+/// A grip on a string set for TYPES: each voice over the chord's root, low to high (one to a string), the types it
+/// plays, and where it comes from.
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    pub rel: Vec<i32>,
+    /// its CHORD_TYPES
+    pub types: Vec<usize>,
+    /// the family and the voicing of it (group, voicing) it comes from, named the way the book names it
+    pub fam: usize,
+    pub at: (usize, usize),
+    pub from: String,
+    /// the rule that makes it from that voicing: its kind and the notes it makes (to find it again among WALK's
+    /// rules), and the change in words
+    pub rule: Option<(&'static str, Vec<i32>)>,
+    pub how: String,
+    /// heard over another root than the one the book names it on (his "any grip in any function"): the note of it
+    /// that's the root now, as spelled there
+    pub reread: bool,
+    pub heard_on: String,
+    /// how good a source: the book as written first, then the same grip over another root, then a rule
+    pub rank: u8,
+}
+
+/// A shape as a chord of one type on a root: the grip, its name, the notes spelled from the root and their degrees.
+#[derive(Clone, Debug)]
+pub struct TypeGrip {
+    pub grip: [Option<u8>; 6],
+    pub name: String,
+    pub spelled: Vec<String>,
+    pub degrees: Vec<String>,
+}
+
+impl Shape {
+    pub fn rooted(&self) -> bool {
+        self.rel.contains(&0)
+    }
+
+    /// This shape as type `t` on `root` (spelled `root_name`, "F#"): None when it isn't that type, or doesn't fit
+    /// the strings.
+    pub fn on(&self, t: usize, root: i32, root_name: &str, strings: &[usize]) -> Option<TypeGrip> {
+        let ty = CHORD_TYPES.get(t)?;
+        if !self.types.contains(&t) {
+            return None;
+        }
+        let pcs: Vec<i32> = self.rel.iter().map(|x| (x + root).rem_euclid(12)).collect();
+        // (a shape you can move: no open strings, when there's one low enough on the neck)
+        let closed = |g: &[Option<u8>; 6]| g.iter().flatten().all(|f| *f > 0);
+        let grip = [5u8, 6]
+            .iter()
+            .find_map(|r| theory::grips_on(&pcs, strings, true, *r).into_iter().find(|g| closed(g)))
+            .or_else(|| Voicing { pcs: pcs.clone(), ..Default::default() }.grip(strings))?;
+        let degrees: Vec<String> = self.rel.iter().map(|x| ty.degree(*x).to_string()).collect();
+        let sharps = root_name.contains('#');
+        let spelled = pcs.iter().zip(&degrees).map(|(p, d)| spell_as(root_name, degree_letter(d), *p, sharps)).collect();
+        let name = format!("{root_name}{}{}", ty.name, if self.rooted() { "" } else { " (no root)" });
+        Some(TypeGrip { grip, name, spelled, degrees })
+    }
+}
+
+impl Set {
+    /// Every grip on these strings TYPES can show: each voicing of every family here (Book II and the lessons too)
+    /// and each chord a rule makes from it on the same strings, heard over the root the book names it on and over each
+    /// note it plays (a grip in another function). A shape (the same degrees, voice by voice) is kept once, from its
+    /// best source.
+    pub fn shapes(&self) -> Vec<Shape> {
+        let mut out: Vec<Shape> = Vec::new();
+        let mut seen: std::collections::HashMap<Vec<i32>, usize> = std::collections::HashMap::new();
+        let mut add = |pcs: &[i32], spelled: &[String], home: Option<i32>, s: &Shape, base: u8| {
+            let mut roots: Vec<i32> = pcs.to_vec();
+            roots.sort();
+            roots.dedup();
+            if let Some(h) = home.filter(|h| !roots.contains(h)) {
+                roots.push(h);
+            }
+            for r in roots {
+                let rel: Vec<i32> = pcs.iter().map(|p| (p - r).rem_euclid(12)).collect();
+                // (a grip without its root only over the root the book names it on)
+                if !rel.contains(&0) && Some(r) != home {
+                    continue;
+                }
+                let mut tones = rel.clone();
+                tones.sort();
+                tones.dedup();
+                let types: Vec<usize> = (0..CHORD_TYPES.len()).filter(|&t| CHORD_TYPES[t].fits(&tones)).collect();
+                if types.is_empty() {
+                    continue;
+                }
+                let reread = Some(r) != home;
+                let rank = base + if reread { 10 } else { 0 };
+                let found = seen.get(&rel).copied();
+                if found.is_some_and(|k| out[k].rank <= rank) {
+                    continue;
+                }
+                let heard_on = if reread { pcs.iter().position(|p| *p == r).and_then(|k| spelled.get(k)).cloned().unwrap_or_default() } else { String::new() };
+                let new = Shape { rel: rel.clone(), types, reread, heard_on, rank, ..s.clone() };
+                match found {
+                    Some(k) => out[k] = new,
+                    None => {
+                        seen.insert(rel, out.len());
+                        out.push(new);
+                    }
+                }
+            }
+        };
+        for (fi, fam) in self.families.iter().enumerate() {
+            let walk = fam.walk(&self.strings, Order::Lesson);
+            let mut done: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+            for (i, st) in walk.steps.iter().enumerate() {
+                // (a station the lesson plays twice: once)
+                if !done.insert(st.at) {
+                    continue;
+                }
+                let v = fam.voicing(st.at);
+                if v.pcs.len() != self.strings.len() || st.grip.is_none() {
+                    continue;
+                }
+                let home = match v.written_root() {
+                    Some((r, _)) => Some(r),
+                    None if fam.own_roots => v.own_chord().map(|s| s.root),
+                    None => Some(fam.root),
+                };
+                let src = Shape { fam: fi, at: st.at, from: v.symbol(fam).replace("mMaj7", "m(maj7)"), ..Default::default() };
+                add(&v.pcs, &v.spelled, home, &src, 0);
+                for r in fam.rules(&walk, i, &self.strings) {
+                    if r.strings != self.strings || r.grip.is_none() || r.kind == "Same notes" {
+                        continue;
+                    }
+                    // (the rules that keep the root: a moved shape or a planed one is a chord on another root)
+                    let keeps = !matches!(r.kind, "Rule of the fifth" | "Rule of the fourth" | "Planing");
+                    let s = Shape { rule: Some((r.kind, r.pcs.clone())), how: r.how.clone(), ..src.clone() };
+                    add(&r.pcs, &r.spelled, if keeps { home } else { None }, &s, 20 + rule_rank(r.kind));
+                }
+            }
+        }
+        out
+    }
+}
+
 /// The book from Backline's folder: None when there's no file (THE CHORD BOOK is then not shown).
 pub fn load() -> Option<(Book, Vec<(usize, String)>)> {
     let text = std::fs::read_to_string(path()).ok()?;
@@ -2456,6 +2674,78 @@ mod tests {
         // every new bass names a chord on itself (or is the family's root) and fits five strings
         for b in r.iter().filter(|x| x.kind == "Add a bass") {
             assert!(b.strings.len() == 5 && b.grip.is_some(), "{b:?}");
+        }
+    }
+
+    #[test]
+    fn chord_types_come_from_the_book_and_a_rule_away() {
+        // Cm7 (C G Bb Eb) on the top four strings
+        let text = "@set 1 2 3 4 | D G B E\n@family Minor 7th | C D Eb F G A Bb\n@group Stations\nC G Bb Eb | Root.\n";
+        let (b, errs) = parse(text);
+        assert!(errs.is_empty(), "{errs:?}");
+        let set = &b.sets[0];
+        let shapes = set.shapes();
+        let t = |name: &str| CHORD_TYPES.iter().position(|c| c.name == name).unwrap();
+        // as written: a m7
+        let m7 = shapes.iter().find(|s| s.rel == vec![0, 7, 10, 3]).expect("the voicing itself");
+        assert!(m7.types.contains(&t("m7")) && m7.rule.is_none() && !m7.reread && m7.from == "Cm7", "{m7:?}");
+        // the same grip over its 3rd: Eb6
+        let six = shapes.iter().find(|s| s.rel == vec![9, 4, 7, 0]).expect("over Eb");
+        assert!(six.types.contains(&t("6")) && six.reread && six.heard_on == "Eb" && six.rule.is_none(), "{six:?}");
+        // a rule away: the 5th down, a m7b5
+        let hd = shapes.iter().find(|s| s.rel == vec![0, 6, 10, 3]).expect("lower the 5th");
+        let (kind, pcs) = hd.rule.clone().unwrap();
+        assert!(hd.types.contains(&t("m7b5")) && kind == "Core rule" && hd.how.contains("lower the 5th") && pcs == vec![0, 6, 10, 3], "{hd:?}");
+        // moved to F# for Inner Urge: F# C E A, spelled and counted from F#
+        let g = hd.on(t("m7b5"), 6, "F#", &set.strings).expect("fits");
+        assert_eq!(g.name, "F#m7b5");
+        assert_eq!(g.spelled, vec!["F#", "C", "E", "A"]);
+        assert_eq!(g.degrees, vec!["R", "b5", "b7", "b3"]);
+        assert_eq!(g.grip, [None, None, Some(4), Some(5), Some(5), Some(5)], "a shape you can move");
+        assert!(hd.on(t("maj7"), 6, "F#", &set.strings).is_none(), "not a maj7");
+        // a shape is kept once
+        let mut rels: Vec<&Vec<i32>> = shapes.iter().map(|s| &s.rel).collect();
+        let n = rels.len();
+        rels.sort();
+        rels.dedup();
+        assert_eq!(rels.len(), n);
+        // the types: a dim7 is a dim7, a 7#11 isn't altered, an altered one is
+        assert!(CHORD_TYPES[t("dim7")].fits(&[0, 3, 6, 9]));
+        assert!(!CHORD_TYPES[t("7alt")].fits(&[0, 4, 6, 10]) && CHORD_TYPES[t("7alt")].fits(&[0, 3, 4, 8, 10]));
+        assert!(!CHORD_TYPES[t("maj7")].fits(&[0, 4, 6, 11]) && CHORD_TYPES[t("maj7#11")].fits(&[2, 4, 6, 11]));
+    }
+
+    /// How many grips each type has on each string set of the real book, and how long finding them takes.
+    #[test]
+    #[ignore]
+    fn chord_types_in_my_book() {
+        let (b, _) = load().expect("no chord_book.txt");
+        for s in &b.sets {
+            let t0 = std::time::Instant::now();
+            let shapes = s.shapes();
+            let ms = t0.elapsed().as_millis();
+            let counts: Vec<String> =
+                CHORD_TYPES.iter().enumerate().map(|(t, c)| format!("{} {}", c.name, shapes.iter().filter(|x| x.types.contains(&t)).count())).collect();
+            println!("{} ({} ms, {} shapes): {}", s.name, ms, shapes.len(), counts.join(", "));
+            // BACKLINE_CB_TYPE=m7b5: that type's grips on F#, each with where it comes from
+            if let Some(t) = std::env::var("BACKLINE_CB_TYPE").ok().and_then(|n| CHORD_TYPES.iter().position(|c| c.name == n)) {
+                for x in shapes.iter().filter(|x| x.types.contains(&t)) {
+                    let g = x.on(t, 6, "F#", &s.strings);
+                    let how = match &x.rule {
+                        Some((k, _)) => format!("{k}: {}", x.how),
+                        None => "book".into(),
+                    };
+                    println!(
+                        "   {:28} {:24} from {} ({}){} [{}]",
+                        g.as_ref().map_or("-".into(), |g| format!("{} {}", g.name, g.spelled.join(" "))),
+                        g.as_ref().map_or(String::new(), |g| g.degrees.join(" ")),
+                        x.from,
+                        s.families[x.fam].name,
+                        if x.reread { format!(", over its {}", x.heard_on) } else { String::new() },
+                        how
+                    );
+                }
+            }
         }
     }
 

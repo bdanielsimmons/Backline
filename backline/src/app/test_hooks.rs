@@ -377,6 +377,14 @@ Second line: comp lighter here.", m.1.note);
                     app.cb_view = 3;
                     app.cb_cad_step = k;
                 }
+                // BACKLINE_CB_TYPE=<m7b5>: TYPES, on that type (BACKLINE_CB_ROOT=<0-11>: moved to that root)
+                if let Some(k) = std::env::var("BACKLINE_CB_TYPE").ok().and_then(|n| crate::chord_book::CHORD_TYPES.iter().position(|c| c.name == n)) {
+                    app.cb_view = 5;
+                    app.cb_type = k;
+                }
+                if let Some(r) = std::env::var("BACKLINE_CB_ROOT").ok().and_then(|v| v.parse::<i32>().ok()) {
+                    app.cb_type_root = r.rem_euclid(12);
+                }
                 // BACKLINE_CB_HOW=<k>: HOW IT WORKS, at step k of his chain
                 if let Some(k) = std::env::var("BACKLINE_CB_HOW").ok().and_then(|v| v.parse().ok()) {
                     app.cb_view = 2;
