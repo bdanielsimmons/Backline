@@ -29,8 +29,13 @@ export CARGO_TARGET_DIR="$S/phoneapk"
 BUILD=0; ARM=0
 for a in "$@"; do [ "$a" = build ] && BUILD=1; [ "$a" = arm ] && ARM=1; done
 if [ $ARM = 1 ]; then TARGET=aarch64-linux-android; ABI=arm64-v8a; OUT="$S/backline-phone.apk"; else TARGET=x86_64-linux-android; ABI=x86_64; OUT="$S/phone_local.apk"; fi
-P=/c/Users/bdani/Documents/Backline/phone
-cd $P
+P="$(cd "$(dirname "$0")" && pwd)"
+cd "$P"
+# this build's version (minutes since 1970, always more than the last one's: Android installs only a newer version over
+# an older one) and its day: the app compares it with the site's newest (src/updates.rs), the site reads it from
+# assets/version.txt (.github/publish_site.py)
+export PHONE_VERSION="${PHONE_VERSION:-$(( $(date +%s) / 60 ))}"
+export PHONE_DATE="$(date +'%b %e, %Y' | tr -s ' ')"
 [ -f "android_libs/lib/$ABI/libpython.zip.so" ] || bash fetch_libs.sh >/dev/null || { echo "couldn't fetch yt-dlp's parts"; exit 1; }
 nice cargo apk build --lib --release --target $TARGET > "$S/phone_apk.log" 2>&1
 grep -E "^error" -A8 "$S/phone_apk.log" | head -30
@@ -46,16 +51,18 @@ JC="$S/phone_java"; rm -rf "$JC"; mkdir -p "$JC/classes" "$JC/dex"
 powershell.exe -NoProfile -Command "\$env:JAVA_HOME='$JBR'; & '$BT/d8.bat' --release --min-api 26 --lib '$AJAR' --output '$JC/dex' '$JC/classes.jar'" 2>&1 | grep -v "^$"
 [ -f "$JC/dex/classes.dex" ] || { echo "no classes.dex"; exit 1; }
 # cargo-apk's manifest with the Java side on and the playback and saving services in, packaged with the app's pictures
-sed -e 's/android:hasCode="false"/android:hasCode="true"/'     -e 's#</application>#<service android:name="com.v9studio.backline.practice.Playback" android:exported="false" android:foregroundServiceType="mediaPlayback"/><service android:name="com.v9studio.backline.practice.Saving" android:exported="false" android:foregroundServiceType="dataSync"/></application>#'     "$APK_DIR/AndroidManifest.xml" > "$JC/AndroidManifest.xml"
+sed -e 's/android:hasCode="false"/android:hasCode="true"/'     -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$PHONE_VERSION\"/"     -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"$(date +%Y.%m.%d)\"/"     -e 's#</application>#<provider android:name="com.v9studio.backline.practice.UpdateFile" android:authorities="com.v9studio.backline.practice.update" android:exported="false" android:grantUriPermissions="true"/><service android:name="com.v9studio.backline.practice.Playback" android:exported="false" android:foregroundServiceType="mediaPlayback"/><service android:name="com.v9studio.backline.practice.Saving" android:exported="false" android:foregroundServiceType="dataSync"/></application>#'     "$APK_DIR/AndroidManifest.xml" > "$JC/AndroidManifest.xml"
 rm -f "$S/phone_unsigned.apk"
 "$BT/aapt.exe" package -f -M "$JC/AndroidManifest.xml" -S "$(cygpath -m "$P/res")" -I "$AJAR" -F "$S/phone_unsigned.apk" || { echo "couldn't package the app"; exit 1; }
 (cd "$APK_DIR" && "$BT/aapt.exe" add "$S/phone_unsigned.apk" lib/$ABI/libbackline_phone.so >/dev/null) || { echo "couldn't add the app's library"; exit 1; }
 (cd "$JC/dex" && "$BT/aapt.exe" add "$S/phone_unsigned.apk" classes.dex >/dev/null) || { echo "couldn't add the Java side"; exit 1; }
+mkdir -p "$JC/assets" && echo "$PHONE_VERSION" > "$JC/assets/version.txt"
+(cd "$JC" && "$BT/aapt.exe" add "$S/phone_unsigned.apk" assets/version.txt >/dev/null) || { echo "couldn't add the version"; exit 1; }
 # Python, QuickJS and yt-dlp in beside the app's own library
 (cd "$P/android_libs" && "$BT/aapt.exe" add "$S/phone_unsigned.apk" lib/$ABI/libpython.so lib/$ABI/libpython.zip.so lib/$ABI/libqjs.so lib/$ABI/libytdlp.so >/dev/null) || { echo "couldn't add yt-dlp's parts"; exit 1; }
 "$BT/zipalign.exe" -f -p 4 "$S/phone_unsigned.apk" "$S/phone_aligned.apk"
 powershell.exe -NoProfile -Command "\$env:JAVA_HOME='$JBR'; & '$BT/apksigner.bat' sign --ks '$KS' --ks-pass pass:$KP --key-pass pass:$KP --out '$OUT' '$S/phone_aligned.apk'" 2>&1 | grep -v "^WARNING" | grep -v "^$"
-ls -la "$OUT" | awk '{print "built: " $NF " (" int($5/1048576) " MB)"}'
+ls -la "$OUT" | awk -v v="$PHONE_VERSION" '{print "built: " $NF " (" int($5/1048576) " MB, version " v ")"}'
 [ $BUILD = 1 -o $ARM = 1 ] && exit 0
 A="$SDK/platform-tools/adb.exe"
 "$A" install -r "$OUT" 2>&1 | tail -1

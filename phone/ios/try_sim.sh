@@ -44,6 +44,9 @@ shot 4-settings 6 SIMCTL_CHILD_PHONE_VIEW=settings
 shot 5-search 14 SIMCTL_CHILD_PHONE_VIEW=songs "SIMCTL_CHILD_PHONE_QUERY=juju wayne shorter"
 shot 6-youtube 45 SIMCTL_CHILD_PHONE_VIEW=practice SIMCTL_CHILD_PHONE_SONG=soJvqZHSHxk SIMCTL_CHILD_PHONE_PLAY=1
 shot 7-metronome 8 SIMCTL_CHILD_PHONE_METRO=on
+# (a new version offered along the top, then UPDATE pressed: no SideStore in the simulator, so the site opens in Safari)
+shot 9-update 6 SIMCTL_CHILD_PHONE_VIEW=songs SIMCTL_CHILD_PHONE_UPDATE=99999
+shot 10-update-go 12 SIMCTL_CHILD_PHONE_VIEW=songs SIMCTL_CHILD_PHONE_UPDATE=99999,go
 # (YouTube's challenge script made here from the yt-dlp the app carries and YouTube's current player, then timed in
 # the app: GitHub's machines get YouTube's "not a bot" page, so a real download can't be tried from here)
 python3 "$PWD/ios/jstest.py" "$OWN/jstest.js" "$APP/python/yt-dlp.zip" || echo "(no challenge script)"

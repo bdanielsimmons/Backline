@@ -105,6 +105,9 @@ impl App {
             }
 
             ui.add_space(8.0);
+            self.update_settings(ui);
+
+            ui.add_space(8.0);
             section_header(ui, "SCREEN");
             let names: Vec<&str> = skin::STUDIO_SCREENS.iter().map(|s| s.0).collect();
             if let Some(i) = segments(ui, &names, self.screen as usize) {

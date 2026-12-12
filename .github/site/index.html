@@ -150,6 +150,8 @@ const mb = (n) => Math.round(n / 1048576) + ' MB';
 // (latest/: the address that always gives the newest build, so a copied link never goes out of date)
 const file = (name) => F[name] ? { href: 'latest/' + name, size: mb(F[name].size) } : null;
 const exe = file('backline-practice.exe');
+// (SideStore's link that adds the site's source for the iPhone app: sidestore.json beside this page)
+const SIDESTORE = 'sidestore://source?url=' + encodeURIComponent(new URL('sidestore.json', location.href).href);
 const DEV = [
   { os: 'Windows', f: file('backline-setup.msi'), what: 'Installer', steps: (f) => `<ol>
     <li>Open the file you downloaded (${f.size}). If your browser asks, choose <b>Keep</b>.</li>
@@ -163,7 +165,8 @@ const DEV = [
   { os: 'Android', f: file('backline-phone.apk'), what: 'Phone app', steps: (f) => `<ol>
     <li>Open the file you downloaded (${f.size}). If your phone asks, let your browser install apps: tap <b>Settings</b>, turn on <b>Allow from this source</b>, then go back.</li>
     <li>Tap <b>Install</b>. If Play Protect warns you, tap <b>More details</b>, then <b>Install anyway</b>.</li>
-    <li>To update, download it again and install it over the old one. Your songs, loops and notes stay.</li></ol>` },
+    <li>New versions: the app tells you. Tap <b>UPDATE</b>, then <b>Update</b> when Android asks. Your songs, loops and notes stay.</li></ol>
+    <p class="small">Got the app before December 12, 2026? Download it once more and install it over the old one; after that it tells you.</p>` },
   { os: 'iPhone', f: file('backline-iphone.ipa'), what: 'Phone app', steps: (f) => `
     <p class="small"><b>Once, with a computer (about 15 minutes, on Wi-Fi).</b> Apple lets apps from outside the App Store onto an iPhone only through a sideloading app. SideStore is free and uses your own Apple ID.</p>
     <ol>
@@ -176,7 +179,9 @@ const DEV = [
     <ol>
     <li>Download Backline (${f.size}). It goes to <b>Files &gt; Downloads</b>.</li>
     <li>In SideStore, open <b>My Apps</b>, tap <b>+</b> and choose the file.</li>
-    <li>Apps put on this way last 7 days. With LocalDevVPN on, SideStore renews them, or open it and tap <b>7 DAYS</b>. To update, install the new file the same way. Your songs, loops and notes stay.</li></ol>
+    <li>Apps put on this way last 7 days. With LocalDevVPN on, SideStore renews them, or open it and tap <b>7 DAYS</b>.</li>
+    <li>New versions: the app tells you. Tap <b>UPDATE</b> and SideStore installs it. Your songs, loops and notes stay.</li></ol>
+    <p class="small">SideStore can list new versions too: on the iPhone, tap <a href="${esc(SIDESTORE)}">Add Backline to SideStore</a>.</p>
     <p class="small">Your own music goes in the Files app, in <b>On My iPhone &gt; Backline</b>. A free Apple ID holds SideStore and two more apps.</p>` },
 ];
 const me = BL.device();
@@ -200,7 +205,7 @@ function how() {
   $('keys').querySelectorAll('.key').forEach((k) => k.setAttribute('aria-pressed', String(k.dataset.os === shown)));
   const get = d && d.f ? `<a class="dl" href="${esc(d.f.href)}">DOWNLOAD FOR ${d.os.toUpperCase()} <span class="sz">${d.f.size}</span></a>` : '';
   $('how').innerHTML = `<div class="how-h"><span class="lbl">HOW TO INSTALL ON ${(d ? d.os : '').toUpperCase()}</span></div>` + get + (d && d.f ? d.steps(d.f) : '<p class="small">Coming soon.</p>');
-  $('getnote').textContent = shown === 'Android' || shown === 'iPhone' ? 'DOWNLOAD IT AGAIN TO UPDATE' : 'THE COMPUTER APP UPDATES ITSELF';
+  $('getnote').textContent = shown === 'Android' || shown === 'iPhone' ? 'THE APP TELLS YOU WHEN THERE\'S A NEW VERSION' : 'THE COMPUTER APP UPDATES ITSELF';
 }
 how();
 

@@ -15,9 +15,12 @@ import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 
 /**
  * Backline as one of the phone's players, for the Rust app (phone/src/bridge.rs): audio focus (other players pause
@@ -285,5 +288,47 @@ public class Bridge {
 
     static PendingIntent act(Context c, String a, int n) {
         return PendingIntent.getService(c, n, new Intent(c, Playback.class).setAction(a), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Whether Backline may install apps (Android asks you once, in its settings: Allow from this source). */
+    public static boolean allowed(Context c) {
+        try {
+            return Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** The new version (the app's files/update.apk, served by UpdateFile) to Android's installer, which asks to update
+     *  the app (same key: it installs over this one, everything kept). Android first wants your OK for Backline to
+     *  install apps: without it, its settings screen for that opens instead. Returns 2 the installer opened, 1 the
+     *  settings screen opened (try again once you're back), 0 neither could. */
+    public static int install(final Context ctx) {
+        try {
+            final Context c = ctx;
+            final boolean allowed = allowed(c);
+            final Intent i;
+            if (allowed) {
+                i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(Uri.parse("content://" + c.getPackageName() + ".update/" + UpdateFile.NAME), UpdateFile.TYPE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } else {
+                i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()));
+            }
+            if (!(c instanceof android.app.Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            main.post(new Runnable() {
+                public void run() {
+                    try {
+                        c.startActivity(i);
+                    } catch (Throwable t) {
+                        android.util.Log.w("Backline", "install: " + t);
+                    }
+                }
+            });
+            return allowed ? 2 : 1;
+        } catch (Throwable t) {
+            android.util.Log.w("Backline", "install: " + t);
+            return 0;
+        }
     }
 }

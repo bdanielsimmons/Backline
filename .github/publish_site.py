@@ -8,8 +8,10 @@ Pages swaps the whole site in on each deploy, so the folder holds everything the
                site's (the phone app, built on the PC only when it changes) keeps its build number and place.
   latest/<file>  the same newest build of each file, always at this one address: a link to share that never goes
                out of date (the app goes by builds/<n>/, which a cache can't mix up with an older build).
-  latest.json  the newest build of each file, with its path, SHA-256 and size. The app reads this to update, and
-               checks the download against the SHA-256.
+  latest.json  the newest build of each file, with its path, SHA-256 and size (and the phone apps' own version, read
+               from inside them, and the day they came). The app reads this to update, and checks the download against
+               the SHA-256; the phone apps compare the version with their own to offer an update.
+  sidestore.json  the iPhone app as a SideStore source (AltStore's format): added in SideStore, it shows new versions.
   notes.json   the latest 30 releases' notes, newest first (the app's WHAT'S NEW).
   index.html   the download page (.github/site: the classic mini player, songs to try, a key per device with its
                install steps, the practice panel, the screens), with its script, pictures and songs beside it.
@@ -25,13 +27,17 @@ import html
 import io
 import json
 import os
+import plistlib
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.request
 import zipfile
 
 FILES = ["backline-practice.exe", "backline-setup.msi", "backline-practice-mac.tar.gz", "backline-phone.apk", "backline-iphone.ipa"]
+# (the phone apps' bundle id, the same on both)
+PHONE_ID = "com.v9studio.backline.practice"
 
 # The stem tool's runtime: ONNX Runtime 1.22 (the version the app's `ort` crate wants), one library per system, by
 # the names Microsoft's NuGet package gives them (runtimes/<system>/native/<library>). Microsoft's GitHub releases,
@@ -65,6 +71,68 @@ def sha256(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def version_of(name, src):
+    """A phone app's own version, from inside the file (`src`: its path or its bytes): the Android app's
+    assets/version.txt (phone/build_apk.sh writes it), the iPhone app's CFBundleVersion. None for the computer files,
+    or a phone file built before they had one."""
+    if not name.endswith((".apk", ".ipa")):
+        return None
+    try:
+        with zipfile.ZipFile(src if isinstance(src, str) else io.BytesIO(src)) as z:
+            if name.endswith(".apk"):
+                return int(z.read("assets/version.txt").decode().strip())
+            for n in z.namelist():
+                if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n):
+                    return int(plistlib.loads(z.read(n))["CFBundleVersion"])
+    except (KeyError, ValueError, zipfile.BadZipFile, plistlib.InvalidFileException):
+        pass
+    return None
+
+
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def sidestore(latest, site, out):
+    """sidestore.json: the iPhone app as a SideStore source (AltStore's format, which SideStore reads), so SideStore
+    shows a new version once it's on the site. Its icon beside it (phone/ios/AppIcon.png)."""
+    e = latest["files"].get("backline-iphone.ipa")
+    if not e or not e.get("version"):
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    shutil.copy(os.path.join(here, "..", "phone", "ios", "AppIcon.png"), os.path.join(out, "phone-icon.png"))
+    v = e["version"]
+    url = f"{site}/{e['path']}"
+    what = "Practice with any song: loop the hard part, slow it down, change its pitch, count yourself in, record yourself."
+    ver = {"version": f"9.0.{v}", "buildVersion": str(v), "date": e.get("date") or now_iso(),
+           "localizedDescription": "A new version of Backline.", "downloadURL": url, "size": e["size"], "minOSVersion": "15.0"}
+    src = {
+        "name": "Backline",
+        "identifier": f"{PHONE_ID}.source",
+        "sourceURL": f"{site}/sidestore.json",
+        "website": f"{site}/",
+        "apps": [{
+            "name": "Backline",
+            "bundleIdentifier": PHONE_ID,
+            "developerName": "Backline",
+            "subtitle": "Practice with any song",
+            "localizedDescription": what,
+            "iconURL": f"{site}/phone-icon.png",
+            "tintColor": "C8B88A",
+            # (the newest version at the top level too, for older SideStore and AltStore)
+            "version": ver["version"],
+            "versionDate": ver["date"],
+            "versionDescription": ver["localizedDescription"],
+            "downloadURL": url,
+            "size": e["size"],
+            "versions": [ver],
+        }],
+        "news": [],
+    }
+    write(out, "sidestore.json", json.dumps(src, indent=1))
+    print(f"sidestore.json: version {ver['version']}")
 
 
 def mb(n):
@@ -184,13 +252,16 @@ def main():
         sha = sha256(path)
         prev = old.get("files", {}).get(name)
         if prev and prev.get("sha256") == sha:
-            # (the same file as the site's: it keeps its build and place)
-            key, build = prev["path"], prev["build"]
+            # (the same file as the site's: it keeps its build, place and day)
+            key, build, day = prev["path"], prev["build"], prev.get("date")
         else:
-            key, build = f"builds/{n}/{name}", n
+            key, build, day = f"builds/{n}/{name}", n, None
         os.makedirs(os.path.join(out, os.path.dirname(key)), exist_ok=True)
         shutil.copyfile(path, os.path.join(out, key))
-        latest["files"][name] = {"build": build, "path": key, "sha256": sha, "size": os.path.getsize(path)}
+        latest["files"][name] = {"build": build, "path": key, "sha256": sha, "size": os.path.getsize(path), "date": day or now_iso()}
+        v = version_of(name, path)
+        if v:
+            latest["files"][name]["version"] = v
         print(f"{name}: {key}")
 
     # the files not built this time stay, fetched from the live site and checked
@@ -208,6 +279,10 @@ def main():
             sys.exit(f"{name} on the site doesn't match its SHA-256")
         with open(dest, "wb") as f:
             f.write(data)
+        e = dict(e)
+        e.setdefault("date", now_iso())
+        if "version" not in e and version_of(name, data):
+            e["version"] = version_of(name, data)
         latest["files"][name] = e
         print(f"{name}: kept build {e['build']}")
 
@@ -231,6 +306,7 @@ def main():
     retro(site, out, tools)
     write(out, "notes.json", json.dumps(notes, indent=1))
     write(out, "latest.json", json.dumps(latest, indent=1))
+    sidestore(latest, site, out)
     write(out, "index.html", page(latest, out))
     write(out, "robots.txt", "User-agent: *\nDisallow: /\n")
     print(f"site for build {n} made in {out}, for {site}/")

@@ -14,6 +14,8 @@ rodio = { version = "0.19", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# (a new version of the app checked against its SHA-256 before it installs: the same library the secure connections use)
+ring = "0.17"
 dirs = "5"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "flac", "mp3", "alac", "pcm", "wav", "ogg", "vorbis"] }
 # the pixel font's helpers (system fallback fonts, glyph metrics)
@@ -105,6 +107,10 @@ name = "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.POST_NOTIFICATIONS"
+
+# (a new version of the app installed over this one: Android asks you once, Allow from this source)
+[[package.metadata.android.uses_permission]]
+name = "android.permission.REQUEST_INSTALL_PACKAGES"
 
 [package.metadata.android.application]
 label = "Backline"

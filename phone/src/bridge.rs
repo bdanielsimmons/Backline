@@ -287,6 +287,31 @@ pub(crate) fn session(now: Option<Now>) {
     let _ = now;
 }
 
+/// The new version downloaded (updates.rs) to Android's installer: 2 it opened, 1 Android's settings screen opened
+/// first (for your OK to let Backline install apps; try again once you're back), 0 neither could.
+#[cfg(target_os = "android")]
+pub(crate) fn install_update() -> i32 {
+    with_env(|env, app| {
+        let cls: &jni::objects::JClass = CLASS.get()?.as_obj().into();
+        // (from the screen itself, so the installer opens over it; the app's context when there's none)
+        let act = crate::ANDROID.get().map(|a| a.activity_as_ptr()).filter(|p| !p.is_null());
+        let act = act.map(|p| unsafe { jni::objects::JObject::from_raw(p.cast()) });
+        let ctx = act.as_ref().unwrap_or(app);
+        env.call_static_method(cls, "install", "(Landroid/content/Context;)I", &[ctx.into()]).ok()?.i().ok()
+    })
+    .unwrap_or(0)
+}
+
+/// Whether Android lets Backline install apps (you allowed it in Android's settings).
+#[cfg(target_os = "android")]
+pub(crate) fn install_allowed() -> bool {
+    with_env(|env, app| {
+        let cls: &jni::objects::JClass = CLASS.get()?.as_obj().into();
+        env.call_static_method(cls, "allowed", "(Landroid/content/Context;)Z", &[app.into()]).ok()?.z().ok()
+    })
+    .unwrap_or(false)
+}
+
 /// A download going (a song from YouTube, songs copied from the computer), kept for as long as it runs: while any is,
 /// the phone shows `what` in a notification and the app keeps going out of sight (Android cuts an app's network soon
 /// after it leaves the screen unless a service of it is in front: a save stopped partway when the phone went to

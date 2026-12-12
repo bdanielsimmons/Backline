@@ -59,6 +59,7 @@ mod saver;
 mod settings;
 mod songs;
 mod takes;
+mod updates;
 mod welcome;
 mod yt;
 mod ytdlp;
@@ -177,6 +178,10 @@ pub(crate) enum Msg {
     /// yt-dlp's version, and what its update said
     YtdlpVersion(Result<String, String>),
     YtdlpUpdated(Result<String, String>),
+    /// the site looked at for a new version of the app (whether you asked, in Settings), and the new version
+    /// downloaded and checked (Android: updates.rs)
+    UpdateLooked(Result<Option<updates::Offer>, String>, bool),
+    UpdateGot(Result<(), String>),
 }
 
 /// What the phone keeps between runs (settings.json).
@@ -405,6 +410,8 @@ pub(crate) struct App {
     pub pick: pickup::Pickup,
     /// the tabs you came through (Back goes back through them)
     pub tab_back: Vec<u8>,
+    /// a new version of the app: offered, downloading, installing (updates.rs)
+    pub upd: updates::Upd,
 }
 
 impl App {
@@ -546,6 +553,7 @@ impl App {
             shot_asked: false,
             pick: pickup::Pickup::load(),
             tab_back: Vec::new(),
+            upd: updates::Upd::load(),
             mt: metro::Metro { on: false, ..st.mt.clone() },
             mt_bpm: st.mt_bpm.clamp(20, 400),
             mt_add: 0.0,
@@ -578,6 +586,8 @@ impl App {
         } else if app.songs.is_empty() {
             app.view = 0;
         }
+        // (a newer version of the app looked for, once a day)
+        app.update_start();
         #[cfg(not(target_os = "android"))]
         app.pc_hooks();
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -1031,6 +1041,8 @@ impl App {
                     self.ytdlp_ver = Some(r);
                     self.ytdlp_busy = false;
                 }
+                Msg::UpdateLooked(r, asked) => self.update_looked(r, asked),
+                Msg::UpdateGot(r) => self.update_got(r),
                 Msg::YtdlpUpdated(r) => {
                     self.ytdlp_busy = false;
                     self.ytdlp_updating = false;
@@ -1430,6 +1442,8 @@ impl eframe::App for App {
             if self.pick.checked.is_some_and(|t| t.elapsed() > Duration::from_secs(30)) {
                 self.pick.checked = None;
             }
+            // (back from Android's settings with the OK to install the new version, or time to look for one)
+            self.update_back();
         }
         self.focused = focused;
         if self.clip_check > 0 {
@@ -1538,6 +1552,8 @@ impl App {
             self.mini_player(ui, mini.shrink2(Vec2::new(8.0, 8.0)));
             mini.max.y + 12.0
         };
+        // (a new version of the app offered, under the strip)
+        let top = top + self.update_banner(ui, Rect::from_min_max(Pos2::new(r.min.x, top), r.max));
         let low = Rect::from_min_max(Pos2::new(r.min.x, top), r.max);
         // (a note along the foot, when there is one)
         let low = if self.note.is_empty() {
@@ -1916,6 +1932,10 @@ impl App {
         }
         if env("PHONE_WELCOME").is_some() {
             self.welcomed = false;
+        }
+        // (a newer version offered: PHONE_UPDATE=<version>[,getting|allowing|installing|failed])
+        if let Some(v) = env("PHONE_UPDATE") {
+            self.update_hook(&v);
         }
         if let Some(v) = env("PHONE_VIEW") {
             self.view = match v.as_str() {

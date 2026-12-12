@@ -13,6 +13,10 @@ t=$1; shift; exec perl -e "alarm shift; exec @ARGV" "$t" "$@"
 ' > "$(brew --prefix)/bin/timeout" && chmod +x "$(brew --prefix)/bin/timeout"
 fi
 BUILD="${BACKLINE_BUILD:-0}"
+# (the app's own version, the same as its CFBundleVersion, and its day: it compares the version with the site's newest
+# to offer an update, src/updates.rs; 0, a build by hand, doesn't look)
+export PHONE_VERSION="$BUILD"
+export PHONE_DATE="$(date +'%b %e, %Y' | tr -s ' ')"
 if [ $SIM = 1 ]; then
   T=aarch64-apple-ios-sim; SDK=iphonesimulator; PLAT=iPhoneSimulator; APP="$OUT/Backline-sim.app"; CT=arm64-apple-ios15.0-simulator
 else

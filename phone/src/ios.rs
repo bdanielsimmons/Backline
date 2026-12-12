@@ -484,6 +484,32 @@ pub(crate) fn clipboard(asked: bool) -> Option<String> {
     }
 }
 
+/// A link opened by the phone: another app's (SideStore's `sidestore://`), or a web page (Safari). `check`: only when an
+/// app takes it (iOS answers that for the schemes Info.plist lists in LSApplicationQueriesSchemes). Returns whether it
+/// was sent.
+pub(crate) fn open_url(link: &str, check: bool) -> bool {
+    let Some(app) = ui_app() else { return false };
+    unsafe {
+        let s = NSString::from_str(link);
+        let url: Option<Retained<AnyObject>> = msg_send_id![class!(NSURL), URLWithString: &*s];
+        let Some(url) = url else { return false };
+        if check {
+            let ok: bool = msg_send![&app, canOpenURL: &*url];
+            if !ok {
+                return false;
+            }
+        }
+        let opts: Option<Retained<AnyObject>> = msg_send_id![class!(NSDictionary), dictionary];
+        let Some(opts) = opts else { return false };
+        let said = link.split(':').next().unwrap_or("").to_string();
+        let block = RcBlock::new(move |ok: Bool| {
+            crate::api::log(&format!("update: {} link {}", said, if ok.as_bool() { "opened" } else { "didn't open" }));
+        });
+        let _: () = msg_send![&app, openURL: &*url, options: &*opts, completionHandler: &*block];
+    }
+    true
+}
+
 /// Whether the app may use the mic.
 pub(crate) fn mic_allowed() -> bool {
     let Some(s) = audio_session() else { return false };
