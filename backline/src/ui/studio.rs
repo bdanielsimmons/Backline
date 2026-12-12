@@ -51,14 +51,16 @@ pub(crate) fn sc() -> f32 {
     font::ui_scale()
 }
 
-/// Studio's three faces, added to every font set (small: about 600 KB in all): pixel type (Silkscreen), dot type
-/// (Doto) and a typewriter face (IBM Plex Mono), each with the proportional fonts behind it for any letter it lacks;
-/// while Studio is worn, the typewriter face goes first for all the reading.
+/// Studio's faces, added to every font set: pixel type (Silkscreen), dot type (Doto) and a typewriter face
+/// (JetBrains Mono, its Medium for what you click), each with the proportional fonts behind it for any letter it
+/// lacks; while Studio is worn, the typewriter face goes first for all the reading, its Medium first for the controls
+/// ("ctl", `font::mfont`).
 pub(crate) fn add_fonts(fonts: &mut egui::FontDefinitions) {
-    let faces: [(&str, &'static [u8]); 5] = [
+    let faces: [(&str, &'static [u8]); 6] = [
         ("studio_px", include_bytes!("../../assets/Silkscreen-Regular.ttf")),
         ("studio_dot", include_bytes!("../../assets/Doto.ttf")),
-        ("studio_mono", include_bytes!("../../assets/IBMPlexMono-Regular.ttf")),
+        ("studio_mono", include_bytes!("../../assets/JetBrainsMono-Regular.ttf")),
+        ("studio_mono_md", include_bytes!("../../assets/JetBrainsMono-Medium.ttf")),
         // (Hardware's screens: Scanline and Terminal, `styles::screen_text`)
         ("hw_scan", include_bytes!("../../assets/Sixtyfour.ttf")),
         ("hw_term", include_bytes!("../../assets/VT323-Regular.ttf")),
@@ -75,6 +77,14 @@ pub(crate) fn add_fonts(fonts: &mut egui::FontDefinitions) {
         if on() {
             f.insert(0, "studio_mono".to_string());
         }
+    }
+    // (the controls' face: the look's Medium in front of the reading faces; a font set with none of its own, the
+    // reading faces alone)
+    let reading = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    let ctl = fonts.families.entry(egui::FontFamily::Name("ctl".into())).or_insert_with(|| reading.clone());
+    ctl.retain(|n| n != "studio_mono_md" && n != "studio_mono");
+    if on() {
+        ctl.insert(0, "studio_mono_md".to_string());
     }
 }
 

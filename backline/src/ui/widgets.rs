@@ -9,7 +9,7 @@ use crate::{tour, update, winamp_ui};
 use crate::{practice_tools, version, HEAD_H, ROW_H};
 use eframe::egui::{self, Align, Color32, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
 
-pub(crate) const BTN_H: f32 = 26.0;
+pub(crate) const BTN_H: f32 = 32.0;
 
 /// Button height (it scales with a panel that scales its contents).
 pub(crate) fn bh() -> f32 {
@@ -63,21 +63,28 @@ pub(crate) fn icon_btn_w(ui: &mut egui::Ui, icon: &[&str], on: bool, col: Color3
 pub(crate) fn ibtn(ui: &mut egui::Ui, icon: &[&str], text: &str, on: bool) -> egui::Response {
     let sc = font::ui_scale();
     let ip = 2.0 * sc;
-    let w = (10.0 + 8.0 + 10.0) * sc + icon[0].len() as f32 * ip + text_w(text, 2.0);
+    let px = ctl_px();
+    // (an icon alone: no room for words beside it)
+    let words = if text.is_empty() { 0.0 } else { 8.0 * sc + winamp_ui::as_title(|| text_w(text, px)) };
+    let w = (14.0 + 14.0) * sc + icon[0].len() as f32 * ip + words;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::click());
     let down = resp.is_pointer_button_down_on() || on;
-    if winamp_ui::chrome_on() {
-        quiet_h(ui.painter(), rect, down, resp.hovered());
+    let ink = if winamp_ui::chrome_on() {
+        key_face(ui.painter(), rect, on, resp.is_pointer_button_down_on(), resp.hovered());
+        if in_track() {
+            track_text(on, resp.hovered())
+        } else {
+            key_text(on)
+        }
     } else {
         raised_h(ui.painter(), rect, down, resp.hovered());
-    }
-    let dy = if down { 1.0 } else { 0.0 };
-    let o = Pos2::new((rect.min.x + 10.0 * sc).round(), (rect.center().y - icon.len() as f32 * ip / 2.0 + dy).round());
-    pixmap(ui.painter(), o, ip, icon, pal().ink);
+        pal().ink
+    };
+    let dy = if down && !winamp_ui::chrome_on() { 1.0 } else { 0.0 };
+    let o = Pos2::new((rect.min.x + 14.0 * sc).round(), (rect.center().y - icon.len() as f32 * ip / 2.0 + dy).round());
+    pixmap(ui.painter(), o, ip, icon, ink);
     let tx = o.x + icon[0].len() as f32 * ip + 8.0 * sc;
-    winamp_ui::as_title(|| {
-        ui_text(ui.painter(), Pos2::new(tx, rect.center().y + dy), Align::Min, text, 2.0, rect.max.x - tx - 4.0, pal().ink)
-    });
+    winamp_ui::as_title(|| ui_text(ui.painter(), Pos2::new(tx, rect.center().y + dy), Align::Min, text, px, rect.max.x - tx - 4.0, ink));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -231,6 +238,368 @@ pub(crate) fn key_face_on(p: &egui::Painter, r: Rect, down: bool, hover: bool, o
     grad_rect(p, k.shrink(0.5), rad, top, bot);
 }
 
+// --------------------------------------------------------------- keys and strips
+/// The size every control's words are written at (buttons, tabs, pickers, check boxes): one size, a step under the
+/// reading text (the owner's pick on style sheet 13). Backline's pixel font keeps its whole dots.
+pub(crate) fn ctl_px() -> f32 {
+    if winamp_ui::chrome_on() {
+        1.6
+    } else {
+        2.0
+    }
+}
+
+/// What a key's words are written in while it's on: dark on a light accent, light on a dark one (Studio: its glass).
+pub(crate) fn on_ink() -> Color32 {
+    if crate::studio::on() {
+        return crate::studio::scr();
+    }
+    let a = pal().accent;
+    let lum = 0.299 * a.r() as f32 + 0.587 * a.g() as f32 + 0.114 * a.b() as f32;
+    if lum > 150.0 {
+        Color32::from_gray(18)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// A key's words: the ink, `on_ink` while it's on (Hardware: amber).
+pub(crate) fn key_text(on: bool) -> Color32 {
+    if crate::studio::on() {
+        crate::studio::key_fg(on)
+    } else if hardware() {
+        if on {
+            crate::styles::amber()
+        } else {
+            pal().ink
+        }
+    } else if on {
+        on_ink()
+    } else {
+        pal().ink
+    }
+}
+
+/// The fine line under a picker.
+pub(crate) fn key_line() -> Color32 {
+    if crate::studio::on() {
+        crate::studio::ink()
+    } else {
+        pal().ink2.gamma_multiply(0.4)
+    }
+}
+
+/// A key's corners (style sheet 14: 6, still squared, never pills; Studio square).
+pub(crate) fn key_rad() -> f32 {
+    if crate::studio::on() {
+        0.0
+    } else {
+        (6.0 * font::ui_scale()).clamp(4.0, 8.0)
+    }
+}
+
+/// The page keys sit on (each look's pages are its display colour).
+fn ground() -> Color32 {
+    pal().display
+}
+
+/// The ink keys are tinted with.
+fn key_ink_col() -> Color32 {
+    if crate::studio::on() {
+        crate::studio::ink()
+    } else {
+        pal().ink
+    }
+}
+
+/// A key's face (style sheet 14, filled, no outlines): the page tinted with the ink, deeper under the pointer and
+/// deeper again while held; the accent while it's on (Studio: its ink).
+fn key_fill(on: bool, down: bool, hover: bool) -> Color32 {
+    if on {
+        return if crate::studio::on() { crate::studio::ink() } else { pal().accent };
+    }
+    let t = if down {
+        0.24
+    } else if hover {
+        0.17
+    } else {
+        0.10
+    };
+    ground().lerp_to_gamma(key_ink_col(), t)
+}
+
+/// The shadow under a key (style sheet 14, a little depth): soft, a bigger one under the pointer, none while held;
+/// Studio a hard offset in its ink.
+fn key_shadow(r: Rect, rad: Rounding, hover: bool, down: bool) -> Option<egui::Shape> {
+    if down {
+        return None;
+    }
+    if crate::studio::on() {
+        let o = if hover { 3.0 } else { 2.0 };
+        return Some(egui::Shape::rect_filled(r.translate(Vec2::splat(o)), 0.0, crate::studio::ink()));
+    }
+    let dark = {
+        let g = ground();
+        (g.r() as u32 + g.g() as u32 + g.b() as u32) < 300
+    };
+    let a = if dark { 1.6 } else { 1.0 };
+    let s = if hover {
+        egui::epaint::Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha((56.0 * a) as u8) }
+    } else {
+        egui::epaint::Shadow { offset: Vec2::new(0.0, 1.5), blur: 5.0, spread: 0.0, color: Color32::from_black_alpha((40.0 * a) as u8) }
+    };
+    Some(egui::Shape::Rect(s.as_shape(r, rad)))
+}
+
+/// A key's shadow and face as shapes, `rad` its corners.
+fn key_shapes(r: Rect, rad: Rounding, on: bool, down: bool, hover: bool) -> Vec<egui::Shape> {
+    let mut v: Vec<egui::Shape> = key_shadow(r, rad, hover, down).into_iter().collect();
+    v.push(egui::Shape::rect_filled(r, rad, key_fill(on, down, hover)));
+    v
+}
+
+/// What kind of strip is being drawn: keys side by side for actions that go together, or a pick-one row.
+#[derive(Clone, Copy, PartialEq)]
+enum StripKind {
+    /// tinted pieces with a hairline gap between (A − time +, a drill's Hear keys)
+    Pieces,
+    /// a tinted track with the one picked raised inside it (roots, tabs: one of several)
+    Track,
+}
+
+/// A piece of a strip as it's drawn: where, whether it's the one picked, under the pointer, held, and its place among
+/// what's painted (filled in when the strip is done, once it's known which end it's at); no place for a value.
+struct StripPart {
+    r: Rect,
+    on: bool,
+    hover: bool,
+    down: bool,
+    /// a value between keys, not a key
+    value: bool,
+    slot: Option<egui::layers::ShapeIdx>,
+}
+
+thread_local! {
+    static STRIP: std::cell::RefCell<Option<(StripKind, Vec<StripPart>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A key (the owner's picks on style sheets 13 and 14): filled with a tint of the ink, no outline, a little shadow
+/// under it, corners 6 (Studio square, its shadow a hard offset in ink); the accent filling it while on; Hardware its
+/// rubber key (`key_face_on`) with a soft shadow. Inside a `strip` its place is kept and the strip paints it.
+pub(crate) fn key_face(p: &egui::Painter, r: Rect, on: bool, down: bool, hover: bool) {
+    let hw = hardware() && !crate::studio::on();
+    if in_strip() {
+        let kind = STRIP.with(|s| s.borrow().as_ref().map(|s| s.0)).unwrap_or(StripKind::Pieces);
+        // (Hardware's pieces: its own keys side by side, drawn now)
+        if hw && kind == StripKind::Pieces {
+            hw_key(p, r, on, down, hover);
+            strip_note(StripPart { r, on, hover, down, value: false, slot: None });
+            return;
+        }
+        strip_note(StripPart { r, on, hover, down, value: false, slot: Some(p.add(egui::Shape::Noop)) });
+        return;
+    }
+    if hw {
+        hw_key(p, r, on, down, hover);
+        return;
+    }
+    let rad = Rounding::same(key_rad());
+    p.extend(key_shapes(r, rad, on, down, hover));
+}
+
+/// Hardware's key with a soft shadow under it (style sheet 14).
+fn hw_key(p: &egui::Painter, r: Rect, on: bool, down: bool, hover: bool) {
+    if !down {
+        let s = egui::epaint::Shadow { offset: Vec2::new(0.0, 3.0), blur: 7.0, spread: 0.0, color: Color32::from_black_alpha(90) };
+        p.add(s.as_shape(r, corner()));
+    }
+    key_face_on(p, r, down, hover, on);
+}
+
+fn strip_note(part: StripPart) {
+    STRIP.with(|s| {
+        if let Some((_, v)) = s.borrow_mut().as_mut() {
+            v.push(part);
+        }
+    });
+}
+
+/// Whether keys drawn now are part of a `strip`.
+pub(crate) fn in_strip() -> bool {
+    STRIP.with(|s| s.borrow().is_some())
+}
+
+/// Keys for actions that belong together as one strip (style sheets 13 and 14: A − time +, the speed, a drill's Hear
+/// keys): tinted pieces a hairline apart, the strip's ends rounded. (Hardware: its keys side by side.) A strip inside
+/// a strip just adds to it.
+pub(crate) fn strip<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    strip_of(ui, StripKind::Pieces, f)
+}
+
+/// Keys of which one is picked (a root, a tab), as a pick-one row (style sheet 14): a tinted track with the picked one
+/// raised inside it (Studio: in its ink; Hardware: its warm key).
+pub(crate) fn choice_strip<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    strip_of(ui, StripKind::Track, f)
+}
+
+fn strip_of<R>(ui: &mut egui::Ui, kind: StripKind, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if in_strip() {
+        return f(ui);
+    }
+    // (laid out as one key-high piece, so it sits level with the keys beside it)
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), bh()), egui::Layout::left_to_right(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = if kind == StripKind::Pieces { 2.0 } else { 0.0 };
+        let was = STRIP.with(|s| s.replace(Some((kind, Vec::new()))));
+        let out = f(ui);
+        let parts = STRIP.with(|s| s.replace(was)).map(|s| s.1).unwrap_or_default();
+        match kind {
+            StripKind::Pieces => paint_pieces(ui.painter(), &parts),
+            StripKind::Track => paint_track(ui.painter(), &parts),
+        }
+        out
+    })
+    .inner
+}
+
+/// A piece of a strip that isn't a key (the value between − and +), `r`: a lighter piece of the strip under it
+/// (Hardware: a dark window). Call it before what's written in it.
+pub(crate) fn strip_well(p: &egui::Painter, r: Rect) {
+    if !in_strip() {
+        return;
+    }
+    if hardware() && !crate::studio::on() {
+        p.rect_filled(r.shrink2(Vec2::new(1.0, 2.0)), 2.0, Color32::from_rgb(18, 14, 8));
+        strip_note(StripPart { r, on: false, hover: false, down: false, value: true, slot: None });
+        return;
+    }
+    strip_note(StripPart { r, on: false, hover: false, down: false, value: true, slot: Some(p.add(egui::Shape::Noop)) });
+}
+
+/// The corners of the `i`th of `n` pieces in a row: rounded only at the row's ends.
+fn end_rounding(i: usize, n: usize, rad: f32) -> Rounding {
+    let (l, rt) = (if i == 0 { rad } else { 0.0 }, if i + 1 == n { rad } else { 0.0 });
+    Rounding { nw: l, sw: l, ne: rt, se: rt }
+}
+
+/// Action strips: each piece its shadow and tinted face, rounded at the strip's ends; a value's piece fainter.
+fn paint_pieces(p: &egui::Painter, parts: &[StripPart]) {
+    let rad = key_rad();
+    let n = parts.len();
+    for (i, part) in parts.iter().enumerate() {
+        let Some(idx) = part.slot else { continue };
+        let ro = end_rounding(i, n, rad);
+        let shapes = if part.value {
+            vec![egui::Shape::rect_filled(part.r, ro, ground().lerp_to_gamma(key_ink_col(), 0.05))]
+        } else {
+            key_shapes(part.r, ro, part.on, part.down, part.hover)
+        };
+        p.set(idx, egui::Shape::Vec(shapes));
+    }
+}
+
+/// A pick-one row: the tinted track round them all, the picked one raised inside it (a lighter face with a small
+/// shadow; Studio its ink; Hardware its warm key), the one under the pointer shaded.
+fn paint_track(p: &egui::Painter, parts: &[StripPart]) {
+    let Some(first) = parts.first() else { return };
+    let all = parts.iter().fold(first.r, |a, part| a.union(part.r));
+    let rad = key_rad();
+    let studio = crate::studio::on();
+    let hw = hardware() && !studio;
+    // (the track: painted in the first piece's place, so it's under them all)
+    if let Some(idx) = first.slot {
+        let mut v = vec![egui::Shape::rect_filled(all, rad + if studio { 0.0 } else { 2.0 }, ground().lerp_to_gamma(key_ink_col(), 0.09))];
+        if let Some(s) = piece_in_track(first, rad, studio, hw) {
+            v.extend(s);
+        }
+        p.set(idx, egui::Shape::Vec(v));
+    }
+    for part in parts.iter().skip(1) {
+        if let (Some(idx), Some(s)) = (part.slot, piece_in_track(part, rad, studio, hw)) {
+            p.set(idx, egui::Shape::Vec(s));
+        }
+    }
+}
+
+fn piece_in_track(part: &StripPart, rad: f32, studio: bool, hw: bool) -> Option<Vec<egui::Shape>> {
+    let k = part.r.shrink(2.0);
+    if part.on {
+        if studio {
+            return Some(vec![egui::Shape::rect_filled(k, 0.0, crate::studio::ink())]);
+        }
+        if hw {
+            // (Hardware: its warm key, drawn into a painter of shapes)
+            return Some(hw_on_shapes(k));
+        }
+        let g = ground();
+        let dark = (g.r() as u32 + g.g() as u32 + g.b() as u32) < 300;
+        let face = g.lerp_to_gamma(Color32::WHITE, if dark { 0.13 } else { 0.3 });
+        let s = egui::epaint::Shadow { offset: Vec2::new(0.0, 1.0), blur: 3.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 110 } else { 70 }) };
+        return Some(vec![egui::Shape::Rect(s.as_shape(k, rad)), egui::Shape::rect_filled(k, rad, face)]);
+    }
+    if part.hover || part.down {
+        let t = if part.down { 0.16 } else { 0.09 };
+        return Some(vec![egui::Shape::rect_filled(k, rad, ground().lerp_to_gamma(key_ink_col(), t))]);
+    }
+    None
+}
+
+/// Hardware's warm key (the one that's on) as shapes, for a track.
+fn hw_on_shapes(r: Rect) -> Vec<egui::Shape> {
+    let panel = pal().panel;
+    let amber = crate::styles::amber();
+    let warm = panel.lerp_to_gamma(amber, 0.16);
+    let rad = corner();
+    vec![
+        egui::Shape::rect_filled(r.translate(Vec2::new(0.0, 1.0)), rad, Color32::from_rgb(11, 12, 13)),
+        egui::Shape::rect_filled(r, rad, panel.lerp_to_gamma(amber, 0.1)),
+        egui::Shape::rect_filled(Rect::from_min_max(r.min, Pos2::new(r.max.x, r.center().y)), Rounding { nw: rad, ne: rad, sw: 0.0, se: 0.0 }, warm.lerp_to_gamma(Color32::WHITE, 0.03)),
+    ]
+}
+
+/// A key's words in a pick-one row: the ink on the picked one (Studio: its glass; Hardware: amber), quieter on the rest.
+pub(crate) fn track_text(on: bool, hover: bool) -> Color32 {
+    if crate::studio::on() {
+        if on {
+            crate::studio::scr()
+        } else {
+            pal().ink
+        }
+    } else if hardware() && on {
+        crate::styles::amber()
+    } else if on || hover {
+        pal().ink
+    } else {
+        pal().ink2
+    }
+}
+
+/// Whether the strip being drawn is a pick-one row (its keys' words are `track_text`).
+pub(crate) fn in_track() -> bool {
+    STRIP.with(|s| s.borrow().as_ref().is_some_and(|s| s.0 == StripKind::Track))
+}
+
+/// A line icon for a common action's key (style sheet 14: only on common actions), by its words.
+fn action_icon(text: &str) -> Option<&'static str> {
+    Some(match text.trim().to_uppercase().as_str() {
+        "NEXT" => "next",
+        "START" | "PLAY" => "play",
+        "HEAR IT AGAIN" | "REPLAY" => "refresh",
+        "STOP" => "stop",
+        "SETTINGS" => "gear",
+        "SEARCH" => "search",
+        _ => return None,
+    })
+}
+
+/// How much wider a key is for its action's icon.
+fn icon_room(text: &str) -> f32 {
+    if winamp_ui::chrome_on() && action_icon(text).is_some() {
+        20.0
+    } else {
+        0.0
+    }
+}
+
 /// What's written on a Hardware key: amber on one that's on, else light grey.
 pub(crate) fn key_ink(on: bool) -> Color32 {
     if on {
@@ -276,18 +645,6 @@ pub(crate) fn led(p: &egui::Painter, c: Pos2) {
     let a = pal().accent;
     p.circle_filled(c, 5.0, a.gamma_multiply(0.18));
     p.circle_filled(c, 2.4, a);
-}
-
-/// The mark under what's on (the tab you're on, a choice that's picked): a short line under its words, `w` wide,
-/// along the foot of `r`. The Hardware style: a light under it instead.
-pub(crate) fn on_line(p: &egui::Painter, r: Rect, w: f32) {
-    if hardware() && !crate::studio::on() {
-        led(p, Pos2::new(r.center().x, r.max.y - 1.0));
-        return;
-    }
-    let w = w.min(r.width() - 4.0).max(8.0);
-    let x = (r.center().x - w / 2.0).round();
-    p.rect_filled(Rect::from_min_max(Pos2::new(x, r.max.y - 3.0), Pos2::new(x + w, r.max.y - 1.0)), 1.0, pal().ink);
 }
 
 /// A small chevron pointing down (a dropdown's mark), centred on `c`.
@@ -564,9 +921,11 @@ pub(crate) fn segments(ui: &mut egui::Ui, items: &[&str], cur: usize) -> Option<
 
 /// `segments`, each with a hover hint from `tips` (by the same place in the list; empty for none).
 pub(crate) fn segments_tips(ui: &mut egui::Ui, items: &[&str], cur: usize, tips: &[String]) -> Option<usize> {
-    let h = 26.0 * font::ui_scale();
-    let pad = 22.0;
+    let h = bh();
+    let px = ctl_px();
+    let pad = 24.0;
     let gap = 10.0;
+    let tw = |t: &str| winamp_ui::as_title(|| text_w(t, px));
     // (the brand's name, spelled as a word among the others)
     let items: Vec<&str> = items.iter().map(|s| if *s == "BACKLINE" { "Backline" } else { *s }).collect();
     let items = &items[..];
@@ -579,7 +938,7 @@ pub(crate) fn segments_tips(ui: &mut egui::Ui, items: &[&str], cur: usize, tips:
             used += gap;
             continue;
         }
-        let w = text_w(name, 2.0) + pad;
+        let w = tw(name) + pad;
         // (a strip may tighten a little before a tab goes onto the next row)
         if used + w > width / 0.86 && !rows.last().unwrap().is_empty() {
             rows.push(Vec::new());
@@ -592,76 +951,53 @@ pub(crate) fn segments_tips(ui: &mut egui::Ui, items: &[&str], cur: usize, tips:
     let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), (h + 4.0) * n_rows + 2.0), Sense::hover());
     let p = ui.painter().clone();
     let mut hit = None;
-    let mut runs: Vec<(f32, f32, f32)> = Vec::new();
-    let mut cells: Vec<(usize, Rect)> = Vec::new();
+    // each run between bars in the list: its tabs, side by side
+    let mut runs: Vec<Vec<(usize, Rect)>> = Vec::new();
     for (ri, list) in rows.iter().enumerate() {
         let y = area.min.y + 3.0 + ri as f32 * (h + 4.0);
         let mut x = area.min.x + 2.0;
-        let row_w: f32 = list.iter().map(|i| text_w(items[*i], 2.0) + pad).sum::<f32>()
+        let row_w: f32 = list.iter().map(|i| tw(items[*i]) + pad).sum::<f32>()
             + gap * list.windows(2).filter(|p| items[p[0] + 1..p[1]].contains(&"|")).count() as f32;
         let k = (width / row_w).min(1.0);
-        let mut run_start = x;
         let mut prev: Option<usize> = None;
+        runs.push(Vec::new());
         for &i in list {
             // a bar in the list between this one and the one before: a new strip
             if prev.is_some_and(|p| items[p + 1..i].contains(&"|")) {
-                runs.push((run_start, x, y));
                 x += gap * k;
-                run_start = x;
+                runs.push(Vec::new());
             }
-            let w = (text_w(items[i], 2.0) + pad) * k;
-            cells.push((i, Rect::from_min_max(Pos2::new(x, y), Pos2::new(x + w, y + h))));
+            let w = (tw(items[i]) + pad) * k;
+            if let Some(run) = runs.last_mut() {
+                run.push((i, Rect::from_min_max(Pos2::new(x, y), Pos2::new(x + w, y + h))));
+            }
             x += w;
             prev = Some(i);
         }
-        runs.push((run_start, x, y));
     }
-    // plain words (the owner's calm look, 2026-11-24): the one you're on bright and underlined, the rest quieter;
-    // a short upright line between groups
-    for w in runs.windows(2) {
-        let ((_, b, y0), (a, _, y1)) = (w[0], w[1]);
-        if y0 == y1 && a > b {
-            let x = ((a + b) / 2.0).round();
-            p.rect_filled(
-                Rect::from_min_max(Pos2::new(x, y0 + h * 0.25), Pos2::new(x + 1.0, y0 + h * 0.75)),
-                0.0,
-                pal().ink2.gamma_multiply(0.45),
-            );
-        }
-    }
-    for (i, r) in cells.iter() {
-        let resp =
-            ui.interact(*r, ui.id().with(("seg", *i, items[*i])), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let resp = match tips.get(*i) {
-            Some(t) if !t.is_empty() => resp.tip(t),
-            _ => resp,
-        };
-        let on = *i == cur;
-        if crate::studio::on() {
-            // (Studio: the one you're on inverted, the pointer's shaded)
-            let k = r.shrink2(Vec2::new(1.0, 2.0));
-            if on {
-                p.rect_filled(k, 0.0, crate::studio::ink());
-            } else if resp.hovered() {
-                p.rect_filled(k, 0.0, crate::studio::key_col());
+    // each run a pick-one track (style sheet 14): the tinted track, the one you're on raised inside it
+    let studio = crate::studio::on();
+    let hw = hardware() && !studio;
+    let rad = key_rad();
+    for run in runs.iter().filter(|r| !r.is_empty()) {
+        let all = run.iter().fold(run[0].1, |a, (_, r)| a.union(*r));
+        p.rect_filled(all, rad + if studio { 0.0 } else { 2.0 }, ground().lerp_to_gamma(key_ink_col(), 0.09));
+        for (i, r) in run.iter() {
+            let resp =
+                ui.interact(*r, ui.id().with(("seg", *i, items[*i])), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = match tips.get(*i) {
+                Some(t) if !t.is_empty() => resp.tip(t),
+                _ => resp,
+            };
+            let on = *i == cur;
+            let part = StripPart { r: *r, on, hover: resp.hovered(), down: resp.is_pointer_button_down_on(), value: false, slot: None };
+            if let Some(sh) = piece_in_track(&part, rad, studio, hw) {
+                p.extend(sh);
             }
-            let col = if on { crate::studio::scr() } else { pal().ink };
-            winamp_ui::as_title(|| ui_text(&p, r.center(), Align::Center, items[*i], 2.0, r.width() - 6.0, col));
+            winamp_ui::as_title(|| ui_text(&p, r.center(), Align::Center, items[*i], px, r.width() - 8.0, track_text(on, resp.hovered())));
             if resp.clicked() {
                 hit = Some(*i);
             }
-            continue;
-        }
-        let col = if on || resp.hovered() { pal().ink } else { pal().ink2 };
-        let tw = winamp_ui::as_title(|| {
-            ui_text(&p, r.center(), Align::Center, items[*i], 2.0, r.width() - 6.0, col);
-            text_w(items[*i], 2.0)
-        });
-        if on {
-            on_line(&p, *r, tw);
-        }
-        if resp.clicked() {
-            hit = Some(*i);
         }
     }
     hit
@@ -672,10 +1008,14 @@ pub(crate) fn segments_tips(ui: &mut egui::Ui, items: &[&str], cur: usize, tips:
 /// Returns the one clicked.
 pub(crate) fn icon_switch(ui: &mut egui::Ui, items: &[&str], cur: usize, tips: &[&str]) -> Option<usize> {
     let h = bh() - 2.0;
-    let ws: Vec<f32> = items.iter().map(|it| it.strip_prefix('=').map_or(h + 2.0, |t| text_w(t, 1.75) + 14.0)).collect();
+    let ws: Vec<f32> = items.iter().map(|it| it.strip_prefix('=').map_or(h + 4.0, |t| text_w(t, 1.75) + 16.0)).collect();
     let (row, _) = ui.allocate_exact_size(Vec2::new(ws.iter().sum::<f32>(), h), Sense::hover());
     let p = ui.painter().clone();
-    let rad = corner();
+    let studio = crate::studio::on();
+    let hw = hardware() && !studio;
+    let rad = key_rad();
+    // a pick-one track (style sheet 14): the one showing raised inside it
+    p.rect_filled(row, rad + if studio { 0.0 } else { 2.0 }, ground().lerp_to_gamma(key_ink_col(), 0.09));
     let mut x = row.min.x;
     let mut hit = None;
     for (i, it) in items.iter().enumerate() {
@@ -687,43 +1027,20 @@ pub(crate) fn icon_switch(ui: &mut egui::Ui, items: &[&str], cur: usize, tips: &
             _ => resp,
         };
         let on = i == cur;
-        let studio = crate::studio::on();
-        if studio {
-            if on {
-                p.rect_filled(r, 0.0, crate::studio::ink());
-            } else if resp.hovered() {
-                p.rect_filled(r, 0.0, crate::studio::key_col());
-            }
-        } else if hardware() {
-            if on {
-                led(&p, Pos2::new(r.center().x, r.min.y - 2.0));
-            }
-        } else if on {
-            p.rect_filled(r.shrink(2.0), rad * 0.75, pal().ink.gamma_multiply(0.16));
-        } else if resp.hovered() {
-            p.rect_filled(r.shrink(2.0), rad * 0.75, pal().ink.gamma_multiply(0.07));
+        let part = StripPart { r, on, hover: resp.hovered(), down: resp.is_pointer_button_down_on(), value: false, slot: None };
+        if let Some(sh) = piece_in_track(&part, rad, studio, hw) {
+            p.extend(sh);
         }
-        let col = if studio && on {
-            crate::studio::scr()
-        } else if on || resp.hovered() {
-            pal().ink
-        } else {
-            pal().ink2
-        };
+        let col = track_text(on, resp.hovered());
         match it.strip_prefix('=') {
             Some(t) => {
                 font::keep_caps(|| ptext(&p, r.center(), Align::Center, t, 1.75, col));
             }
-            None => crate::vicon::named(&p, Rect::from_center_size(r.center(), Vec2::splat(h * 0.56)), it, col),
+            None => crate::vicon::named(&p, Rect::from_center_size(r.center(), Vec2::splat(h * 0.52)), it, col),
         }
         if resp.clicked() {
             hit = Some(i);
         }
-    }
-    if crate::studio::on() {
-        p.rect_stroke(row, 0.0, Stroke::new(1.0_f32, crate::studio::ink()));
-    } else if !hardware() {
-        p.rect_stroke(row, rad, Stroke::new(1.0_f32, pal().ink2.gamma_multiply(0.35)));
     }
     hit
 }
@@ -819,7 +1136,8 @@ pub(crate) fn tab_row_tips(ui: &mut egui::Ui, items: &[&str], cur: usize, tips: 
 
 /// Small pixel check box with a label. Returns the click.
 pub(crate) fn check_box(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
-    let w = text_w(text, 2.0) + 30.0;
+    let px = ctl_px();
+    let w = text_w(text, px) + 30.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::click());
     let b = Rect::from_center_size(Pos2::new(rect.min.x + 11.0, rect.center().y), Vec2::splat(16.0));
     inset(ui.painter(), b, pal().display);
@@ -831,44 +1149,39 @@ pub(crate) fn check_box(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Respon
         Pos2::new(rect.min.x + 26.0, rect.center().y),
         Align::Min,
         text,
-        2.0,
+        px,
         if resp.hovered() { pal().ink } else { pal().ink2 },
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub(crate) fn retro_btn_w(ui: &mut egui::Ui, text: &str, w: f32, active: bool) -> egui::Response {
-    // (its words measured as they're drawn: in the title font)
-    let w = (w * font::ui_scale()).max(winamp_ui::as_title(|| text_w(text, 2.0)) + 16.0);
+    let px = ctl_px();
+    // (its words measured as they're drawn: in the controls' face)
+    let w = (w * font::ui_scale()).max(winamp_ui::as_title(|| text_w(text, px)) + 16.0 + icon_room(text));
     // (never wider than the row it's in: on a narrow page it shrinks and its words are fitted, never off the edge)
     let w = w.min(ui.max_rect().width().max(40.0));
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::click());
     let down = resp.is_pointer_button_down_on() || active;
     if winamp_ui::chrome_on() {
-        // plain words: brighter under the pointer, underlined while it's the one picked (Hardware: a rubber key, a
-        // light on it while it's the one picked)
-        if crate::studio::on() {
-            // (Studio: a key in a fine outline, inverted while it's the one picked)
-            crate::studio::key(ui.painter(), rect.shrink2(Vec2::new(1.0, 2.0)), active, resp.is_pointer_button_down_on(), resp.hovered());
-            let col = crate::studio::key_fg(active);
-            winamp_ui::as_title(|| ui_text(ui.painter(), rect.center(), Align::Center, text, 2.0, rect.width() - 8.0, col));
-            return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        }
-        if hardware() {
-            key_face_on(ui.painter(), rect.shrink2(Vec2::new(1.0, 2.0)), resp.is_pointer_button_down_on(), resp.hovered(), active);
-            let dy = if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 };
-            let col = if active { crate::styles::amber() } else { pal().ink };
-            winamp_ui::as_title(|| ui_text(ui.painter(), rect.center() + Vec2::new(0.0, dy), Align::Center, text, 2.0, rect.width() - 8.0, col));
-            return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        }
-        quiet_h(ui.painter(), rect, resp.is_pointer_button_down_on(), resp.hovered());
-        let col = if active || resp.hovered() { pal().ink } else { pal().ink2 };
-        let tw = winamp_ui::as_title(|| {
-            ui_text(ui.painter(), rect.center(), Align::Center, text, 2.0, rect.width() - 8.0, col);
-            text_w(text, 2.0)
-        });
-        if active {
-            on_line(ui.painter(), rect, tw);
+        // each look's own key (style sheet 13), the accent filling it while it's the one picked
+        let held = resp.is_pointer_button_down_on();
+        key_face(ui.painter(), rect, active, held, resp.hovered());
+        let dy = if held && hardware() && !crate::studio::on() { 1.0 } else { 0.0 };
+        let col = if in_track() { track_text(active, resp.hovered()) } else { key_text(active) };
+        let p = ui.painter();
+        match action_icon(text) {
+            // a common action: its line icon before the words (style sheet 14), the two centred together
+            Some(ic) => {
+                let tw = winamp_ui::as_title(|| text_w(text, px)).min(rect.width() - 30.0);
+                let x0 = (rect.center().x - (20.0 + tw) / 2.0).max(rect.min.x + 6.0);
+                let c = Pos2::new(x0 + 7.0, rect.center().y + dy);
+                crate::vicon::named(p, Rect::from_center_size(c, Vec2::splat(14.0)), ic, col);
+                winamp_ui::as_title(|| ui_text(p, Pos2::new(x0 + 20.0, rect.center().y + dy), Align::Min, text, px, rect.max.x - x0 - 24.0, col));
+            }
+            None => {
+                winamp_ui::as_title(|| ui_text(p, rect.center() + Vec2::new(0.0, dy), Align::Center, text, px, rect.width() - 8.0, col));
+            }
         }
         return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -882,14 +1195,14 @@ pub(crate) fn retro_btn_w(ui: &mut egui::Ui, text: &str, w: f32, active: bool) -
 
 /// Button sized to its label.
 pub(crate) fn retro_btn(ui: &mut egui::Ui, text: &str, active: bool) -> egui::Response {
-    let w = (text_w(text, 2.0) + 20.0).max(44.0);
+    let w = (winamp_ui::as_title(|| text_w(text, ctl_px())) + 32.0 + icon_room(text)).max(48.0);
     retro_btn_w(ui, text, w, active)
 }
 
 /// `retro_btn` as wide as the widest of the words it can show (`faces`), so switching between them moves nothing
 /// beside it.
 pub(crate) fn retro_btn_fit(ui: &mut egui::Ui, text: &str, faces: &[&str], active: bool) -> egui::Response {
-    let w = faces.iter().chain(std::iter::once(&text)).map(|t| text_w(t, 2.0) + 20.0).fold(44.0, f32::max);
+    let w = faces.iter().chain(std::iter::once(&text)).map(|t| winamp_ui::as_title(|| text_w(t, ctl_px())) + 32.0 + icon_room(t)).fold(48.0, f32::max);
     retro_btn_w(ui, text, w, active)
 }
 
@@ -1229,55 +1542,69 @@ fn dropdown_list(
         (title.to_string(), cur.to_string())
     };
     let text = if title.is_empty() { cur.clone() } else { format!("{}: {}", title, cur) };
+    let chrome = winamp_ui::chrome_on();
+    // (the choice a size up from the keys' words: style sheet 14)
+    let px = ctl_px() + 0.15;
+    // (a picker's name above it, the choice under: the owner's pick on style sheet 13)
+    let named = chrome && !title.is_empty();
+    let vw = |t: &str| winamp_ui::as_title(|| text_w(t, px));
     // (as wide as its words: with no box round it, more would only read as a gap)
-    let natural = if winamp_ui::chrome_on() {
-        let t = if title.is_empty() { 0.0 } else { text_w(&title, 2.0) + text_w(" ", 2.0) + 2.0 };
-        t + text_w(&cur, 2.0) + 30.0
+    let natural = if chrome {
+        let v = vw(&cur) + 28.0;
+        if named {
+            v.max(pick_name(None, Pos2::ZERO, &title, pal().dim) + 4.0)
+        } else {
+            v
+        }
     } else {
         text_w(&text, 2.0) + 38.0
     };
     let w = if fixed { min_w } else { natural.max(min_w) };
     // (never wider than its whole row: a long choice is cut short below instead of pushing the page wider)
     let w = w.min(ui.max_rect().width().max(120.0));
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::click());
+    let h = if named { bh() + PICK_NAME_H } else { bh() };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let key = egui::Id::new(("dd", id));
     let open = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
     let down = resp.is_pointer_button_down_on() || open;
-    // (too long for its room: cut short with ..., never shrunk to unreadable)
-    let cut = |text: &str, room: f32| -> String {
-        if text_w(text, 2.0) <= room {
-            return text.to_string();
+    if chrome {
+        // (too long for its room: cut short with ..., never shrunk to unreadable)
+        let cut = |text: &str, room: f32| -> String {
+            if vw(text) <= room {
+                return text.to_string();
+            }
+            let mut c: Vec<char> = text.chars().collect();
+            while !c.is_empty() && vw(&(c.iter().collect::<String>() + "...")) > room {
+                c.pop();
+            }
+            c.iter().collect::<String>().trim_end().to_string() + "..."
+        };
+        let p = ui.painter();
+        let x0 = rect.min.x + 2.0;
+        if named {
+            pick_name(Some(p), Pos2::new(x0, rect.min.y + PICK_NAME_H / 2.0), &title, pal().dim);
         }
-        let mut c: Vec<char> = text.chars().collect();
-        while !c.is_empty() && text_w(&(c.iter().collect::<String>() + "..."), 2.0) > room {
-            c.pop();
-        }
-        c.iter().collect::<String>().trim_end().to_string() + "..."
-    };
-    if winamp_ui::chrome_on() {
-        // a choice read as part of a sentence: its name quiet, what's picked bright, a small chevron after it; no box
-        quiet_h(ui.painter(), rect, down, resp.hovered());
-        let x0 = rect.min.x + 8.0;
-        let end = rect.max.x - 22.0;
-        let mut x = x0;
-        if hardware() && !title.is_empty() {
-            // (the Hardware style: its name printed small above it, the choice under)
-            font::keep_caps(|| {
-                ptext(ui.painter(), Pos2::new(x0, rect.min.y + 4.0), Align::Min, &title.to_uppercase(), 1.0, pal().dim)
-            });
-            let v = cut(&cur, (end - x0).max(10.0));
-            let vw = ptext(ui.painter(), Pos2::new(x0, rect.center().y + 5.0), Align::Min, &v, 1.75, pal().ink);
-            chevron(ui.painter(), Pos2::new((x0 + vw + 10.0).min(rect.max.x - 10.0), rect.center().y + 5.0), 3.0, pal().ink2);
-            return dd_popup(ui, key, rect, &resp, w, items, sel, heads, dots);
-        }
-        if !title.is_empty() {
-            let t = cut(&title, (end - x).max(10.0));
-            x += ptext(ui.painter(), Pos2::new(x, rect.center().y), Align::Min, &t, 2.0, pal().ink2) + text_w(" ", 2.0) + 2.0;
-        }
-        let v = cut(&cur, (end - x).max(10.0));
-        let vw = ptext(ui.painter(), Pos2::new(x, rect.center().y), Align::Min, &v, 2.0, pal().ink);
-        chevron(ui.painter(), Pos2::new((x + vw + 11.0).min(rect.max.x - 10.0), rect.center().y + 1.0), 3.5, pal().ink2);
+        // the choice in the controls' face, a chevron at the far end and a hairline under the whole picker; the line
+        // goes to the ink under the pointer or while the list is open
+        let vr = Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - bh()), rect.max);
+        let hot = down || resp.hovered();
+        let v = cut(&cur, (vr.max.x - 20.0 - x0).max(10.0));
+        winamp_ui::as_title(|| ptext(p, Pos2::new(x0, vr.center().y - 1.0), Align::Min, &v, px, pal().ink));
+        chevron(p, Pos2::new(vr.max.x - 8.0, vr.center().y), 3.5, if hot { pal().ink } else { pal().ink2 });
+        let y = vr.max.y - 3.5;
+        let col = if hot { pal().ink } else if crate::studio::on() { pal().ink2 } else { key_line() };
+        p.line_segment([Pos2::new(x0, y), Pos2::new(vr.max.x - 1.0, y)], Stroke::new(if open { 2.0_f32 } else { 1.0 }, col));
     } else {
+        let cut = |text: &str, room: f32| -> String {
+            if text_w(text, 2.0) <= room {
+                return text.to_string();
+            }
+            let mut c: Vec<char> = text.chars().collect();
+            while !c.is_empty() && text_w(&(c.iter().collect::<String>() + "..."), 2.0) > room {
+                c.pop();
+            }
+            c.iter().collect::<String>().trim_end().to_string() + "..."
+        };
         raised_h(ui.painter(), rect, down, resp.hovered());
         let dy = if down { 1.0 } else { 0.0 };
         let shown = cut(&text, w - 38.0);
@@ -1291,6 +1618,30 @@ fn dropdown_list(
         );
     }
     dd_popup(ui, key, rect, &resp, w, items, sel, heads, dots)
+}
+
+/// How tall a picker's name over it is (`dropdown`).
+pub(crate) const PICK_NAME_H: f32 = 14.0;
+
+/// A picker's name over it (style sheet 13): small capitals in the controls' face, a little apart so they read, never
+/// pixel-tiny; centred on `at.y`. With no painter, only measured. Returns how wide.
+pub(crate) fn pick_name(p: Option<&egui::Painter>, at: Pos2, text: &str, col: Color32) -> f32 {
+    font::keep_caps(|| {
+        winamp_ui::as_title(|| {
+            let up = text.to_uppercase();
+            let track = 1.2;
+            let mut x = at.x;
+            for ch in up.chars() {
+                let s = ch.to_string();
+                let w = match p {
+                    Some(p) => ptext(p, Pos2::new(x, at.y), Align::Min, &s, 1.1, col),
+                    None => text_w(&s, 1.1),
+                };
+                x += w + track;
+            }
+            (x - track - at.x).max(0.0)
+        })
+    })
 }
 
 /// A piece of a sentence of choices (`sentence`).
@@ -1377,7 +1728,13 @@ fn dd_popup(
         // never taller than the room on screen: under the button, or above it when there is more room there;
         // a long list scrolls, opening on the item chosen now
         let screen = ui.ctx().screen_rect();
-        let full = items.len() as f32 * 24.0 + heads.len() as f32 * 22.0 + 4.0;
+        let chrome = winamp_ui::chrome_on();
+        let studio = crate::studio::on();
+        let px = ctl_px();
+        let row_h = if chrome { 28.0 } else { 24.0 };
+        // (room for the tick on the one in force)
+        let tick = if chrome { 18.0 } else { 0.0 };
+        let full = items.len() as f32 * row_h + heads.len() as f32 * 22.0 + 8.0;
         let below = screen.max.y - rect.max.y - 10.0;
         let above = rect.min.y - screen.min.y - 10.0;
         let up = full > below && above > below;
@@ -1386,14 +1743,24 @@ fn dd_popup(
         let at = if up { Pos2::new(rect.min.x, rect.min.y - 1.0 - h) } else { Pos2::new(rect.min.x, rect.max.y + 1.0) };
         // (room for the dots, when there are any)
         let indent = if dots.is_empty() { 0.0 } else { 16.0 };
-        let iw =
-            items.iter().map(|it| text_w(it, 2.0) + 28.0 + indent).fold(w - 4.0, f32::max) + if full > room { 12.0 } else { 0.0 };
+        let iw = items.iter().map(|it| winamp_ui::as_title(|| text_w(it, px)) + 28.0 + indent + tick).fold(w - 4.0, f32::max)
+            + if full > room { 12.0 } else { 0.0 };
+        // (Studio: a line of ink round it and a hard shadow; the others a soft one)
+        let shadow = if studio {
+            egui::epaint::Shadow { offset: Vec2::new(5.0, 5.0), blur: 0.0, spread: 0.0, color: crate::studio::ink().gamma_multiply(0.85) }
+        } else if chrome {
+            egui::epaint::Shadow { offset: Vec2::new(0.0, 8.0), blur: 22.0, spread: 0.0, color: Color32::from_black_alpha(70) }
+        } else {
+            egui::epaint::Shadow::NONE
+        };
+        let edge = if studio { egui::Stroke::new(1.5_f32, crate::studio::ink()) } else { egui::Stroke::new(1.0_f32, pal().edge) };
         let area = egui::Area::new(key.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
             egui::Frame::none()
                 .fill(pal().panel_lt)
-                .stroke(egui::Stroke::new(1.0_f32, pal().edge))
-                .rounding(corner())
-                .inner_margin(egui::Margin::same(3.0))
+                .stroke(edge)
+                .rounding(key_rad())
+                .shadow(shadow)
+                .inner_margin(egui::Margin::same(if chrome { 4.0 } else { 3.0 }))
                 .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 egui::ScrollArea::vertical().max_height(h - 4.0).auto_shrink([true, true]).show(ui, |ui| {
@@ -1405,19 +1772,41 @@ fn dd_popup(
                                 ptext(ui.painter(), Pos2::new(r.min.x + 10.0, r.center().y + 2.0), Align::Min, h, 1.0, pal().dim)
                             });
                         }
-                        let (r, rr) = ui.allocate_exact_size(Vec2::new(iw, 24.0), Sense::click());
-                        if i == sel || rr.hovered() {
+                        let (r, rr) = ui.allocate_exact_size(Vec2::new(iw, row_h), Sense::click());
+                        let hot = rr.hovered();
+                        let mut ink = pal().ink;
+                        if chrome {
+                            // the row under the pointer filled (Studio: inverted); a tick on the one in force
+                            if hot {
+                                ui.painter().rect_filled(r, key_rad() * 0.75, if studio { crate::studio::ink() } else { pal().sel });
+                                if studio {
+                                    ink = crate::studio::scr();
+                                }
+                            }
+                            if i == sel {
+                                let o = Pos2::new(r.min.x + 8.0, r.center().y - 6.0);
+                                let pts = vec![o + Vec2::new(2.5, 6.4), o + Vec2::new(4.8, 8.7), o + Vec2::new(9.5, 3.7)];
+                                let tc = if studio { ink } else { pal().accent };
+                                ui.painter().add(egui::Shape::line(pts, Stroke::new(1.8_f32, tc)));
+                            }
+                        } else if i == sel || hot {
                             ui.painter().rect_filled(r, corner() * 0.75, pal().sel);
                         }
                         if let Some(c) = dots.get(i) {
-                            ui.painter().circle_filled(Pos2::new(r.min.x + 16.0, r.center().y), 4.0, *c);
+                            ui.painter().circle_filled(Pos2::new(r.min.x + tick + 16.0, r.center().y), 4.0, *c);
                         }
                         // (two spaces before it: one of the item above's own pages, set in under it)
                         let (step, it) = match it.strip_prefix("  ") {
                             Some(s) => (20.0, s),
                             None => (0.0, *it),
                         };
-                        ptext(ui.painter(), Pos2::new(r.min.x + 10.0 + indent + step, r.center().y), Align::Min, it, 2.0, pal().ink);
+                        let at = Pos2::new(r.min.x + 10.0 + tick + indent + step, r.center().y);
+                        // (the one in force a little firmer)
+                        if chrome && i == sel {
+                            winamp_ui::as_title(|| ptext(ui.painter(), at, Align::Min, it, px, ink));
+                        } else {
+                            ptext(ui.painter(), at, Align::Min, it, px, ink);
+                        }
                         if i == sel && just_opened {
                             rr.scroll_to_me(Some(Align::Center));
                         }

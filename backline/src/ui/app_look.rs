@@ -54,28 +54,26 @@ pub(crate) fn fonts_now() -> egui::FontDefinitions {
     FONTS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| smooth_fonts(None))
 }
 
-/// The smooth fonts: Chakra Petch (or `main`, e.g. Lexend, in front of it), then the system's fonts for any
-/// character they lack.
+/// The smooth fonts: Geist (a skin's own font, `main`, in front of it for its playlist), then the system's fonts for
+/// any character they lack; Geist's Medium for what you click ("ctl", `font::mfont`).
 pub(crate) fn smooth_fonts(main: Option<&'static [u8]>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    let chakra: &'static [u8] = include_bytes!("../../assets/ChakraPetch-Regular.ttf");
-    fonts.font_data.insert("chakra".to_string(), egui::FontData::from_static(chakra));
+    // (Geist: made for screens, clean and tight; the owner's pick on style sheet 13. SIL Open Font License, see
+    // assets/Geist-OFL.txt)
+    let geist: &'static [u8] = include_bytes!("../../assets/Geist-Regular.ttf");
+    fonts.font_data.insert("geist".to_string(), egui::FontData::from_static(geist));
+    fonts.font_data.insert("geist_md".to_string(), egui::FontData::from_static(include_bytes!("../../assets/Geist-Medium.ttf")));
     if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        f.insert(0, "chakra".to_string());
+        f.insert(0, "geist".to_string());
     }
-    // a skin worn: its own font draws its playlist ("skin"); everything else reads in Inter, a face made for screens
+    // a skin worn: its own font draws its playlist ("skin"); everything else reads in Geist
     // (a skin's Arial and friends come out ragged at these sizes without Windows' hinting)
-    let inter: &'static [u8] = include_bytes!("../../assets/Inter-Regular.ttf");
-    let mut skin_fam = vec!["chakra".to_string()];
+    let mut skin_fam = vec!["geist".to_string()];
     if let Some(m) = main {
         fonts.font_data.insert("main".to_string(), egui::FontData::from_static(m));
-        fonts.font_data.insert("inter".to_string(), egui::FontData::from_static(inter));
-        if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-            f.insert(0, "inter".to_string());
-        }
         skin_fam.insert(0, "main".to_string());
     }
-    let base = if main.is_some() { inter } else { chakra };
+    let base = geist;
     for (name, bytes) in font::system_fallbacks() {
         // sit its letters on the same baseline as the main font's
         let tweak = font::baseline_tweak(base, bytes);
@@ -88,6 +86,9 @@ pub(crate) fn smooth_fonts(main: Option<&'static [u8]>) -> egui::FontDefinitions
         skin_fam.push(name.clone());
     }
     fonts.families.insert(egui::FontFamily::Name("skin".into()), skin_fam);
+    let mut ctl = vec!["geist_md".to_string()];
+    ctl.extend(fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default());
+    fonts.families.insert(egui::FontFamily::Name("ctl".into()), ctl);
     crate::studio::add_fonts(&mut fonts);
     fonts
 }

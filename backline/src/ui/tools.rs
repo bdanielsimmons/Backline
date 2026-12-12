@@ -151,6 +151,8 @@ impl App {
         // never narrower than what it shows
         let w = (w * crate::font::ui_scale()).max(crate::text_w(shown, 2.0) + 18.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
+        // (in a strip, `- value +`: the value between the keys, no box of its own)
+        crate::strip_well(ui.painter(), rect);
         let editing = self.ed.id == id;
         if editing && self.ebuf_id != id {
             self.ebuf = shown.to_string();
@@ -183,16 +185,22 @@ impl App {
         shown: String,
         tip: &str,
     ) {
-        if retro_btn_w(ui, "-", 28.0, false).tip(tip).clicked() {
-            acts.push(Action::Knob(k, -1));
+        // (one strip: the owner's pick on style sheet 13)
+        crate::strip(ui, |ui| {
+            if retro_btn_w(ui, "-", 28.0, false).tip(tip).clicked() {
+                acts.push(Action::Knob(k, -1));
+            }
+            if let Some(t) = self.entry(ui, id, w, &shown) {
+                acts.push(Action::SetKnob(k, t));
+            }
+            if retro_btn_w(ui, "+", 28.0, false).clicked() {
+                acts.push(Action::Knob(k, 1));
+            }
+        });
+        // (a little room after it, unless it's part of a bigger strip)
+        if !crate::in_strip() {
+            ui.add_space(6.0);
         }
-        if let Some(t) = self.entry(ui, id, w, &shown) {
-            acts.push(Action::SetKnob(k, t));
-        }
-        if retro_btn_w(ui, "+", 28.0, false).clicked() {
-            acts.push(Action::Knob(k, 1));
-        }
-        ui.add_space(6.0);
     }
 
     /// The speed presets and a box for any speed (25 to 250 percent), for a speed button's right-click menu.

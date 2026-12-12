@@ -1061,31 +1061,35 @@ impl App {
         // three rows, each centred: A and B; the loop's buttons and moving about; the speed
         centered_row(ui, "ab_row", |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if retro_btn_w(ui, "A", 34.0, false).tip("Set loop start  ([)").clicked() && active {
-                acts.push(Action::SetAAt(pos));
-            }
-            self.num_step(
-                ui,
-                acts,
-                F_LOOP_A,
-                78.0,
-                Knob::LoopA,
-                a_txt,
-                "Nudge loop start · Or type a time, like 1:23.5",
-            );
+            crate::strip(ui, |ui| {
+                if retro_btn_w(ui, "A", 34.0, false).tip("Set loop start  ([)").clicked() && active {
+                    acts.push(Action::SetAAt(pos));
+                }
+                self.num_step(
+                    ui,
+                    acts,
+                    F_LOOP_A,
+                    78.0,
+                    Knob::LoopA,
+                    a_txt,
+                    "Nudge loop start · Or type a time, like 1:23.5",
+                );
+            });
             divider(ui);
-            if retro_btn_w(ui, "B", 34.0, false).tip("Set loop end  (])").clicked() && active {
-                acts.push(Action::SetBAt(pos));
-            }
-            self.num_step(
-                ui,
-                acts,
-                F_LOOP_B,
-                78.0,
-                Knob::LoopB,
-                b_txt,
-                "Nudge loop end · Or type a time, like 2:05",
-            );
+            crate::strip(ui, |ui| {
+                if retro_btn_w(ui, "B", 34.0, false).tip("Set loop end  (])").clicked() && active {
+                    acts.push(Action::SetBAt(pos));
+                }
+                self.num_step(
+                    ui,
+                    acts,
+                    F_LOOP_B,
+                    78.0,
+                    Knob::LoopB,
+                    b_txt,
+                    "Nudge loop end · Or type a time, like 2:05",
+                );
+            });
         });
         ui.add_space(6.0);
         centered_row(ui, "loop_btns", |ui| {
@@ -1128,30 +1132,34 @@ impl App {
         centered_row(ui, "speed_row", |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             label(ui, "SPEED", 0.0);
-            // the usual speeds in a drop-down, and - / + for 1% at a time (click the number to type any, 25 to 250)
-            let sp = retro_btn_w(ui, "v", 34.0, false).tip("Speed presets");
-            let menu = ui.id().with("speed_menu");
-            if sp.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(menu));
-            }
-            egui::popup::popup_below_widget(ui, menu, &sp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                ui.set_min_width(110.0);
-                for pct in [25u32, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95, 100, 110, 125, 150] {
-                    let mark = if self.speed == pct { "> " } else { "   " };
-                    if menu_item(ui, &format!("{}{}%", mark, pct)) {
-                        acts.push(Action::Speed(pct));
-                    }
+            // - / + for 1% at a time (click the number to type any, 25 to 250), and the usual speeds in a drop-down
+            // from the chevron at the strip's end
+            crate::strip(ui, |ui| {
+                self.num_step(
+                    ui,
+                    acts,
+                    F_SPEED,
+                    64.0,
+                    Knob::Speed,
+                    format!("{}%", self.speed),
+                    "1% slower · Or type a speed, 25 to 250%",
+                );
+                let sp = retro_btn_w(ui, "", 30.0, false).tip("Speed presets");
+                crate::chevron(ui.painter(), sp.rect.center(), 3.5, crate::key_text(false));
+                let menu = ui.id().with("speed_menu");
+                if sp.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(menu));
                 }
+                egui::popup::popup_below_widget(ui, menu, &sp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    ui.set_min_width(110.0);
+                    for pct in [25u32, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95, 100, 110, 125, 150] {
+                        let mark = if self.speed == pct { "> " } else { "   " };
+                        if menu_item(ui, &format!("{}{}%", mark, pct)) {
+                            acts.push(Action::Speed(pct));
+                        }
+                    }
+                });
             });
-            self.num_step(
-                ui,
-                acts,
-                F_SPEED,
-                64.0,
-                Knob::Speed,
-                format!("{}%", self.speed),
-                "1% slower · Or type a speed, 25 to 250%",
-            );
         });
         ui.add_space(14.0);
 

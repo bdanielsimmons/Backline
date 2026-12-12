@@ -60,7 +60,14 @@ fn mfont(px: f32) -> egui::FontId {
     // (never so small it can't be read: the little notes under things)
     // (a skin's font - Arial and friends - reads small beside the stack at the same size: a step up)
     let k = if crate::winamp_ui::chrome_on() { 10.0 } else { 7.4 };
-    egui::FontId::proportional((px * k * ui_scale()).max(11.0))
+    let size = (px * k * ui_scale()).max(11.0);
+    // what you click (a button's words, a tab's, a picker's: `as_title` wraps them) in the look's Medium, and the big
+    // titles too, firmer (style sheet 13)
+    if crate::winamp_ui::titled() || px * k >= 26.0 {
+        egui::FontId::new(size, egui::FontFamily::Name("ctl".into()))
+    } else {
+        egui::FontId::proportional(size)
+    }
 }
 
 // ------------------------------------------------------------ panel scale

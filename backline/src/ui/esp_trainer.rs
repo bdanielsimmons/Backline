@@ -1155,12 +1155,14 @@ impl App {
                             self.t_check(now);
                         }
                     } else {
-                        if retro_btn(ui, "I GOT IT", false).tip("Y").clicked() {
-                            self.t_record(true, now);
-                        }
-                        if retro_btn(ui, "I MISSED IT", false).tip("N").clicked() {
-                            self.t_record(false, now);
-                        }
+                        crate::strip(ui, |ui| {
+                            if retro_btn(ui, "I GOT IT", false).tip("Y").clicked() {
+                                self.t_record(true, now);
+                            }
+                            if retro_btn(ui, "I MISSED IT", false).tip("N").clicked() {
+                                self.t_record(false, now);
+                            }
+                        });
                         if retro_btn(ui, "HEAR IT AGAIN", false).clicked() {
                             self.t_play_answer(now);
                         }

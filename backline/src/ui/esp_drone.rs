@@ -354,31 +354,34 @@ impl App {
                 }
             }
             if let Some(q) = &dq {
-                if q.answered {
-                    if retro_btn(ui, "NEXT", false).tip("Enter").clicked() {
-                        self.d_new(now);
-                    }
-                    if retro_btn(ui, "HEAR IT AGAIN", false).clicked() {
-                        let n = q.notes.clone();
-                        self.d_drone(&n, now);
-                    }
-                    if !q.right {
-                        if let Some(p) = q.picked {
-                            let h = &HARM[p];
-                            if retro_btn(ui, &format!("HEAR {}", h.name.to_uppercase()), false).tip("What you picked, voiced the same way").clicked() {
-                                let b = q.picked_inv.unwrap_or(0).min(dr_inv_count(h) - 1);
-                                let (n, ..) = dr_build(h, q.root, b, q.kind, d.range, POS[(d.gpos as usize).min(6)].1);
-                                self.d_drone(&n, now);
+                if q.answered && retro_btn(ui, "NEXT", false).tip("Enter").clicked() {
+                    self.d_new(now);
+                }
+                // the ways to hear it, one strip (style sheet 13)
+                crate::strip(ui, |ui| {
+                    if q.answered {
+                        if retro_btn(ui, "HEAR IT AGAIN", false).clicked() {
+                            let n = q.notes.clone();
+                            self.d_drone(&n, now);
+                        }
+                        if !q.right {
+                            if let Some(p) = q.picked {
+                                let h = &HARM[p];
+                                if retro_btn(ui, &format!("HEAR {}", h.name.to_uppercase()), false).tip("What you picked, voiced the same way").clicked() {
+                                    let b = q.picked_inv.unwrap_or(0).min(dr_inv_count(h) - 1);
+                                    let (n, ..) = dr_build(h, q.root, b, q.kind, d.range, POS[(d.gpos as usize).min(6)].1);
+                                    self.d_drone(&n, now);
+                                }
                             }
                         }
                     }
-                }
+                    if retro_btn(ui, "HEAR IT AS AN ARPEGGIO", false).tip("A").clicked() {
+                        let n = q.notes.clone();
+                        self.d_play(&n, "arp", 0.3, now);
+                    }
+                });
                 if retro_btn(ui, "STOP", false).tip("S").clicked() {
                     self.d_stop(0.8);
-                }
-                if retro_btn(ui, "HEAR IT AS AN ARPEGGIO", false).tip("A").clicked() {
-                    let n = q.notes.clone();
-                    self.d_play(&n, "arp", 0.3, now);
                 }
             }
             if ringing {

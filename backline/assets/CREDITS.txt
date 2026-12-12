@@ -3,9 +3,14 @@ tour.mp3
 Licensed under Creative Commons: By Attribution 4.0 License
 http://creativecommons.org/licenses/by/4.0/
 
-Silkscreen-Regular.ttf, Doto.ttf, IBMPlexMono-Regular.ttf (the Studio style's pixel, dot and typewriter faces)
+Geist-Regular.ttf, Geist-Medium.ttf (the text in every style but Studio, Medium on buttons and pickers)
+Geist: Copyright 2026 The Geist Project Authors. Licensed under the SIL Open Font License 1.1 (see Geist-OFL.txt).
+
+Silkscreen-Regular.ttf, Doto.ttf, JetBrainsMono-Regular.ttf, JetBrainsMono-Medium.ttf (the Studio style's pixel, dot
+and typewriter faces), IBMPlexMono-Regular.ttf (the phone app's marks)
 Silkscreen: Copyright 2001 The Silkscreen Project Authors. Doto: Copyright 2024 The Doto Project Authors.
-IBM Plex Mono: Copyright 2017 IBM Corp. All licensed under the SIL Open Font License 1.1 (see their -OFL.txt files).
+JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors. IBM Plex Mono: Copyright 2017 IBM Corp.
+All licensed under the SIL Open Font License 1.1 (see their -OFL.txt files).
 
 Sixtyfour.ttf, VT323-Regular.ttf (the Hardware style's screen types, Scanline and Terminal)
 Sixtyfour: Copyright 2021 The Sixtyfour Project Authors. VT323: Copyright 2011 The VT323 Project Authors.

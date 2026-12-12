@@ -123,6 +123,10 @@ mod styles {
 mod views {
     pub(crate) const STEM_ICONS: [[&str; 7]; 0] = [];
 }
+// (the ear drills' medal, drawn by the shared sentence of choices: the phone has no ear drills)
+mod esp_draw {
+    pub(crate) fn medal(_p: &eframe::egui::Painter, _c: eframe::egui::Pos2, _r: f32, _tier: Option<i32>) {}
+}
 #[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Repeat {

@@ -88,15 +88,23 @@ impl App {
         };
         ui.horizontal_wrapped(|ui| {
             crate::views::label(ui, "1  ROOT", 90.0);
-            for pc in 0..12 {
-                let name = theory::note_name(pc, false);
-                if retro_btn_w(ui, name, 40.0, self.cf_root == Some(pc)).clicked() {
-                    self.cf_root = Some(pc);
-                    // the same kind of chord on the new root, when one was picked
-                    if cur.is_some() && self.cf_fam.is_some() {
-                        self.chord_q = format!("{}{}", name, suffix_now);
+            let mut roots = |ui: &mut egui::Ui| {
+                for pc in 0..12 {
+                    let name = theory::note_name(pc, false);
+                    if retro_btn_w(ui, name, 40.0, self.cf_root == Some(pc)).clicked() {
+                        self.cf_root = Some(pc);
+                        // the same kind of chord on the new root, when one was picked
+                        if cur.is_some() && self.cf_fam.is_some() {
+                            self.chord_q = format!("{}{}", name, suffix_now);
+                        }
                     }
                 }
+            };
+            // the twelve as one pick-one track where they fit on the line (style sheets 13 and 14), else keys that wrap
+            if ui.available_width() >= 12.0 * 40.0 * crate::font::ui_scale() + 4.0 {
+                crate::choice_strip(ui, roots);
+            } else {
+                roots(ui);
             }
         });
         if let Some(root) = self.cf_root {
@@ -907,15 +915,25 @@ impl App {
         crate::improv::neck_view(ui, &dots, None);
         // which colour is which: click one to hear it
         ui.horizontal_wrapped(|ui| {
+            // (a colour and its key kept together, the room between pairs as spacing: a space after the last in a
+            // row would count past the page's edge)
+            let gap = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = gap + 10.0;
             for (gi, (label, g)) in grips.iter().enumerate() {
                 let Some(g) = g else { continue };
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::click());
-                ui.painter().rect_filled(r, 1.0, INV_COLS[gi % 4]);
                 let (bass, top) = label.split_once("  ").unwrap_or((label.as_str(), ""));
-                if retro_btn(ui, &format!("{}, {}", bass, top), false).tip("Play voicing").clicked() || resp.clicked() {
+                let name = format!("{}, {}", bass, top);
+                let guess = crate::winamp_ui::as_title(|| crate::text_w(&name, crate::ctl_px())) + 32.0 + 10.0 + gap;
+                let (hit, played) = crate::views::together(ui, ("inv_key", gi), guess, |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::click());
+                    ui.painter().rect_filled(r, 1.0, INV_COLS[gi % 4]);
+                    let b = retro_btn(ui, &name, false).tip("Play voicing");
+                    (resp.clicked(), b.clicked())
+                });
+                if hit || played {
                     acts.push(Action::PlayNotes(grip_notes(g)));
                 }
-                ui.add_space(10.0);
             }
         });
     }

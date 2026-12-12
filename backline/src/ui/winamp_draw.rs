@@ -1233,6 +1233,11 @@ pub(crate) fn as_title<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Whether what's drawn now is a control's label (inside `as_title`): it's written in the controls' face.
+pub(crate) fn titled() -> bool {
+    TITLE.with(|c| c.get())
+}
+
 pub(crate) fn display_case(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.chars().any(|c| c.is_uppercase()) {
         return std::borrow::Cow::Borrowed(text);

@@ -381,7 +381,7 @@ pub(crate) fn field_x(ui: &mut egui::Ui, ed: &mut Ed, id: u32, text: &mut String
     let focused = ed.id == id;
     let (lines, hoff, voff) = offsets(&chars, ed.cur, focused);
     let p = ui.painter();
-    if !FIELD_BARE.with(|b| b.get()) {
+    if !FIELD_BARE.with(|b| b.get()) && !crate::in_strip() {
         if crate::winamp_ui::chrome_on() {
             // (the owner's pick, 2026-11-24: a flat filled box with small corners, no sunken edge)
             p.rect_filled(rect, crate::corner(), pal().ink.gamma_multiply(0.09));

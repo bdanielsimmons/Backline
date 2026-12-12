@@ -717,7 +717,8 @@ impl App {
         let sec_i = sec as u8;
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(area), |ui| {
             // (a skin worn: room between the things on a page; the song tables stay flush, list_row sees to that)
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, if crate::winamp_ui::chrome_on() { GAP } else { 0.0 });
+            // (a little more room between keys under a skin: style sheet 14)
+            ui.spacing_mut().item_spacing = if crate::winamp_ui::chrome_on() { Vec2::new(10.0, GAP) } else { Vec2::new(8.0, 0.0) };
             match side {
                 Some(Side::Log) => return self.log_view(ui, acts),
                 Some(Side::Skins) => return self.skins_view(ui, acts),
