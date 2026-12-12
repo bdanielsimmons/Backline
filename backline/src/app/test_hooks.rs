@@ -395,8 +395,9 @@ Second line: comp lighter here.", m.1.note);
                 if let Some(v) = std::env::var("BACKLINE_CB_ORDER").ok().and_then(|v| v.parse::<u8>().ok()) {
                     app.cb_order = v.min(1);
                 }
+                // (with BACKLINE_CB_TYPE: the type's walk)
                 if let Some(v) = std::env::var("BACKLINE_CB_WALK").ok().and_then(|v| v.parse().ok()) {
-                    app.cb_view = 1;
+                    app.cb_view = if app.cb_view == 5 { 5 } else { 1 };
                     app.cb_at = v;
                     // BACKLINE_CB_TRY=<k>: with the k-th rule tried on the neck
                     if let Some(k) = std::env::var("BACKLINE_CB_TRY").ok().and_then(|k| k.parse().ok()) {

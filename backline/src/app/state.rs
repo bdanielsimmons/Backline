@@ -815,9 +815,13 @@ app_state! {
     cb_cad_start: usize,
     cb_cad_pick: [usize; 2] = [0, 0],
     cb_cad_step: usize,
-    /// TYPES: the chord type (in chord_book::CHORD_TYPES; m7b5 to start) and the root its grips are moved to
+    /// TYPES: the chord type (in chord_book::CHORD_TYPES; m7b5 to start) and the root its grips are moved to; the
+    /// place in the other walk (WALK's while TYPES is open, and the other way round); after OPEN on another string set,
+    /// the notes of the chord to land on there
     cb_type: usize = 5,
     cb_type_root: i32,
+    cb_type_at: usize,
+    cb_type_want: Option<Vec<i32>>,
     lab_pass: Option<Instant>,
     lab_last_pos: Option<(Instant, f32)>,
     lab_line_drag: Option<(f32, f32)>,

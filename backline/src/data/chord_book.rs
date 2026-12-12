@@ -364,7 +364,7 @@ impl Voicing {
         // over the root of a written name, read the way the name reads: minor (a b3, not a #9), a b5 ("b5", "ø",
         // "dim", "alt"), a #5 ("#5", "+", "aug"), a b6 when it says so
         if let Some((root, rest)) = self.written_root() {
-            let minor = (rest.starts_with('m') && !rest.starts_with("maj")) || rest.contains('ø');
+            let minor = (rest.starts_with('m') && !rest.starts_with("maj")) || rest.contains('ø') || rest.starts_with("dim");
             let flat5 = ["b5", "ø", "dim", "alt"].iter().any(|k| rest.contains(k));
             let sharp5 = ["#5", "+", "aug"].iter().any(|k| rest.contains(k));
             let rel: Vec<i32> = self.pcs.iter().map(|p| (p - root).rem_euclid(12)).collect();
@@ -1167,11 +1167,12 @@ impl Family {
                 let step = if d.abs() == 1 { "a half step" } else { "a whole step" };
                 let mut new_deg = Voicing { pcs: pcs.clone(), ..Default::default() }.degrees(self)[vi].clone();
                 let mut old_deg = deg[vi].clone();
-                // (a minor 3rd here is the chord's b3, not a #9; a raised 5th its #5)
+                // (a minor 3rd here is the chord's b3, not a #9; a raised 5th its #5, a lowered one its b5)
                 match (from, to) {
                     (4, 3) => new_deg = "b3".into(),
                     (3, 4) => old_deg = "b3".into(),
                     (7, 8) => new_deg = "#5".into(),
+                    (7, 6) => new_deg = "b5".into(),
                     _ => {}
                 }
                 let mut how = format!("{} {} {dir} {step} ({old_deg} to {new_deg})", voice_name(vi, n), a.spelled[vi]);
@@ -2319,32 +2320,64 @@ impl Set {
     }
 }
 
-/// A chord type TYPES looks for: its name, and over its root (in half steps) the tones it must have, at least one of
+/// A chord type TYPES walks: its name, and over its root (in half steps) the tones it must have, at least one of
 /// `any` (when there are some), and the others it may have. The root may always be there; nothing else may.
 pub struct ChordType {
     pub name: &'static str,
     need: &'static [i32],
     any: &'static [i32],
     may: &'static [i32],
+    /// its stations' four notes, in the places of a 7th chord's root, 3rd, 5th and 7th: a 6th in the 7th's place, a
+    /// sus4 in the 3rd's, a #11 or #5 in the 5th's; a 7b9 plays its b9 in the root's place, an altered chord its #9
+    /// there and its b13 for the 5th (no root: the grips players use)
+    core: [i32; 4],
+    /// where it resolves when it isn't a dominant (those go down a 5th or a half step): its homes' roots over its own,
+    /// major or minor, and why, in a line
+    homes: &'static [i32],
+    pub why: &'static str,
 }
 
 /// The types TYPES offers, in its menu's order.
 pub const CHORD_TYPES: [ChordType; 15] = [
-    ChordType { name: "maj7", need: &[4, 11], any: &[], may: &[2, 7, 9] },
-    ChordType { name: "maj7#11", need: &[4, 6, 11], any: &[], may: &[2, 7, 9] },
-    ChordType { name: "maj7#5", need: &[4, 8, 11], any: &[], may: &[2, 6] },
-    ChordType { name: "6", need: &[4, 9], any: &[], may: &[2, 7] },
-    ChordType { name: "m7", need: &[3, 10], any: &[], may: &[2, 5, 7, 9] },
-    ChordType { name: "m7b5", need: &[3, 6, 10], any: &[], may: &[2, 5, 8] },
-    ChordType { name: "m(maj7)", need: &[3, 11], any: &[], may: &[2, 5, 7, 9] },
-    ChordType { name: "m6", need: &[3, 9], any: &[], may: &[2, 5, 7] },
-    ChordType { name: "dim7", need: &[3, 6, 9], any: &[], may: &[2, 5, 8, 11] },
-    ChordType { name: "7", need: &[4, 10], any: &[], may: &[2, 7, 9] },
-    ChordType { name: "7sus4", need: &[5, 10], any: &[], may: &[2, 7, 9] },
-    ChordType { name: "7#11", need: &[4, 6, 10], any: &[], may: &[2, 7, 9] },
-    ChordType { name: "7b9", need: &[1, 4, 10], any: &[], may: &[3, 6, 7, 9] },
-    ChordType { name: "7alt", need: &[4, 10], any: &[1, 3, 8], may: &[6] },
-    ChordType { name: "7#5", need: &[4, 8, 10], any: &[], may: &[2, 6] },
+    ChordType { name: "maj7", need: &[4, 11], any: &[], may: &[2, 7, 9], core: [0, 4, 7, 11], homes: &[], why: "" },
+    ChordType { name: "maj7#11", need: &[4, 6, 11], any: &[], may: &[2, 7, 9], core: [0, 4, 6, 11], homes: &[], why: "" },
+    ChordType { name: "maj7#5", need: &[4, 8, 11], any: &[], may: &[2, 6], core: [0, 4, 8, 11], homes: &[], why: "" },
+    ChordType { name: "6", need: &[4, 9], any: &[], may: &[2, 7], core: [0, 4, 7, 9], homes: &[], why: "" },
+    ChordType { name: "m7", need: &[3, 10], any: &[], may: &[2, 5, 7, 9], core: [0, 3, 7, 10], homes: &[], why: "" },
+    ChordType {
+        name: "m7b5",
+        need: &[3, 6, 10],
+        any: &[],
+        may: &[2, 5, 8],
+        core: [0, 3, 6, 10],
+        homes: &[1, 10],
+        why: "Up a half step as a 9th chord without its root, or down a whole step as a minor iv chord. Major or minor.",
+    },
+    ChordType { name: "m(maj7)", need: &[3, 11], any: &[], may: &[2, 5, 7, 9], core: [0, 3, 7, 11], homes: &[], why: "" },
+    ChordType {
+        name: "m6",
+        need: &[3, 9],
+        any: &[],
+        may: &[2, 5, 7],
+        core: [0, 3, 7, 9],
+        homes: &[10, 7],
+        why: "Down a whole step as a 9th chord without its root, or down a 4th as a minor iv chord. Major or minor.",
+    },
+    ChordType {
+        name: "dim7",
+        need: &[3, 6, 9],
+        any: &[],
+        may: &[2, 5, 8, 11],
+        core: [0, 3, 6, 9],
+        homes: &[1, 4, 7, 10],
+        why: "Up a half step from any of its four notes, major or minor.",
+    },
+    ChordType { name: "7", need: &[4, 10], any: &[], may: &[2, 7, 9], core: [0, 4, 7, 10], homes: &[], why: "" },
+    ChordType { name: "7sus4", need: &[5, 10], any: &[], may: &[2, 7, 9], core: [0, 5, 7, 10], homes: &[], why: "" },
+    ChordType { name: "7#11", need: &[4, 6, 10], any: &[], may: &[2, 7, 9], core: [0, 4, 6, 10], homes: &[], why: "" },
+    ChordType { name: "7b9", need: &[1, 4, 10], any: &[], may: &[3, 6, 7, 9], core: [1, 4, 7, 10], homes: &[], why: "" },
+    ChordType { name: "7alt", need: &[4, 10], any: &[1, 3, 8], may: &[6], core: [3, 4, 8, 10], homes: &[], why: "" },
+    ChordType { name: "7#5", need: &[4, 8, 10], any: &[], may: &[2, 6], core: [0, 4, 8, 10], homes: &[], why: "" },
 ];
 
 impl ChordType {
@@ -2369,7 +2402,7 @@ impl ChordType {
             4 => "3",
             5 if self.need.contains(&5) => "4",
             5 => "11",
-            6 if minor => "b5",
+            6 if minor || self.name.ends_with("alt") => "b5",
             6 => "#11",
             7 => "5",
             8 if self.need.contains(&8) => "#5",
@@ -2379,6 +2412,37 @@ impl ChordType {
             10 => "b7",
             _ => "7",
         }
+    }
+
+    /// Notes over a root (half steps up from it), spelled as this type's degrees on `root_name` ("F#"); a dim7's 6
+    /// as its double-flat 7th (F#dim7 is F# A C Eb).
+    fn spell(&self, rel: &[i32], root: i32, root_name: &str) -> Vec<String> {
+        let sharps = root_name.contains('#');
+        let letter = |x: i32| if self.name == "dim7" && x == 9 { 7 } else { degree_letter(self.degree(x)) };
+        rel.iter().map(|x| spell_as(root_name, letter(*x), (x + root).rem_euclid(12), sharps)).collect()
+    }
+}
+
+/// A degree in words, for a title in capitals ("b3" is "minor 3rd").
+fn degree_words(d: &str) -> &'static str {
+    match d {
+        "R" => "root",
+        "b9" => "flat 9th",
+        "9" => "9th",
+        "#9" => "sharp 9th",
+        "b3" => "minor 3rd",
+        "3" => "3rd",
+        "4" => "4th",
+        "11" => "11th",
+        "#11" => "sharp 11th",
+        "b5" => "flat 5th",
+        "5" => "5th",
+        "#5" => "sharp 5th",
+        "b13" => "flat 13th",
+        "6" => "6th",
+        "13" => "13th",
+        "b7" => "7th",
+        _ => "major 7th",
     }
 }
 
@@ -2402,55 +2466,86 @@ pub struct Shape {
     pub rel: Vec<i32>,
     /// its CHORD_TYPES
     pub types: Vec<usize>,
-    /// the family and the voicing of it (group, voicing) it comes from, named the way the book names it
+    /// the family it comes from, and the voicing of it named the way the book names it
     pub fam: usize,
-    pub at: (usize, usize),
     pub from: String,
     /// the rule that makes it from that voicing: its kind and the notes it makes (to find it again among WALK's
     /// rules), and the change in words
     pub rule: Option<(&'static str, Vec<i32>)>,
     pub how: String,
     /// heard over another root than the one the book names it on (his "any grip in any function"): the note of it
-    /// that's the root now, as spelled there
+    /// that's the root now, as spelled there, and its degree in the book's chord
     pub reread: bool,
     pub heard_on: String,
+    pub heard_deg: String,
     /// how good a source: the book as written first, then the same grip over another root, then a rule
     pub rank: u8,
 }
 
-/// A shape as a chord of one type on a root: the grip, its name, the notes spelled from the root and their degrees.
-#[derive(Clone, Debug)]
-pub struct TypeGrip {
-    pub grip: [Option<u8>; 6],
-    pub name: String,
-    pub spelled: Vec<String>,
-    pub degrees: Vec<String>,
+impl Shape {
+    /// Where it comes from in the book, in words: "In the book as Em7b5 (Minor 7th in D)."
+    fn source(&self, set: &Set) -> String {
+        let fam = &set.families[self.fam];
+        let family = if fam.own_roots {
+            fam.name.split_once(':').map_or(fam.name.as_str(), |(_, t)| t).trim().to_string()
+        } else {
+            format!("{} in {}", fam.name, theory::note_name(fam.root, fam.sharps))
+        };
+        match &self.rule {
+            None if self.reread => format!("Same grip as the book's {} ({family}), heard over its {}.", self.from, self.heard_deg),
+            None => format!("In the book as {} ({family}).", self.from),
+            // (the rule's move counts from the book chord's root: heard over another, only which note is the root now)
+            Some((kind, _)) if self.reread => format!("{kind} on the book's {} ({family}), then heard over its {}.", self.from, self.heard_on),
+            Some((kind, _)) => {
+                // (the move itself, its degrees without the notes: those are the book chord's, in another key; not
+                // what it makes, named on another root)
+                let how = hide_notes(&self.how);
+                let how = how.split(": ").next().unwrap_or("").trim_end_matches('.');
+                let mut ch = how.chars();
+                let how = ch.next().map_or(String::new(), |c| c.to_lowercase().chain(ch).collect());
+                format!("{kind} on the book's {} ({family}): {how}.", self.from)
+            }
+        }
+    }
 }
 
-impl Shape {
-    pub fn rooted(&self) -> bool {
-        self.rel.contains(&0)
-    }
-
-    /// This shape as type `t` on `root` (spelled `root_name`, "F#"): None when it isn't that type, or doesn't fit
-    /// the strings.
-    pub fn on(&self, t: usize, root: i32, root_name: &str, strings: &[usize]) -> Option<TypeGrip> {
-        let ty = CHORD_TYPES.get(t)?;
-        if !self.types.contains(&t) {
-            return None;
+/// A move in words without its note names, for HIDE NAMES: which voice went which way and how far
+/// ("Alto F# to E (down a whole step)." becomes "Alto down a whole step.", a voice exchange loses its "(G and F#)").
+pub fn hide_notes(s: &str) -> String {
+    let core = |w: &str| w.trim_matches(|c: char| "(),.:;".contains(c)).to_string();
+    let is_note = |w: &str| {
+        let c = core(w);
+        let mut ch = c.chars();
+        matches!(ch.next(), Some('A'..='G')) && ch.all(|x| x == '#' || x == 'b')
+    };
+    // the punctuation a dropped word ended a phrase with (kept on the word before)
+    let tail = |w: &str| -> String { w.trim_end_matches(')').chars().rev().take_while(|c| ".;:,".contains(*c)).collect::<Vec<_>>().into_iter().rev().collect() };
+    let toks: Vec<&str> = s.split(' ').collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut k = 0;
+    while k < toks.len() {
+        let w = toks[k];
+        let pair = toks.get(k + 2).is_some_and(|x| is_note(x)) && matches!(toks.get(k + 1), Some(&"to") | Some(&"and"));
+        if is_note(w) && pair {
+            // "F# to E", "(G and F#)"
+            let t = tail(toks[k + 2]);
+            if let Some(last) = out.last_mut() {
+                last.push_str(&t);
+            }
+            k += 3;
+        } else if is_note(w) {
+            k += 1;
+        } else {
+            out.push(w.to_string());
+            k += 1;
         }
-        let pcs: Vec<i32> = self.rel.iter().map(|x| (x + root).rem_euclid(12)).collect();
-        // (a shape you can move: no open strings, when there's one low enough on the neck)
-        let closed = |g: &[Option<u8>; 6]| g.iter().flatten().all(|f| *f > 0);
-        let grip = [5u8, 6]
-            .iter()
-            .find_map(|r| theory::grips_on(&pcs, strings, true, *r).into_iter().find(|g| closed(g)))
-            .or_else(|| Voicing { pcs: pcs.clone(), ..Default::default() }.grip(strings))?;
-        let degrees: Vec<String> = self.rel.iter().map(|x| ty.degree(*x).to_string()).collect();
-        let sharps = root_name.contains('#');
-        let spelled = pcs.iter().zip(&degrees).map(|(p, d)| spell_as(root_name, degree_letter(d), *p, sharps)).collect();
-        let name = format!("{root_name}{}{}", ty.name, if self.rooted() { "" } else { " (no root)" });
-        Some(TypeGrip { grip, name, spelled, degrees })
+    }
+    let s = out.join(" ");
+    // "Alto (down a whole step)" reads as "Alto down a whole step"
+    if s.contains(" (up ") || s.contains(" (down ") {
+        s.replace(['(', ')'], "")
+    } else {
+        s
     }
 }
 
@@ -2462,7 +2557,7 @@ impl Set {
     pub fn shapes(&self) -> Vec<Shape> {
         let mut out: Vec<Shape> = Vec::new();
         let mut seen: std::collections::HashMap<Vec<i32>, usize> = std::collections::HashMap::new();
-        let mut add = |pcs: &[i32], spelled: &[String], home: Option<i32>, s: &Shape, base: u8| {
+        let mut add = |pcs: &[i32], spelled: &[String], degrees: &[String], home: Option<i32>, s: &Shape, base: u8| {
             let mut roots: Vec<i32> = pcs.to_vec();
             roots.sort();
             roots.dedup();
@@ -2488,8 +2583,10 @@ impl Set {
                 if found.is_some_and(|k| out[k].rank <= rank) {
                     continue;
                 }
-                let heard_on = if reread { pcs.iter().position(|p| *p == r).and_then(|k| spelled.get(k)).cloned().unwrap_or_default() } else { String::new() };
-                let new = Shape { rel: rel.clone(), types, reread, heard_on, rank, ..s.clone() };
+                let at = pcs.iter().position(|p| *p == r).filter(|_| reread);
+                let heard_on = at.and_then(|k| spelled.get(k)).cloned().unwrap_or_default();
+                let heard_deg = at.and_then(|k| degrees.get(k)).cloned().unwrap_or_default();
+                let new = Shape { rel: rel.clone(), types, reread, heard_on, heard_deg, rank, ..s.clone() };
                 match found {
                     Some(k) => out[k] = new,
                     None => {
@@ -2516,8 +2613,8 @@ impl Set {
                     None if fam.own_roots => v.own_chord().map(|s| s.root),
                     None => Some(fam.root),
                 };
-                let src = Shape { fam: fi, at: st.at, from: v.symbol(fam).replace("mMaj7", "m(maj7)"), ..Default::default() };
-                add(&v.pcs, &v.spelled, home, &src, 0);
+                let src = Shape { fam: fi, from: v.symbol(fam).replace("mMaj7", "m(maj7)"), ..Default::default() };
+                add(&v.pcs, &v.spelled, &v.degrees(fam), home, &src, 0);
                 for r in fam.rules(&walk, i, &self.strings) {
                     if r.strings != self.strings || r.grip.is_none() || r.kind == "Same notes" {
                         continue;
@@ -2525,11 +2622,141 @@ impl Set {
                     // (the rules that keep the root: a moved shape or a planed one is a chord on another root)
                     let keeps = !matches!(r.kind, "Rule of the fifth" | "Rule of the fourth" | "Planing");
                     let s = Shape { rule: Some((r.kind, r.pcs.clone())), how: r.how.clone(), ..src.clone() };
-                    add(&r.pcs, &r.spelled, if keeps { home } else { None }, &s, 20 + rule_rank(r.kind));
+                    add(&r.pcs, &r.spelled, &r.degrees, if keeps { home } else { None }, &s, 20 + rule_rank(r.kind));
                 }
             }
         }
         out
+    }
+}
+
+impl Set {
+    /// How this set's stations voice a 7th chord: for each station, low to high, which of the chord's root, 3rd, 5th
+    /// and 7th (0 to 3) each voice plays. From the book's first family whose stations are all four of those.
+    fn station_slots(&self) -> Vec<[usize; 4]> {
+        let slot = |r: i32| match r {
+            0 => Some(0),
+            3 | 4 => Some(1),
+            6..=8 => Some(2),
+            9..=11 => Some(3),
+            _ => None,
+        };
+        for f in self.families.iter().filter(|f| !f.own_roots) {
+            let Some(g) = f.groups.first().filter(|g| g.title.to_lowercase().contains("station") && !g.voicings.is_empty()) else {
+                continue;
+            };
+            let pats: Option<Vec<[usize; 4]>> = g
+                .voicings
+                .iter()
+                .map(|v| {
+                    let p: Vec<usize> = v.pcs.iter().map(|p| slot((p - f.root).rem_euclid(12))).collect::<Option<_>>()?;
+                    let mut q = p.clone();
+                    q.sort();
+                    (q == [0, 1, 2, 3]).then(|| [p[0], p[1], p[2], p[3]])
+                })
+                .collect();
+            if let Some(pats) = pats {
+                let mut out: Vec<[usize; 4]> = Vec::new();
+                for p in pats {
+                    if !out.contains(&p) {
+                        out.push(p);
+                    }
+                }
+                return out;
+            }
+        }
+        Vec::new()
+    }
+
+    /// Type `t` on `root` (spelled `root_name`, "F#") as a family to walk: its stations, voiced the way this set's
+    /// stations voice a 7th chord, then every other grip of the type in `shapes` (this set's, see `shapes`) grouped by
+    /// the note in the bass, a station's bass first (its path), the fewest notes from a station first. Each voicing's
+    /// note says where in the book it's from.
+    pub fn type_family(&self, t: usize, root: i32, root_name: &str, shapes: &[Shape]) -> Family {
+        let ty = &CHORD_TYPES[t];
+        let n = self.strings.len();
+        let pcs = |rel: &[i32]| -> Vec<i32> { rel.iter().map(|x| (x + root).rem_euclid(12)).collect() };
+        let voicing = |rel: &[i32], note: String| -> Voicing {
+            let spelled = ty.spell(rel, root, root_name);
+            let written = if !rel.contains(&0) {
+                format!("{root_name}{} (no root)", ty.name)
+            } else if rel[0] != 0 {
+                format!("{root_name}{}/{}", ty.name, spelled[0])
+            } else {
+                format!("{root_name}{}", ty.name)
+            };
+            Voicing { pcs: pcs(rel), spelled, note, written, ..Default::default() }
+        };
+        let fits = |rel: &[i32]| rel.len() == n && !all_grips(&pcs(rel), &self.strings).is_empty();
+        let found = |rel: &[i32]| shapes.iter().find(|s| s.rel == rel && s.types.contains(&t));
+        // the stations: the type's notes where this set's stations put a 7th chord's
+        let mut stations: Vec<Vec<i32>> = Vec::new();
+        for p in self.station_slots() {
+            let rel: Vec<i32> = p.iter().map(|&k| ty.core[k]).collect();
+            if fits(&rel) && !stations.contains(&rel) {
+                stations.push(rel);
+            }
+        }
+        let mut groups: Vec<Group> = Vec::new();
+        if !stations.is_empty() {
+            let voicings = stations
+                .iter()
+                .map(|rel| {
+                    let note = found(rel).map_or_else(|| "Voiced the way these strings' stations are.".to_string(), |s| s.source(self));
+                    voicing(rel, note)
+                })
+                .collect();
+            groups.push(Group { title: "Stations".into(), voicings });
+        }
+        // the rest, by the note in the bass: the stations' first, in their order, then the others up from the root
+        let mut rest: Vec<&Shape> = shapes.iter().filter(|s| s.types.contains(&t) && !stations.contains(&s.rel) && fits(&s.rel)).collect();
+        let class = |s: &Shape| match (&s.rule, s.reread) {
+            (None, false) => 0,
+            (None, true) => 1,
+            _ => 2,
+        };
+        let apart = |rel: &[i32]| stations.iter().map(|st| st.iter().zip(rel).filter(|(a, b)| a != b).count()).min().unwrap_or(0);
+        rest.sort_by_key(|s| (apart(&s.rel), class(s), s.rank));
+        let mut basses: Vec<i32> = Vec::new();
+        for b in stations.iter().map(|st| st[0]) {
+            if !basses.contains(&b) {
+                basses.push(b);
+            }
+        }
+        let mut others: Vec<i32> = rest.iter().map(|s| s.rel[0]).filter(|b| !basses.contains(b)).collect();
+        others.sort();
+        others.dedup();
+        basses.extend(others);
+        for b in basses {
+            let voicings: Vec<Voicing> = rest.iter().filter(|s| s.rel[0] == b).map(|s| voicing(&s.rel, s.source(self))).collect();
+            let Some(bass) = voicings.first().map(|v| v.spelled[0].clone()) else { continue };
+            groups.push(Group { title: format!("{bass} in the bass (the {})", degree_words(ty.degree(b))), voicings });
+        }
+        // its notes, the root first
+        let mut tones: Vec<i32> = vec![0];
+        for x in ty.core.iter().chain(ty.need).chain(ty.any).chain(ty.may) {
+            if !tones.contains(x) {
+                tones.push(*x);
+            }
+        }
+        let mut up = tones.clone();
+        up.sort();
+        let sharps = root_name.contains('#');
+        let mut about = format!("Every {root_name}{} grip on these strings the book has or a rule makes: the stations, then the rest by the note in the bass.", ty.name);
+        if !ty.homes.is_empty() {
+            let homes: Vec<&str> = ty.homes.iter().map(|h| theory::note_name(root + h, sharps)).collect();
+            about += &format!(" Resolves to {} major or minor.", homes.join(", "));
+        }
+        Family {
+            name: ty.name.to_string(),
+            root,
+            scale: pcs(&tones),
+            scale_text: ty.spell(&up, root, root_name).join(" "),
+            sharps,
+            about,
+            groups,
+            ..Default::default()
+        }
     }
 }
 
@@ -2696,13 +2923,24 @@ mod tests {
         let hd = shapes.iter().find(|s| s.rel == vec![0, 6, 10, 3]).expect("lower the 5th");
         let (kind, pcs) = hd.rule.clone().unwrap();
         assert!(hd.types.contains(&t("m7b5")) && kind == "Core rule" && hd.how.contains("lower the 5th") && pcs == vec![0, 6, 10, 3], "{hd:?}");
-        // moved to F# for Inner Urge: F# C E A, spelled and counted from F#
-        let g = hd.on(t("m7b5"), 6, "F#", &set.strings).expect("fits");
-        assert_eq!(g.name, "F#m7b5");
-        assert_eq!(g.spelled, vec!["F#", "C", "E", "A"]);
-        assert_eq!(g.degrees, vec!["R", "b5", "b7", "b3"]);
-        assert_eq!(g.grip, [None, None, Some(4), Some(5), Some(5), Some(5)], "a shape you can move");
-        assert!(hd.on(t("maj7"), 6, "F#", &set.strings).is_none(), "not a maj7");
+        // F#m7b5's own walk, for Inner Urge: its station is the book's station with the 5th lowered, spelled and
+        // counted from F#, and says where it's from
+        let fam = set.type_family(t("m7b5"), 6, "F#", &shapes);
+        assert_eq!(fam.groups[0].title, "Stations");
+        let st = &fam.groups[0].voicings[0];
+        assert_eq!((st.spelled.clone(), st.symbol(&fam)), (vec!["F#".to_string(), "C".into(), "E".into(), "A".into()], "F#m7b5".to_string()));
+        assert_eq!(st.degrees(&fam), vec!["R", "b5", "b7", "b3"]);
+        assert_eq!(st.note, "Core rule on the book's Cm7 (Minor 7th in C): tenor down a half step (5 to b5).");
+        let w = fam.walk(&set.strings, Order::ByStation);
+        assert_eq!(w.steps[0].grip, Some([None, None, Some(4), Some(5), Some(5), Some(5)]));
+        // the rest by bass, each with where it's from; it resolves up a half step (F#m7b5 is D9 without its root)
+        assert!(fam.groups.len() > 1 && fam.groups[1..].iter().all(|g| g.title.contains(" in the bass (the ")), "{:?}", fam.groups);
+        assert!(fam.order().iter().all(|&at| !fam.voicing(at).note.is_empty()));
+        let res = fam.resolutions(set, &w, 0);
+        assert!(res.iter().any(|r| r.name.starts_with('G') && r.stated), "{:?}", res.iter().map(|r| &r.name).collect::<Vec<_>>());
+        // a dim7 reads as one: b3, b5, 6
+        let dim = set.type_family(t("dim7"), 0, "C", &shapes);
+        assert_eq!(dim.groups[0].voicings[0].degrees(&dim), vec!["R", "b5", "6", "b3"]);
         // a shape is kept once
         let mut rels: Vec<&Vec<i32>> = shapes.iter().map(|s| &s.rel).collect();
         let n = rels.len();
@@ -2729,21 +2967,12 @@ mod tests {
             println!("{} ({} ms, {} shapes): {}", s.name, ms, shapes.len(), counts.join(", "));
             // BACKLINE_CB_TYPE=m7b5: that type's grips on F#, each with where it comes from
             if let Some(t) = std::env::var("BACKLINE_CB_TYPE").ok().and_then(|n| CHORD_TYPES.iter().position(|c| c.name == n)) {
-                for x in shapes.iter().filter(|x| x.types.contains(&t)) {
-                    let g = x.on(t, 6, "F#", &s.strings);
-                    let how = match &x.rule {
-                        Some((k, _)) => format!("{k}: {}", x.how),
-                        None => "book".into(),
-                    };
-                    println!(
-                        "   {:28} {:24} from {} ({}){} [{}]",
-                        g.as_ref().map_or("-".into(), |g| format!("{} {}", g.name, g.spelled.join(" "))),
-                        g.as_ref().map_or(String::new(), |g| g.degrees.join(" ")),
-                        x.from,
-                        s.families[x.fam].name,
-                        if x.reread { format!(", over its {}", x.heard_on) } else { String::new() },
-                        how
-                    );
+                let fam = s.type_family(t, 6, "F#", &shapes);
+                for g in &fam.groups {
+                    println!("   {}", g.title.to_uppercase());
+                    for v in &g.voicings {
+                        println!("      {:24} {:16} {}", format!("{} {}", v.symbol(&fam), v.spelled.join(" ")), v.degrees(&fam).join(" "), v.note);
+                    }
                 }
             }
         }
