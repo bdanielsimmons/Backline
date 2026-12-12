@@ -427,7 +427,9 @@ pub fn built_name(rel: &[i32]) -> Option<String> {
     let min3 = has(3) && !maj3;
     let sharp9 = has(3) && maj3;
     let sus4 = !maj3 && !min3 && has(5);
-    let sus2 = !maj3 && !min3 && !sus4 && has(2);
+    // (a 9 with a 6 and a #11 is the Lydian 6/9 without its 3rd, not a sus2: F/Eb, Eb69#11(no3))
+    let lydian = has(2) && has(9) && has(6) && !has(7);
+    let sus2 = !maj3 && !min3 && !sus4 && has(2) && !lydian;
     let (b7, maj7) = (has(10), has(11));
     let fifth = has(7);
     let dimish = min3 && has(6) && !fifth;
@@ -570,7 +572,10 @@ pub fn built_name(rel: &[i32]) -> Option<String> {
             s.push_str("b5");
         } else if has(6) && fifth && (maj3 || min3) {
             used.push(6);
-            s.push_str("add#11");
+            s.push_str(if s.contains('6') { "#11" } else { "add#11" });
+        } else if lydian && !min3 && !maj3 && s == "69" {
+            used.push(6);
+            s.push_str("#11(no3)");
         }
         if no3 && fifth && s.is_empty() {
             s.push('5');

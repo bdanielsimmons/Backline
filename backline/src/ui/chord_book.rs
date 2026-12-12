@@ -384,6 +384,19 @@ fn cb_grid(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(10.0);
 }
 
+/// A title in capitals, its note names as written ("Eb in the bass" is "Eb IN THE BASS", not "EB").
+fn caps_but_notes(s: &str) -> String {
+    s.split(' ')
+        .map(|w| {
+            let core = w.trim_matches(|c: char| "(),:;.".contains(c));
+            let mut ch = core.chars();
+            let note = matches!(ch.next(), Some('A'..='G')) && ch.clone().count() > 0 && ch.all(|c| c == '#' || c == 'b');
+            if note { w.to_string() } else { w.to_uppercase() }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The notes a grip sounds, low to high.
 fn grip_pitches(g: &[Option<u8>; 6]) -> Vec<i32> {
     crate::chords::grip_notes(g)
@@ -732,7 +745,7 @@ impl App {
             if !mine.is_empty() {
                 parts.push((format!("STARRED ({})", mine.len()), mine.clone()));
             }
-            parts.extend(f.groups.iter().map(|(t, s)| (t.to_uppercase(), s.clone())));
+            parts.extend(f.groups.iter().map(|(t, s)| (caps_but_notes(t), s.clone())));
             for (title, steps) in &parts {
                 if !title.is_empty() {
                     section_header(ui, title);
@@ -1105,7 +1118,7 @@ impl App {
         // where we are
         let at = match station_no {
             Some(m) => format!("STATION {}", m + 1),
-            None => f.groups.iter().find(|g| g.1.contains(&i)).map(|g| g.0.to_uppercase()).unwrap_or_default(),
+            None => f.groups.iter().find(|g| g.1.contains(&i)).map(|g| caps_but_notes(&g.0)).unwrap_or_default(),
         };
         let head = format!("{at}  ·  {} of {}", i + 1, n);
         dim_line(ui, &head, &head);
@@ -2535,6 +2548,13 @@ mod tests {
         assert_eq!(on, vec!["2 3 4 5", "1 2 3 4"]);
         assert_eq!(super::chapter_title("Secundal: Two"), "Two");
         assert_eq!(super::cb_part("Secundal: One"), 4);
+    }
+
+    #[test]
+    fn titles_in_capitals_keep_their_note_names() {
+        assert_eq!(super::caps_but_notes("Eb in the bass (the root)"), "Eb IN THE BASS (THE ROOT)");
+        assert_eq!(super::caps_but_notes("Bb, Db and F# in the bass"), "Bb, Db AND F# IN THE BASS");
+        assert_eq!(super::caps_but_notes("A in the bass"), "A IN THE BASS");
     }
 
     #[test]
