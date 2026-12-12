@@ -7,7 +7,7 @@ use crate::chart;
 use crate::{Knob, Opt};
 use crate::font::{ptext, ptext_fit, text_w};
 use crate::views::{dim_line, field, label, F_CHART, F_IREAL};
-use crate::{bh, check_box, fill_rect, inset, lcd_box, outline, pal, para, retro_btn, retro_btn_w, Action, App, Tip};
+use crate::{bh, check_box, fill_rect, inset, lcd_box, outline, pal, para, retro_btn, retro_btn_fit, retro_btn_w, Action, App, Tip};
 use eframe::egui::{self, Align, Color32, Pos2, Rect, Sense, Vec2};
 use std::time::{Duration, Instant};
 

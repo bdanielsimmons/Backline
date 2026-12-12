@@ -98,7 +98,9 @@ impl App {
                 None if self.chart_tr == 0 => "CONCERT".to_string(),
                 None => format!("+{}", self.chart_tr),
             };
-            let kr = retro_btn(ui, &chip, self.chart_tr != 0).tip("Key · Click for any key or horn part");
+            // (as wide as its widest key, so changing key moves nothing beside it)
+            let faces = ["CONCERT", "KEY Db", "KEY Eb", "KEY Gb", "KEY Ab", "KEY Bb", "+10", "+11"];
+            let kr = retro_btn_fit(ui, &chip, &faces, self.chart_tr != 0).tip("Key · Click for any key or horn part");
             let mut keys: Vec<(String, i32)> =
                 vec![("CONCERT (C)".into(), 0), ("Bb HORNS".into(), 2), ("Eb HORNS".into(), 9), ("F HORN".into(), 7)];
             let t0 = tonic.unwrap_or(0);
@@ -228,7 +230,8 @@ impl App {
         };
         // an open or shut padlock and its word: clear at a glance which it is
         let (icon, word) = if self.chart_lock { ("lock", "LOCKED") } else { ("unlock", "FOLLOWING") };
-        let w = text_w(word, 1.6) + 34.0;
+        // (as wide as the longer word either way, so switching moves nothing beside it)
+        let w = text_w("FOLLOWING", 1.6).max(text_w("LOCKED", 1.6)) + 34.0;
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         let p = ui.painter();

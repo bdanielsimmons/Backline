@@ -489,6 +489,11 @@ Second line: comp lighter here.", m.1.note);
             }
             Ok("reading") => app.sec = Sec::Reading,
             Ok("chords") => app.sec = Sec::Chords,
+            // NOTES ON THE NECK, under CHORDS > SHAPES
+            Ok("neck") => {
+                app.sec = Sec::Chords;
+                app.chords_tab = 11;
+            }
             Ok("lines") => {
                 app.sec = Sec::Lines;
                 // BACKLINE_LN_TAB=<tab number>: that LINES tab (5 = ATONAL)
@@ -941,7 +946,7 @@ static OK_CLIPS: std::sync::Mutex<Vec<Rect>> = std::sync::Mutex::new(Vec::new())
 
 /// Pixel-font text drawn at `r` by painter `p` (only while scanning).
 pub(crate) fn note_text(p: &egui::Painter, r: Rect, text: &str) {
-    if scan_on() {
+    if scan_on() || jumps_on() {
         DOTS.lock().unwrap_or_else(|e| e.into_inner()).push((p.layer_id(), p.clip_rect(), r, text.to_string()));
     }
 }
@@ -1082,4 +1087,223 @@ pub(crate) fn scan_layout(ctx: &egui::Context) {
             told.push(f);
         }
     }
+}
+
+// ------------------------------------------------------------------ the jump check
+/// BACKLINE_JUMPS=1 (test copies): the copy clicks each button on its page in turn (and what a click brings into
+/// view), and logs "jumps: ..." when the button clicked, or one beside it on its row, has moved once the click has had
+/// its effect: a button sliding out from under the pointer. A click that leaves the page has the page opened again.
+/// Ends with "jumps: done".
+pub(crate) fn jumps_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| hidden_test_copy() && std::env::var_os("BACKLINE_JUMPS").is_some())
+}
+
+/// A button on screen: its id, the words on it, where.
+#[derive(Clone)]
+struct Btn {
+    id: egui::Id,
+    label: String,
+    r: Rect,
+}
+
+/// The check under way: the buttons to click (the page's, then what clicks brought into view), how far along, the
+/// click being watched (the button, every button before it, when), and the press / release to send.
+#[derive(Default)]
+struct Jumps {
+    todo: Vec<Btn>,
+    at: usize,
+    home: Vec<String>,
+    watch: Option<(Btn, Vec<Btn>, f64)>,
+    press: Option<(Pos2, u8)>,
+    wait_until: f64,
+    clicks: usize,
+    told: Vec<String>,
+    over: bool,
+}
+
+static JUMPS: std::sync::Mutex<Option<Jumps>> = std::sync::Mutex::new(None);
+
+/// Buttons that would take the check off somewhere else, or change things it can't undo (the window, files, the
+/// accounts, sounds): never clicked.
+const JUMPS_NOT: [&str; 34] = [
+    "DELETE", "REMOVE", "CLEAR", "QUIT", "EXIT", "SIGN ", "LOG ", "RESET", "ERASE", "FORGET", "RESTART", "UPDATE",
+    "OPEN", "CHOOSE", "BROWSE", "IMPORT", "EXPORT", "PICK", "FOLDER", "SAVE AS", "DOWNLOAD", "GET ", "RECORD", "SITE",
+    "GITHUB", "TIDAL", "SHARE", "SEND", "SPLIT", "STEM", "LINK", "MINI", "POP", "FULL SCREEN",
+];
+
+/// The buttons drawn this frame on the page itself (not menus or tips), with the words drawn on them.
+fn jump_buttons(ctx: &egui::Context) -> Vec<Btn> {
+    let dots: Vec<(egui::LayerId, Rect, Rect, String)> = if scan_on() {
+        DOTS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    } else {
+        std::mem::take(&mut *DOTS.lock().unwrap_or_else(|e| e.into_inner()))
+    };
+    let mut texts: Vec<Seen> = dots.into_iter().map(|(layer, clip, r, text)| Seen { layer, clip, r, text: text.trim().to_string() }).collect();
+    let mut boxes = Vec::new();
+    let layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().collect());
+    ctx.graphics(|g| {
+        for l in layers {
+            if let Some(list) = g.get(l) {
+                for cs in list.all_entries() {
+                    scan_walk(&cs.shape, cs.clip_rect, l, &mut texts, &mut boxes);
+                }
+            }
+        }
+    });
+    let screen = ctx.screen_rect();
+    let mut out: Vec<Btn> = Vec::new();
+    ctx.viewport(|v| {
+        for (layer, list) in v.this_pass.widgets.layers() {
+            if !matches!(layer.order, egui::Order::Background | egui::Order::Middle) {
+                continue;
+            }
+            for w in list {
+                let r = w.interact_rect;
+                if !w.sense.click || w.sense.drag || !w.enabled || !screen.contains_rect(r) {
+                    continue;
+                }
+                if r.width() < 8.0 || r.height() < 8.0 || r.width() > 360.0 || r.height() > 48.0 {
+                    continue;
+                }
+                let mut on: Vec<&Seen> = texts.iter().filter(|t| t.layer == *layer && r.contains(t.r.center()) && !t.text.is_empty()).collect();
+                on.sort_by(|a, b| a.r.min.x.total_cmp(&b.r.min.x));
+                // (words drawn twice a hair apart, for weight or a shadow, once)
+                let mut words: Vec<&Seen> = Vec::new();
+                for t in on {
+                    if !words.iter().any(|w| w.text == t.text && (w.r.min - t.r.min).length() < 4.0) {
+                        words.push(t);
+                    }
+                }
+                let mut label = words.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+                label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+                if label.chars().count() > 40 {
+                    label = label.chars().take(40).collect();
+                }
+                if label.is_empty() {
+                    label = format!("(icon at {:.0},{:.0})", r.min.x, r.min.y);
+                }
+                out.push(Btn { id: w.id, label, r });
+            }
+        }
+    });
+    out.sort_by(|a, b| (a.r.min.y / 6.0).floor().total_cmp(&(b.r.min.y / 6.0).floor()).then(a.r.min.x.total_cmp(&b.r.min.x)));
+    out
+}
+
+/// The button now that was `b` a moment ago: by its id, or else the one with its words nearest its old place.
+fn jump_find<'a>(b: &Btn, now: &'a [Btn]) -> Option<&'a Btn> {
+    // (a lit button can lose its words to the check, its own id and size still say it's the one)
+    let icon = |l: &str| l.starts_with("(icon");
+    let alike = |n: &Btn| (n.r.width() - b.r.width()).abs() <= b.r.width() * 0.25 + 4.0 && (n.r.height() - b.r.height()).abs() <= 4.0;
+    now.iter().find(|n| n.id == b.id && (n.label == b.label || ((icon(&n.label) || icon(&b.label)) && alike(n)))).or_else(|| {
+        now.iter().filter(|n| n.label == b.label).min_by(|x, y| (x.r.min - b.r.min).length().total_cmp(&(y.r.min - b.r.min).length()))
+    })
+}
+
+/// The press and release of the check's click, put in the window's input.
+pub(crate) fn jumps_input(raw: &mut egui::RawInput) {
+    if !jumps_on() {
+        return;
+    }
+    let mut j = JUMPS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(j) = j.as_mut() else { return };
+    if let Some((p, step)) = j.press {
+        let m = egui::Modifiers::default();
+        raw.events.push(egui::Event::PointerMoved(p));
+        raw.events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: step == 0, modifiers: m });
+        j.press = if step == 0 { Some((p, 1)) } else { None };
+    }
+}
+
+/// Each frame of a jump check (after the page is drawn).
+pub(crate) fn jumps_tick(app: &mut App, ctx: &egui::Context) {
+    if !jumps_on() {
+        return;
+    }
+    ctx.request_repaint();
+    let now = ctx.input(|i| i.time);
+    let page = std::env::var("BACKLINE_OPEN").unwrap_or_default();
+    let btns = jump_buttons(ctx);
+    let mut g = JUMPS.lock().unwrap_or_else(|e| e.into_inner());
+    let j = g.get_or_insert_with(Jumps::default);
+    if j.over || now < 5.0 || j.press.is_some() || now < j.wait_until {
+        return;
+    }
+    let say = |j: &mut Jumps, s: String| {
+        if !j.told.contains(&s) {
+            crate::api::log(&format!("jumps: {}: {}", page, s));
+            j.told.push(s);
+        }
+    };
+    // (the practice window's own buttons are tried on its page only: on every other page they'd use up the clicks)
+    let pass = ctx.cumulative_pass_nr();
+    let dock_top = app.tm.export_pill.filter(|(n, _)| pass.saturating_sub(*n) <= 2 && page != "practice").map(|(_, r)| r.min.y - 4.0);
+    let ok = |b: &Btn| {
+        let up = b.label.to_uppercase();
+        !JUMPS_NOT.iter().any(|w| up.contains(w))
+            && !(b.label.starts_with("(icon") && b.r.min.y < 40.0)
+            && !dock_top.is_some_and(|y| b.r.min.y >= y)
+    };
+    if j.home.is_empty() && j.todo.is_empty() {
+        j.todo = btns.iter().filter(|b| ok(b)).cloned().collect();
+        j.home = btns.iter().map(|b| b.label.clone()).collect();
+        crate::api::log(&format!("jumps: {}: {} buttons", page, j.todo.len()));
+    }
+    // the click watched: has the button (or one beside it) moved?
+    if let Some((b, before, _)) = j.watch.take() {
+        let left = {
+            let still = j.home.iter().filter(|l| btns.iter().any(|n| &n.label == *l)).count();
+            still * 10 < j.home.len() * 4
+        };
+        if left {
+            say(j, format!("\"{}\" leaves the page", b.label));
+            app.open_for_test();
+            j.wait_until = now + 1.5;
+            return;
+        }
+        if let Some(n) = jump_find(&b, &btns) {
+            let d = n.r.min - b.r.min;
+            if d.length() > 2.5 {
+                say(j, format!("\"{}\" moved {:.0},{:.0} when clicked (at {:.0},{:.0})", b.label, d.x, d.y, b.r.min.x, b.r.min.y));
+            }
+        }
+        for o in before.iter().filter(|o| o.id != b.id && (o.r.center().y - b.r.center().y).abs() < 6.0) {
+            if let Some(n) = jump_find(o, &btns) {
+                let d = n.r.min - o.r.min;
+                if d.length() > 2.5 {
+                    say(j, format!("clicking \"{}\" moved \"{}\" {:.0},{:.0} (at {:.0},{:.0})", b.label, o.label, d.x, d.y, o.r.min.x, o.r.min.y));
+                }
+            }
+        }
+        // what the click brought into view is clicked next
+        let fresh: Vec<Btn> = btns
+            .iter()
+            .filter(|n| ok(n) && !before.iter().any(|o| o.label == n.label) && !j.todo.iter().any(|t| t.label == n.label))
+            .cloned()
+            .collect();
+        let at = j.at;
+        for (k, f) in fresh.into_iter().enumerate() {
+            j.todo.insert(at + k, f);
+        }
+    }
+    if j.clicks >= 120 || now > 200.0 {
+        j.over = true;
+        crate::api::log(&format!("jumps: {}: done ({} clicks, stopped early)", page, j.clicks));
+        return;
+    }
+    // the next button still on screen
+    while j.at < j.todo.len() {
+        let t = j.todo[j.at].clone();
+        j.at += 1;
+        if let Some(b) = jump_find(&t, &btns) {
+            j.press = Some((b.r.center(), 0));
+            j.watch = Some((b.clone(), btns.clone(), now));
+            j.clicks += 1;
+            j.wait_until = now + 0.8;
+            return;
+        }
+    }
+    j.over = true;
+    crate::api::log(&format!("jumps: {}: done ({} clicks)", page, j.clicks));
 }

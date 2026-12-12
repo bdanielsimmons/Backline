@@ -20,7 +20,7 @@ impl App {
         egui::Area::new(egui::Id::new("pack_panel")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(
             ctx,
             |ui| {
-                egui::Frame::none().fill(pal().app_bg).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(16.0).show(ui, |ui| {
+                egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(16.0).show(ui, |ui| {
                     ui.set_width(440.0_f32.min(screen.width() - 40.0));
                     title_line(ui, "OPEN A PACK", 3.0, pal().ink);
                     para(ui, "Choose what to import. Each item unlocks its part of the app.", pal().ink2);
@@ -121,7 +121,7 @@ impl App {
             .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                egui::Frame::none().fill(pal().app_bg).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(16.0).show(
+                egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(16.0).show(
                     ui,
                     |ui| {
                         ui.set_width(520.0_f32.min(screen.width() - 40.0));

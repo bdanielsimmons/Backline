@@ -38,61 +38,342 @@ impl App {
         Lab { how: self.es().labels, root }
     }
 
-    pub(crate) fn t_menus(&mut self, ui: &mut egui::Ui) {
-        if self.esp_menu(ui, "esp_mode", "TEST", &["NAME IT", "SING IT", "SING BACK"], |s| s.mode, |s, v| s.mode = v) {
-            self.t_reset_q();
-        }
-        if self.es().mode == 2 {
-            if self.esp_menu(ui, "esp_echo", "SING BACK", &["ONE NOTE", "INTERVAL", "TRIAD", "7TH CHORD"], |s| s.echo, |s, v| s.echo = v) {
-                self.t_reset_q();
-            }
-        } else if self.esp_menu(ui, "esp_kind", "PRACTICE", &["INTERVALS", "CHORDS", "SCALES"], |s| s.kind, |s, v| s.kind = v) {
-            self.t_reset_q();
-        }
-        // the level (chords in NAME IT and SING IT have none)
-        let s = self.es().clone();
-        if !(s.kind == 1 && s.mode != 2) {
-            let (list, which) = Self::t_list(&s);
-            let (_, cur) = Self::t_level(&s);
-            let items: Vec<String> = list
-                .iter()
-                .enumerate()
-                .map(|(k, l)| {
-                    let b = badge(rank_from(s.ranks.get(&Self::rank_key(&s, k + 1)).map(|v| v.as_slice()).unwrap_or(&[])));
-                    let name = l.name.to_uppercase();
-                    if b.is_empty() {
-                        format!("{}  {}", k + 1, name)
-                    } else {
-                        format!("{}  {}  \u{00b7} {}", k + 1, name, b)
-                    }
-                })
-                .collect();
-            let refs: Vec<&str> = items.iter().map(|x| x.as_str()).collect();
-            let face = format!("{}  {}", cur + 1, list[cur].name.to_uppercase());
-            if let Some(k) = crate::dropdown_face(ui, "esp_level", "LEVEL", &refs, cur, &face) {
-                if k != cur {
-                    let st = self.es();
-                    match which {
-                        2 => st.flevel = k as u8,
-                        1 => st.ilevel = k as u8,
-                        _ => st.level = k as u8,
-                    }
-                    self.store_dirty = true;
-                    self.t_reset_q();
+    /// The level list's choices for a menu: number, name and the rank earned on it.
+    fn t_level_items(s: &EspState) -> Vec<String> {
+        let (list, _) = Self::t_list(s);
+        list.iter()
+            .enumerate()
+            .map(|(k, l)| {
+                let b = badge(rank_from(s.ranks.get(&Self::rank_key(s, k + 1)).map(|v| v.as_slice()).unwrap_or(&[])));
+                let name = l.name.to_uppercase();
+                if b.is_empty() {
+                    format!("{}  {}", k + 1, name)
+                } else {
+                    format!("{}  {}  \u{00b7} {}", k + 1, name, b)
                 }
+            })
+            .collect()
+    }
+
+    /// Level `k` (from 0) in the list in play.
+    fn t_set_level(&mut self, k: usize) {
+        let s = self.es().clone();
+        let (list, which) = Self::t_list(&s);
+        let (_, cur) = Self::t_level(&s);
+        let k = k.min(list.len() - 1);
+        if k == cur {
+            return;
+        }
+        let st = self.es();
+        match which {
+            2 => st.flevel = k as u8,
+            1 => st.ilevel = k as u8,
+            _ => st.level = k as u8,
+        }
+        self.store_dirty = true;
+        self.t_reset_q();
+    }
+
+    /// The trainer has levels (chords named or sung have none).
+    fn t_leveled(s: &EspState) -> bool {
+        !(s.kind == 1 && s.mode != 2)
+    }
+
+    /// The rank on a level (from 1) of the list in play: its tier for a medal (None: not tried).
+    fn t_tier(s: &EspState, n: usize) -> Option<i32> {
+        rank_from(s.ranks.get(&Self::rank_key(s, n)).map(|v| v.as_slice()).unwrap_or(&[])).map(|r| r.tier)
+    }
+
+    /// The level said in words, as the sentence has it: "up to a perfect 5th", "within an octave".
+    fn level_phrase(l: &Level, which: u8) -> String {
+        let a = |n: i32| -> String {
+            let w = match n {
+                1 => "half step".to_string(),
+                2 => "whole step".to_string(),
+                _ => iv_long(n),
+            };
+            let an = w.starts_with('o') || w.starts_with('a') || w.starts_with("11") || w.starts_with('8');
+            if w == "two octaves" {
+                w
+            } else {
+                format!("{} {}", if an { "an" } else { "a" }, w)
             }
+        };
+        match which {
+            1 => format!("up to {}", a(l.max)),
+            2 if l.max > 12 => l.name.to_lowercase(),
+            2 if l.down == 0 => format!("up to {} above", a(l.max)),
+            2 => format!("up to {} above, {} below", a(l.max), a(l.down)),
+            _ => l.name.to_lowercase(),
+        }
+    }
+
+    /// The trainer's choices as one sentence ("Name 2 notes up to a perfect 5th, played together over a new root each
+    /// time, on piano."): each underlined part opens its choices; the level's medal after the level.
+    pub(crate) fn t_sentence(&mut self, ui: &mut egui::Ui) {
+        let s = self.es().clone();
+        let mode = (s.mode as usize).min(2);
+        let mut bits: Vec<Bit> = Vec::new();
+        let pick = |id: &'static str, face: &str, items: &[&str], sel: usize, tip: &'static str| Bit::Pick {
+            id,
+            face: face.to_string(),
+            items: items.iter().map(|x| x.to_string()).collect(),
+            sel,
+            tip,
+        };
+        bits.push(pick("esp_s_mode", ["Name", "Sing", "Sing back"][mode], &["NAME IT", "SING IT", "SING BACK"], mode, "Name it, sing it from the root, or sing it back"));
+        bits.push(Bit::Words(" ".into()));
+        if mode == 2 {
+            let e = (s.echo as usize).min(3);
+            bits.push(pick("esp_s_echo", ["one note", "an interval", "a triad", "a 7th chord"][e], &["ONE NOTE", "AN INTERVAL", "A TRIAD", "A 7TH CHORD"], e, "What you sing back"));
+        } else {
+            let kind = (s.kind as usize).min(2);
+            let notes = (s.notes as usize).min(5);
+            let face = match kind {
+                1 => "chords".to_string(),
+                2 => "scales".to_string(),
+                _ if notes == 5 => "2 to 6 notes".to_string(),
+                _ => format!("{} notes", notes + 2),
+            };
+            let sel = match kind {
+                1 => 6,
+                2 => 7,
+                _ => notes,
+            };
+            bits.push(pick("esp_s_what", &face, &["2 NOTES", "3 NOTES", "4 NOTES", "5 NOTES", "6 NOTES", "2 TO 6 NOTES", "CHORDS", "SCALES"], sel, "Intervals (how many notes), chords or scales"));
+        }
+        if Self::t_leveled(&s) {
+            let (lv, k) = Self::t_level(&s);
+            let (_, which) = Self::t_list(&s);
+            bits.push(Bit::Words(" ".into()));
+            let items = Self::t_level_items(&s);
+            let refs: Vec<&str> = items.iter().map(|x| x.as_str()).collect();
+            bits.push(pick("esp_s_level", &Self::level_phrase(&lv, which), &refs, k, "The level: or click a key below"));
+            bits.push(Bit::Medal(Self::t_tier(&s, k + 1)));
+        }
+        if mode != 2 {
+            let st = (s.style as usize).min(2);
+            bits.push(Bit::Words(", played ".into()));
+            bits.push(pick("esp_s_style", ["together", "in a fast arpeggio", "in a slow arpeggio"][st], &["TOGETHER", "FAST ARPEGGIO", "SLOW ARPEGGIO"], st, ""));
+            bits.push(Bit::Words(" over ".into()));
+        } else {
+            bits.push(Bit::Words(", over ".into()));
         }
         let keys = Self::key_items();
         let refs: Vec<&str> = keys.iter().map(|x| x.as_str()).collect();
-        if self.esp_menu(ui, "esp_root", "ROOT", &refs, |s| if s.fixed { s.key + 1 } else { 0 }, |s, v| {
-            s.fixed = v > 0;
-            if v > 0 {
-                s.key = v - 1;
+        let root_sel = if s.fixed { s.key as usize + 1 } else { 0 };
+        let root_face = if s.fixed { NOTE[s.key as usize % 12].to_string() } else { "a new root each time".to_string() };
+        bits.push(pick("esp_s_root", &root_face, &refs, root_sel, "A new root each question, or one key"));
+        bits.push(Bit::Words(", on ".into()));
+        let snd = (s.sound as usize).min(2);
+        bits.push(pick("esp_s_sound", ["piano", "guitar", "a sine wave"][snd], &["PIANO", "GUITAR", "SINE WAVE"], snd, ""));
+        bits.push(Bit::Words(".".into()));
+        let Some((b, i)) = crate::sentence(ui, &bits, 2.6) else { return };
+        let Bit::Pick { id, .. } = &bits[b] else { return };
+        let st = self.es();
+        let reset = match *id {
+            "esp_s_mode" => {
+                st.mode = i as u8;
+                true
             }
-        }) {
+            "esp_s_echo" => {
+                st.echo = i as u8;
+                true
+            }
+            "esp_s_what" => {
+                match i {
+                    6 => st.kind = 1,
+                    7 => st.kind = 2,
+                    n => {
+                        st.kind = 0;
+                        st.notes = n as u8;
+                    }
+                }
+                true
+            }
+            "esp_s_level" => {
+                self.t_set_level(i);
+                false
+            }
+            "esp_s_style" => {
+                st.style = i as u8;
+                false
+            }
+            "esp_s_root" => {
+                st.fixed = i > 0;
+                if i > 0 {
+                    st.key = i as u8 - 1;
+                }
+                true
+            }
+            _ => {
+                st.sound = i as u8;
+                false
+            }
+        };
+        self.store_dirty = true;
+        if reset {
             self.t_reset_q();
         }
-        self.esp_menu(ui, "esp_sound", "SOUND", &["PIANO", "GUITAR", "SINE"], |s| s.sound, |s, v| s.sound = v);
+    }
+
+    /// Under the sentence: which views show the answer, as switches, and SETTINGS for the rest.
+    pub(crate) fn t_switches(&mut self, ui: &mut egui::Ui) {
+        let s = self.es().clone();
+        ui.horizontal_wrapped(|ui| {
+            label(ui, "SHOW IT ON", 0.0);
+            for (k, name) in ["KEYBOARD", "SHEET MUSIC", "GUITAR TAB"].iter().enumerate() {
+                if check_box(ui, name, s.views[k]).clicked() {
+                    let st = self.es();
+                    st.views[k] = !st.views[k];
+                    if !st.views.iter().any(|x| *x) {
+                        st.views[0] = true;
+                    }
+                    self.store_dirty = true;
+                }
+            }
+            ui.add_space(12.0);
+            if retro_btn(ui, "SETTINGS", self.esp.settings).tip("More choices").clicked() {
+                self.esp.settings = !self.esp.settings;
+            }
+        });
+    }
+
+    /// The level as a keyboard (intervals and scales): the keys from the root up to the level lit, the level's own top
+    /// key darker, each key's interval under it and the medal you earned on the level it ends; a click on a key sets
+    /// the level up to there. Then your rank on the level and what earns the next.
+    pub(crate) fn t_level_keys(&mut self, ui: &mut egui::Ui) {
+        let s = self.es().clone();
+        if !Self::t_leveled(&s) {
+            return;
+        }
+        let (list, which) = Self::t_list(&s);
+        let (lv, cur) = Self::t_level(&s);
+        let fixed = which == 2;
+        let (lo, hi) = if fixed { (-12, 12) } else { (0, 24) };
+        // the level a key's interval ends (from 0), and the level a click on it sets
+        let ends = |k: i32| -> Option<usize> {
+            match which {
+                1 => (k >= 1).then(|| k as usize - 1),
+                2 if k > 0 => list.iter().position(|l| l.max == k && l.down == (k - 1).max(0) && l.max <= 12).or_else(|| list.iter().position(|l| l.max == k)),
+                2 if k < 0 => list.iter().position(|l| l.down == -k && l.max <= 12),
+                2 => None,
+                _ => list.iter().position(|l| l.max == k),
+            }
+        };
+        let sets = |k: i32| -> usize {
+            match which {
+                1 => (k.max(1) - 1) as usize,
+                2 if k > 0 => list.iter().position(|l| l.max >= k).unwrap_or(0),
+                2 if k < 0 => list.iter().position(|l| l.down >= -k).unwrap_or(0),
+                2 => 0,
+                _ => list.iter().position(|l| l.max >= k).unwrap_or(list.len() - 1),
+            }
+        };
+        let lit = |k: i32| k <= lv.max && k >= -lv.down;
+        let top = |k: i32| k == lv.max || (fixed && lv.down > 0 && k == -lv.down);
+        let black = |k: i32| [1, 3, 6, 8, 10].contains(&k.rem_euclid(12));
+        let whites: Vec<i32> = (lo..=hi).filter(|k| !black(*k)).collect();
+        let sc = crate::font::ui_scale();
+        let ww = ((ui.available_width() - 8.0) / whites.len() as f32).clamp(16.0, 44.0 * sc);
+        let w = ww * whites.len() as f32;
+        let (wh, bk) = (84.0 * sc, 52.0 * sc);
+        let lab_h = 34.0 * sc;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, wh + lab_h), Sense::hover());
+        let keys_r = Rect::from_min_size(rect.min, Vec2::new(w, wh));
+        let p = ui.painter().clone();
+        let base = dr::root_col();
+        let lite = base.lerp_to_gamma(Color32::WHITE, 0.62);
+        let deep = base.lerp_to_gamma(Color32::BLACK, 0.3);
+        let mut hit: Vec<(Rect, i32, bool)> = Vec::new();
+        for (n, k) in whites.iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(keys_r.min.x + n as f32 * ww, keys_r.min.y), Vec2::new(ww - 1.0, wh));
+            hit.push((r, *k, false));
+        }
+        for (n, k) in whites.iter().enumerate() {
+            let b = k + 1;
+            if b <= hi && black(b) {
+                let x = keys_r.min.x + n as f32 * ww + ww * 0.66;
+                hit.push((Rect::from_min_size(Pos2::new(x, keys_r.min.y), Vec2::new(ww * 0.68, bk)), b, true));
+            }
+        }
+        // (the pointer over a key: the black ones are on top)
+        let hover = ui.input(|i| i.pointer.hover_pos()).filter(|h| keys_r.contains(*h));
+        let over = hover.and_then(|h| hit.iter().rev().find(|(r, _, _)| r.contains(h)).map(|x| x.1));
+        for (r, k, is_black) in &hit {
+            let fill = if top(*k) {
+                deep
+            } else if lit(*k) {
+                if *is_black {
+                    base
+                } else {
+                    lite
+                }
+            } else if *is_black {
+                Color32::from_rgb(5, 6, 12)
+            } else {
+                Color32::from_rgb(214, 216, 230)
+            };
+            p.rect_filled(*r, 3.0, fill);
+            if over == Some(*k) {
+                p.rect_stroke(*r, 3.0, Stroke::new(2.0_f32, pal().ink));
+            }
+            if *k == 0 {
+                // the root
+                p.circle_filled(Pos2::new(r.center().x, r.max.y - 10.0), 4.0, deep);
+            }
+        }
+        // under each white key its interval, and the medal of the level it ends; over each black key the same
+        for (r, k, is_black) in &hit {
+            let name = if *k == 0 { "R".to_string() } else { format!("{}{}", if *k < 0 { "\u{2193}" } else { "" }, iv_short(k.abs())) };
+            let (ty, my) = if *is_black { (r.max.y - 12.0, r.max.y - 26.0) } else { (rect.max.y - lab_h + 10.0, rect.max.y - lab_h + 25.0) };
+            let col = if *is_black { Color32::WHITE } else { pal().ink2 };
+            crate::font::keep_caps(|| crate::font::ptext_fit(&p, Pos2::new(r.center().x, ty), Align::Center, &name, 1.0, r.width() + 6.0, col));
+            if let Some(l) = ends(*k) {
+                let t = Self::t_tier(&s, l + 1);
+                if t.is_some() {
+                    dr::medal(&p, Pos2::new(r.center().x, my), (5.5 * sc).min(r.width() * 0.3), t);
+                }
+            }
+        }
+        // a click sets the level
+        let resp = ui.interact(keys_r, ui.id().with("esp_level_keys"), Sense::click());
+        if let Some(k) = over {
+            let to = sets(k);
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip(format!("Level {}: {}", to + 1, list[to].name));
+            if resp.clicked() {
+                self.t_set_level(to);
+            }
+        }
+        // your rank here, and what earns the next
+        let arr = s.ranks.get(&Self::rank_key(&s, cur + 1)).cloned().unwrap_or_default();
+        let last: Vec<u8> = arr[arr.len().saturating_sub(10)..].to_vec();
+        let hits = last.iter().filter(|x| **x == 1).count();
+        let r = rank_from(&arr);
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let (mr, _) = ui.allocate_exact_size(Vec2::new(20.0, bh()), Sense::hover());
+            dr::medal(ui.painter(), mr.center(), 8.0, r.as_ref().map(|r| r.tier));
+            let (now, next) = match &r {
+                None => ("Not tried yet".to_string(), "10 answers earn a rank".to_string()),
+                Some(r) if r.tier < 0 => (format!("{} of 10 answered", r.n), format!("{} more for a rank", 10 - r.n)),
+                Some(r) => {
+                    let up = crate::esp_core::RANKS.iter().rev().find(|x| x.2 > r.tier);
+                    let more = up.map(|x| (x.0 as usize * 10).div_ceil(100).saturating_sub(hits));
+                    (
+                        format!("{} \u{00b7} {} of your last 10 right", r.name, hits),
+                        match (up, more) {
+                            (Some(x), Some(m)) if m > 0 => format!("{} more right for {}", m, x.1),
+                            (Some(x), _) => format!("Keep it up for {}", x.1),
+                            _ => "The top rank".to_string(),
+                        },
+                    )
+                }
+            };
+            say_inline(ui, &now, pal().ink);
+            ui.add_space(10.0);
+            say_inline(ui, &next, dr::good());
+        });
     }
 
     pub(crate) fn t_settings(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -129,13 +410,8 @@ impl App {
                 }
             });
         }
+        // (how many notes and how they're played are in the sentence)
         crate::views::centered_row(ui, "esp_t3", |ui| {
-            if s.mode != 2 && s.kind == 0 && self.esp_menu(ui, "esp_notes", "NOTES", &["2", "3", "4", "5", "6", "MIXED"], |s| s.notes, |s, v| s.notes = v) {
-                self.t_reset_q();
-            }
-            if s.mode != 2 {
-                self.esp_menu(ui, "esp_style", "PLAYBACK", &["TOGETHER", "FAST ARPEGGIO", "SLOW ARPEGGIO"], |s| s.style, |s, v| s.style = v);
-            }
             if s.mode == 0 {
                 self.esp_menu(ui, "esp_rootref", "ROOT", &["IN THE SOUND", "ROOT FIRST", "ROOT FIRST, THEN WITHOUT IT"], |s| s.root_ref, |s, v| s.root_ref = v);
             }
@@ -144,19 +420,6 @@ impl App {
                 self.esp_menu(ui, "esp_dir", "DIRECTION", &["UP", "DOWN", "MIXED"], |s| s.dir, |s, v| s.dir = v);
             }
             self.esp_menu(ui, "esp_labels", "SHOW AS", &["INTERVALS", "SCALE DEGREES", "LETTERS", "SOLFEGE"], |s| s.labels, |s, v| s.labels = v);
-        });
-        crate::views::centered_row(ui, "esp_t4", |ui| {
-            label(ui, "SHOW THE ANSWER ON", 0.0);
-            for (k, name) in ["KEYBOARD", "SHEET MUSIC", "GUITAR TAB"].iter().enumerate() {
-                if check_box(ui, name, s.views[k]).clicked() {
-                    let st = self.es();
-                    st.views[k] = !st.views[k];
-                    if !st.views.iter().any(|x| *x) {
-                        st.views[0] = true;
-                    }
-                    self.store_dirty = true;
-                }
-            }
         });
         crate::views::centered_row(ui, "esp_t5", |ui| {
             if s.mode != 0 {
@@ -511,7 +774,7 @@ impl App {
             }
         }
         self.esp_sfx(right);
-        self.esp_day(right, now);
+        self.esp_day(right, now, 0);
         // the level's rank
         let before = rank_from(self.es().ranks.get(&key).map(|v| v.as_slice()).unwrap_or(&[]));
         let arr = self.es().ranks.entry(key).or_default();
@@ -911,7 +1174,8 @@ impl App {
                 }
             }
         });
-        if let Some((t, ok)) = self.esp.result.clone() {
+        // (named, the answer shows as chips over the keys)
+        if let Some((t, ok)) = self.esp.result.clone().filter(|_| s.mode != 0) {
             ui.add_space(4.0);
             say(ui, &t, 2.0, if ok { dr::good() } else { dr::bad() });
         }
@@ -960,14 +1224,103 @@ impl App {
                 _ => "Intervals above the root".to_string(),
             }
         };
-        say(ui, &head, 1.5, pal().dim);
         let items = self.t_pad_items();
         let answered = q.as_ref().is_some_and(|q| q.answered);
-        let w = if s.kind == 0 { 92.0 } else { 150.0 };
+        // your last answers as dots
+        ui.horizontal(|ui| {
+            say_inline(ui, "LAST 20", pal().ink2);
+            dots(ui, &s.last20);
+        });
+        // the answer as big chips: what it was, and what you picked when it wasn't that
+        if let Some(q) = q.as_ref().filter(|q| q.answered) {
+            ui.add_space(4.0);
+            let name = |it: PadItem| -> String {
+                match it {
+                    PadItem::Iv(i) => {
+                        if fixed {
+                            format!("{}{}", if i < 0 { "\u{2193}" } else { "" }, iv_short(i.abs()))
+                        } else {
+                            iv_short(i)
+                        }
+                    }
+                    PadItem::Chord(c) => CHORDS[c].short.to_string(),
+                    PadItem::Scale(k) => SCALES[k].short.to_string(),
+                }
+            };
+            let (was, wrong): (Vec<PadItem>, Vec<PadItem>) = if q.iv_q() {
+                (
+                    q.ivs.iter().copied().map(PadItem::Iv).collect(),
+                    self.esp.picked.iter().copied().filter(|i| !q.ivs.contains(i)).map(PadItem::Iv).collect(),
+                )
+            } else if let Some(c) = q.chord {
+                (vec![PadItem::Chord(c)], self.esp.pick.filter(|p| *p != c).map(PadItem::Chord).into_iter().collect())
+            } else if let Some(sc) = q.scale {
+                let fr = fragment(&SCALES[sc], lv.max);
+                (vec![PadItem::Scale(sc)], self.esp.pick.filter(|p| fragment(&SCALES[*p], lv.max) != fr).map(PadItem::Scale).into_iter().collect())
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                say_inline_h(ui, "IT WAS", pal().ink2, 34.0);
+                for it in was {
+                    dr::answer_chip(ui, &name(it), true);
+                }
+                if !wrong.is_empty() {
+                    ui.add_space(10.0);
+                    say_inline_h(ui, "YOU PICKED", pal().ink2, 34.0);
+                    for it in wrong {
+                        dr::answer_chip(ui, &name(it), false);
+                    }
+                }
+            });
+        }
+        ui.add_space(6.0);
+        say(ui, &head, 1.5, pal().dim);
+        let sc = crate::font::ui_scale();
+        // (the keys as wide as lets them all sit on one row, within reason)
+        let fams = {
+            let mut v: Vec<usize> = items.iter().map(|it| match it {
+                PadItem::Iv(i) => dr::iv_family(*i),
+                PadItem::Chord(c) => CHORDS[*c].group + 1,
+                PadItem::Scale(k) => SCALES[*k].group + 1,
+            }).collect();
+            v.dedup();
+            v.len()
+        };
+        // (when they can't, even rows of them: 4 and 4, not 7 and 1)
+        let avail = ui.available_width() - 8.0;
+        let gaps = |per: usize| 6.0 * per.saturating_sub(1) as f32 + 12.0 * fams.saturating_sub(1) as f32;
+        let (lo, hi, h) = if s.kind == 0 { (62.0, 96.0 * sc, 70.0 * sc) } else { (110.0, 150.0 * sc, 64.0 * sc) };
+        let n_items = items.len().max(1);
+        let mut rows = 1;
+        while rows < n_items && (avail - gaps(n_items.div_ceil(rows))) / (n_items.div_ceil(rows) as f32) < lo {
+            rows += 1;
+        }
+        let per = n_items.div_ceil(rows);
+        let size = Vec2::new(((avail - gaps(per)) / per as f32).clamp(lo, hi), h);
         let kr = key_root(s.key);
+        // (a family's keys together, a wider gap before the next family)
+        let fam = |it: &PadItem| -> usize {
+            match it {
+                PadItem::Iv(i) => dr::iv_family(*i),
+                PadItem::Chord(c) => CHORDS[*c].group + 1,
+                PadItem::Scale(k) => SCALES[*k].group + 1,
+            }
+        };
+        let mut prev: Option<usize> = None;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-            for it in items {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 8.0);
+            for (n, it) in items.into_iter().enumerate() {
+                let f = fam(&it);
+                if n > 0 && n % per == 0 {
+                    ui.end_row();
+                    prev = None;
+                }
+                if prev.is_some_and(|p| p != f) {
+                    ui.add_space(12.0);
+                }
+                prev = Some(f);
                 let (big, small, st) = match it {
                     PadItem::Iv(i) => {
                         let a = i.abs();
@@ -1049,7 +1402,8 @@ impl App {
                         (SCALES[k].short.to_string(), lab.lab_set(&fr[..fr.len().min(7)]), st)
                     }
                 };
-                if dr::pad_btn(ui, &big, &small, st, w, !answered).clicked() {
+                let num = (n < 9 && s.mode == 0).then_some(n + 1);
+                if dr::pad_key(ui, &big, &small, st, size, dr::family_col(f), num, !answered).clicked() {
                     match it {
                         PadItem::Iv(i) => self.t_toggle(i, now),
                         PadItem::Chord(c) | PadItem::Scale(c) => self.t_pick(c, now),

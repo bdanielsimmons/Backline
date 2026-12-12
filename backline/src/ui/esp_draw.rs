@@ -30,6 +30,41 @@ fn soft() -> Color32 {
     pal().display.lerp_to_gamma(pal().panel_lt, 0.4)
 }
 
+/// A rank's colour by tier: Learning, Bronze, Silver, Gold, Master.
+pub(crate) fn tier_col(t: i32) -> Color32 {
+    match t {
+        4 => Color32::from_rgb(106, 79, 192),
+        3 => Color32::from_rgb(210, 161, 42),
+        2 => Color32::from_rgb(154, 164, 177),
+        1 => Color32::from_rgb(184, 115, 58),
+        _ => Color32::from_rgb(141, 143, 148),
+    }
+}
+
+/// A rank's medal, centred on `c`, `r` across half: a coin in its tier's colour (Master: a star on it), a ring while
+/// it's learning or under ten answers (-1), a dashed ring when it's not been tried (None).
+pub(crate) fn medal(p: &egui::Painter, c: Pos2, r: f32, tier: Option<i32>) {
+    match tier {
+        None => {
+            let pts: Vec<Pos2> = (0..=36).map(|k| c + Vec2::angled(k as f32 / 36.0 * std::f32::consts::TAU) * (r - 1.0)).collect();
+            for k in (0..36).step_by(2) {
+                p.line_segment([pts[k], pts[k + 1]], Stroke::new(1.3_f32, pal().dim));
+            }
+        }
+        Some(t) if t < 1 => {
+            p.circle_stroke(c, r - 1.0, Stroke::new(1.6_f32, pal().ink2));
+        }
+        Some(t) => {
+            p.circle_filled(c, r, tier_col(t));
+            if t >= 4 {
+                crate::views::star(p, c, r * 0.62, true, Color32::WHITE);
+            } else {
+                p.circle_stroke(c, r * 0.55, Stroke::new(1.2_f32, Color32::from_white_alpha(140)));
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ keyboard
 
 /// A piano keyboard from `lo` to `hi` (widened to whole octaves, C to B), the marked keys filled.
@@ -583,6 +618,107 @@ pub(crate) fn pad_btn(ui: &mut egui::Ui, big: &str, small: &str, st: PadState, w
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         resp
+    }
+}
+
+/// A family's colour on the answer keys: the root, 2nds, 3rds, 4th to 5th, 6ths, 7ths, the octave (and, for chords and
+/// scales, their groups in the same order).
+pub(crate) fn family_col(f: usize) -> Color32 {
+    match f {
+        0 => Color32::from_rgb(141, 143, 148),
+        1 => Color32::from_rgb(47, 143, 138),
+        2 => Color32::from_rgb(58, 118, 196),
+        3 => Color32::from_rgb(123, 110, 224),
+        4 => Color32::from_rgb(201, 152, 31),
+        5 => Color32::from_rgb(196, 74, 122),
+        _ => Color32::from_rgb(110, 120, 140),
+    }
+}
+
+/// An interval's family (`family_col`): 2nds, 3rds, 4th to 5th, 6ths, 7ths, octaves; compound ones as their simple.
+pub(crate) fn iv_family(i: i32) -> usize {
+    let a = i.abs();
+    if a == 0 {
+        return 0;
+    }
+    if a % 12 == 0 {
+        return 6;
+    }
+    match a % 12 {
+        1 | 2 => 1,
+        3 | 4 => 2,
+        5..=7 => 3,
+        8 | 9 => 4,
+        _ => 5,
+    }
+}
+
+/// A big answer key: a band of its family's colour along the top, its number key in the corner, a big name over a
+/// small one; picked, right, wrong, the answer missed, or dimmed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pad_key(ui: &mut egui::Ui, big: &str, small: &str, st: PadState, size: Vec2, band: Color32, num: Option<usize>, enabled: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    let hover = enabled && resp.hovered();
+    let (fill, edge, ink) = match st {
+        PadState::Plain => (if hover { pal().panel_hover } else { soft() }, pal().groove, pal().ink),
+        PadState::Picked => (root_col().gamma_multiply(0.3), root_col(), pal().ink),
+        PadState::Right => (good().gamma_multiply(0.3), good(), pal().ink),
+        PadState::Wrong => (bad().gamma_multiply(0.3), bad(), pal().ink),
+        PadState::Missed => (soft(), good(), pal().ink),
+        PadState::Dim => (soft(), pal().groove, pal().dim),
+    };
+    p.rect_filled(r, 4.0, fill);
+    // the family's band
+    let band_r = Rect::from_min_size(r.min, Vec2::new(r.width(), 6.0));
+    p.rect_filled(band_r, egui::Rounding { nw: 4.0, ne: 4.0, sw: 0.0, se: 0.0 }, if st == PadState::Dim { band.gamma_multiply(0.4) } else { band });
+    if st == PadState::Missed {
+        let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        for k in 0..4 {
+            p.extend(egui::Shape::dashed_line(&[pts[k], pts[k + 1]], Stroke::new(2.0_f32, edge), 5.0, 4.0));
+        }
+    } else {
+        p.rect_stroke(r, 4.0, Stroke::new(if st == PadState::Plain { 1.0_f32 } else { 2.0_f32 }, edge));
+    }
+    if let Some(n) = num {
+        crate::font::keep_caps(|| ptext(p, Pos2::new(r.min.x + 7.0, r.min.y + 15.0), Align::Min, &n.to_string(), 1.0, pal().dim));
+    }
+    let big_px = if big.chars().count() <= 4 { 3.2 } else { 2.4 };
+    let big_y = if small.is_empty() { r.center().y + 3.0 } else { r.center().y - 2.0 };
+    crate::font::keep_caps(|| {
+        crate::font::ptext_fit(p, Pos2::new(r.center().x, big_y), Align::Center, big, big_px, r.width() - 12.0, ink);
+        if !small.is_empty() {
+            // (a narrow key says it shorter before it cuts it: "perf. 4th", "root")
+            let room = r.width() - 8.0;
+            let short;
+            let small = if crate::font::text_w(small, 1.2) > room {
+                short = small.split(" (").next().unwrap_or(small).replace("perfect ", "perf. ").replace("augmented ", "aug. ").replace("diminished ", "dim. ");
+                short.as_str()
+            } else {
+                small
+            };
+            crate::font::ptext_fit(p, Pos2::new(r.center().x, r.max.y - 12.0), Align::Center, small, 1.2, room, pal().ink2);
+        }
+    });
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// A big chip of an answer: green for right, red (struck through) for a wrong pick.
+pub(crate) fn answer_chip(ui: &mut egui::Ui, text: &str, right: bool) {
+    let px = 2.4;
+    let w = crate::font::text_w(text, px) + 22.0;
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::hover());
+    let p = ui.painter();
+    let c = if right { good() } else { bad() };
+    p.rect_filled(r, 4.0, c.gamma_multiply(0.22));
+    p.rect_stroke(r, 4.0, Stroke::new(1.5_f32, c));
+    crate::font::keep_caps(|| ptext(p, r.center(), Align::Center, text, px, pal().ink));
+    if !right {
+        p.hline(r.min.x + 8.0..=r.max.x - 8.0, r.center().y, Stroke::new(1.6_f32, c));
     }
 }
 

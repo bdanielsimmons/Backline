@@ -643,6 +643,9 @@ pub struct Store {
     pub ear_quiet: bool,
     /// the atonal drills: their choices, and where you are in SCALE IN INTERVALS
     pub ear_atonal: EarAtonal,
+    /// EAR's landing page: the drills shown big (by key; None: Ear and Voice's three), and the drill last opened
+    pub ear_big: Option<Vec<String>>,
+    pub ear_last: String,
     /// EAR > NOTES ON THE NECK: each spot's record, the strings with every fret in, your choices, the sessions
     pub neck: NeckStats,
     /// EAR > EAR AND VOICE: your choices and record
@@ -871,6 +874,8 @@ pub struct EspState {
     pub rts: Vec<f32>,
     /// each day's (right, answered), all three parts together; when they last answered (seconds since 1970)
     pub days: BTreeMap<String, (u32, u32)>,
+    /// each day's (right, answered) for each part on its own (trainer, drone, pitch)
+    pub part_days: BTreeMap<String, [(u32, u32); 3]>,
     pub last_at: i64,
     /// each level's last 20 answers (by "kind:m or f<key>:level", levels from 1)
     pub ranks: HashMap<String, Vec<u8>>,
@@ -915,6 +920,7 @@ impl Default for EspState {
             last20: Vec::new(),
             rts: Vec::new(),
             days: BTreeMap::new(),
+            part_days: BTreeMap::new(),
             last_at: 0,
             ranks: HashMap::new(),
             per: HashMap::new(),

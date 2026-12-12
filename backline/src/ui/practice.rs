@@ -40,8 +40,9 @@ impl App {
         // the focus timer and the metronome: a pill each in the title strip (click the dot to start or stop, the words
         // to open its panel)
         let sc = crate::font::ui_scale();
-        // (the timer's pill is short while it waits, so the window keeps room for its name)
-        let tw = if self.pomo == 0 { 100.0 } else { 170.0 };
+        // (the timer's pill as wide waiting as running, so starting it moves nothing; short while it waits only in a
+        // narrow window, to keep room for the window's name)
+        let tw = if self.pomo == 0 && inner.width() < 640.0 * sc { 100.0 } else { 170.0 };
         let (tw, mw, ew, h) = (tw * sc, 140.0 * sc, 104.0 * sc, 24.0);
         let mr = crate::title_slot(inner, crate::title_right(inner), mw, h);
         let tr = crate::title_slot(inner, mr.min.x - 8.0, tw, h);
@@ -210,14 +211,14 @@ impl App {
     }
 
     pub(crate) fn practice_body(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, wave_h: f32) {
-        // the note view wants room for five octaves
-        // (about half the panel, so a bigger panel gives fatter rows)
-        let wave_h = if self.wv_notes { wave_h.max(190.0).max(ui.clip_rect().height() * 0.5) } else { wave_h };
-        self.practice_wave(ui, acts, wave_h, false, false);
         let dur = self.track_len();
         let pos = self.pos();
         let tid = self.cur_track().map(|t| t.id);
         let active = self.cur.is_some() && !self.stopped && dur > 0.0;
+        // the note view takes the waveform's room and the song strip's (the same height either way, so the keys along
+        // its foot and everything under it stay put when it's switched; drag the handle for taller rows)
+        let wave_h = if self.wv_notes && active { wave_h + STRIP_H } else { wave_h };
+        self.practice_wave(ui, acts, wave_h, false, false);
         let both = self.loop_a.is_some() && self.loop_b.is_some();
         ui.add_space(6.0);
         self.practice_tools_rows(ui, acts, pos, tid, active, both);

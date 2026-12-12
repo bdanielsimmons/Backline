@@ -1296,7 +1296,7 @@ impl App {
             if let Some(d) = b.open.strip_prefix("ear:").filter(|k| *k != "neck").and_then(|k| crate::ear::DRILLS.iter().position(|d| d.key == k)) {
                 ui.add_space(10.0);
                 if retro_btn(ui, &format!("OPEN {}", crate::ear::DRILLS[d].name), false).tip("Open in Ear Training · Timer keeps running").clicked() {
-                    self.ear = crate::ear::Ear { drill: d, ..Default::default() };
+                    self.ear = crate::ear::Ear { drill: d, open: true, ..Default::default() };
                     acts.push(Action::Section(Sec::Ear));
                 }
             }

@@ -153,7 +153,7 @@ impl App {
             e.0 += right as u32;
             p.wait
         };
-        self.esp_day(right, now);
+        self.esp_day(right, now, 2);
         self.esp_sfx(right);
         if right {
             self.esp.p_result = Some((format!("Got it: {} in {:.1} s", key, secs), true));

@@ -886,6 +886,13 @@ pub(crate) fn retro_btn(ui: &mut egui::Ui, text: &str, active: bool) -> egui::Re
     retro_btn_w(ui, text, w, active)
 }
 
+/// `retro_btn` as wide as the widest of the words it can show (`faces`), so switching between them moves nothing
+/// beside it.
+pub(crate) fn retro_btn_fit(ui: &mut egui::Ui, text: &str, faces: &[&str], active: bool) -> egui::Response {
+    let w = faces.iter().chain(std::iter::once(&text)).map(|t| text_w(t, 2.0) + 20.0).fold(44.0, f32::max);
+    retro_btn_w(ui, text, w, active)
+}
+
 /// A heading in small spaced capitals with an accent line under it (a skin worn): `px` the text size. Returns how
 /// wide it came out.
 /// How wide `spaced_caps` draws `text`.
@@ -1101,11 +1108,6 @@ pub(crate) fn dropdown_at(
     dropdown_list(ui, id, title, items, sel, min_w, fixed, &[], &[], None)
 }
 
-/// A titled dropdown whose face reads `face` rather than the choice (a long list's choices, a short face).
-pub(crate) fn dropdown_face(ui: &mut egui::Ui, id: &str, title: &str, items: &[&str], sel: usize, face: &str) -> Option<usize> {
-    dropdown_list(ui, id, title, items, sel, 0.0, false, &[], &[], Some(face))
-}
-
 /// `menu_list` at a set width `w`: a face too long for it is cut short with ...
 pub(crate) fn menu_list_w(
     ui: &mut egui::Ui,
@@ -1289,6 +1291,61 @@ fn dropdown_list(
         );
     }
     dd_popup(ui, key, rect, &resp, w, items, sel, heads, dots)
+}
+
+/// A piece of a sentence of choices (`sentence`).
+pub(crate) enum Bit {
+    /// words, wrapping where they need to (spaces as written: ", played " keeps its comma on the word before)
+    Words(String),
+    /// a choice: its words underlined; a click lists `items`, the one in force `sel`
+    Pick { id: &'static str, face: String, items: Vec<String>, sel: usize, tip: &'static str },
+    /// a rank's medal (`esp_draw::medal`'s tiers)
+    Medal(Option<i32>),
+}
+
+/// Choices read as one sentence, `px` big: each choice underlined, a click on one lists its options under it. Wraps
+/// at the row's edge. Returns (which bit, which option) when an option is picked.
+pub(crate) fn sentence(ui: &mut egui::Ui, bits: &[Bit], px: f32) -> Option<(usize, usize)> {
+    let mut out = None;
+    let h = 7.0 * spx(px) + 12.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+        for (k, b) in bits.iter().enumerate() {
+            match b {
+                Bit::Words(t) => {
+                    for tok in t.split_inclusive(' ') {
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(text_w(tok, px).max(1.0), h), Sense::hover());
+                        ui_text(ui.painter(), Pos2::new(r.min.x, r.center().y), Align::Min, tok.trim_end(), px, r.width() + 4.0, pal().ink2);
+                    }
+                }
+                Bit::Pick { id, face, items, sel, tip } => {
+                    let tw = text_w(face, px);
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(tw + 14.0, h), Sense::click());
+                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp = if tip.is_empty() { resp } else { resp.tip(tip) };
+                    let hot = resp.hovered();
+                    let p = ui.painter();
+                    if hot {
+                        p.rect_filled(r.expand2(Vec2::new(3.0, 0.0)), corner(), pal().panel_hover);
+                    }
+                    ui_text(p, Pos2::new(r.min.x, r.center().y), Align::Min, face, px, tw + 4.0, pal().ink);
+                    let base = r.center().y + 3.5 * spx(px) + 3.0;
+                    p.hline(r.min.x..=r.min.x + tw, base, Stroke::new(if hot { 2.5_f32 } else { 2.0 }, pal().ink));
+                    chevron(p, Pos2::new(r.min.x + tw + 8.0, r.center().y + 1.0), 3.0, pal().ink2);
+                    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+                    let key = egui::Id::new(("sentence", *id));
+                    if let Some(i) = dd_popup(ui, key, r, &resp, r.width(), &refs, *sel, &[], &[]) {
+                        out = Some((k, i));
+                    }
+                }
+                Bit::Medal(t) => {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(h * 0.62 + 8.0, h), Sense::hover());
+                    crate::esp_draw::medal(ui.painter(), Pos2::new(r.min.x + 4.0 + h * 0.31, r.center().y), h * 0.26, *t);
+                }
+            }
+        }
+    });
+    out
 }
 
 /// The list a dropdown opens (under `rect`, or above it when there's more room there), toggled by a click on `resp`;

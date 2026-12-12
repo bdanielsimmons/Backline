@@ -135,6 +135,9 @@ impl App {
         });
         let kinds = if self.tunes_gospel { crate::canon::GOSPEL_TUNES } else { crate::canon::SESSION_TUNES };
         let showing = self.prac_chart.as_ref().map(|c| c.0.clone());
+        // (each add button as wide as the words that take its place once it's done, so adding moves nothing)
+        let fit = |a: &str, b: &str| (text_w(a, 2.0) + 20.0).max(text_w(b, 2.0) + 20.0).max(44.0);
+        let (tw, sw) = (fit("+ MY TUNES", "IN YOUR TUNES"), fit("MY SET", "IN YOUR SET"));
         for (kind, list) in kinds.iter() {
             section_header(ui, kind);
             for (name, who) in list.iter() {
@@ -148,13 +151,13 @@ impl App {
                         acts.push(Action::PreviewTune(name.to_string()));
                     }
                     if mine {
-                        label(ui, "IN YOUR TUNES", 0.0);
-                    } else if retro_btn(ui, "+ MY TUNES", false).tip("Add to repertoire").clicked() {
+                        label(ui, "IN YOUR TUNES", tw);
+                    } else if retro_btn_w(ui, "+ MY TUNES", tw, false).tip("Add to repertoire").clicked() {
                         acts.push(Action::AddRecommended(name.to_string()));
                     }
                     if self.store.routine_set.get(*kind).is_some_and(|s| s.eq_ignore_ascii_case(name)) {
-                        label(ui, "IN YOUR SET", 0.0);
-                    } else if retro_btn(ui, "MY SET", false)
+                        label(ui, "IN YOUR SET", sw);
+                    } else if retro_btn_w(ui, "MY SET", sw, false)
                         .tip("Use for this kind in Routine")
                         .clicked()
                     {

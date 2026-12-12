@@ -10,8 +10,8 @@ use crate::views::field;
 /// CHORDS' pages in three groups (each page keeps its own number); THE CHORD BOOK only when its file is in Backline's
 /// folder (`book`).
 pub(crate) fn chord_groups(book: bool) -> [(&'static str, &'static [(u8, &'static str)]); 3] {
-    const SHAPES: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS")];
-    const SHAPES_BOOK: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS"), (10, "CHORD BOOK")];
+    const SHAPES: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS"), (11, "NOTES ON THE NECK")];
+    const SHAPES_BOOK: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS"), (10, "CHORD BOOK"), (11, "NOTES ON THE NECK")];
     [
         ("FIND & NAME", &[(0, "FIND A CHORD"), (1, "CHORD ANALYZER")]),
         ("SHAPES", if book { SHAPES_BOOK } else { SHAPES }),
@@ -62,6 +62,8 @@ impl App {
             9 => self.lab(ui, acts),
             10 if self.cb_pop => self.cb_popped_note(ui),
             10 => self.chord_book(ui, acts),
+            // (the neck's notes drill, moved here from EAR, beside the pages of shapes on the neck)
+            11 => self.nn_view(ui, acts, true),
             _ => self.moves(ui, acts),
         }
     }

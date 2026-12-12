@@ -175,6 +175,18 @@ fn say(ui: &mut egui::Ui, text: &str, px: f32, col: Color32) {
     });
 }
 
+/// A few words in a row, as wide as they are.
+fn say_inline(ui: &mut egui::Ui, text: &str, col: Color32) {
+    say_inline_h(ui, text, col, bh());
+}
+
+/// The same, as tall as the row's other things (`h`), so it sits on their middle.
+fn say_inline_h(ui: &mut egui::Ui, text: &str, col: Color32, h: f32) {
+    let px = 1.5;
+    let (r, _) = ui.allocate_exact_size(Vec2::new(crate::font::text_w(text, px) + 4.0, h), Sense::hover());
+    crate::font::keep_caps(|| ptext(ui.painter(), Pos2::new(r.min.x, r.center().y), Align::Min, text, px, col));
+}
+
 fn round1(x: f64) -> f32 {
     ((x * 10.0).round() / 10.0) as f32
 }
@@ -344,14 +356,20 @@ impl App {
         });
     }
 
-    /// An answer in any of the three: today's count, when, and the time since the last one to the practice diary.
-    fn esp_day(&mut self, right: bool, now: f64) {
+    /// An answer in any of the three (`part`): today's count, when, and the time since the last one to the practice
+    /// diary.
+    fn esp_day(&mut self, right: bool, now: f64, part: usize) {
         let date = crate::store::today_str();
         let s = self.es();
         let d = s.days.entry(date.clone()).or_insert((0, 0));
         d.1 += 1;
         if right {
             d.0 += 1;
+        }
+        let pd = &mut s.part_days.entry(date.clone()).or_insert([(0, 0); 3])[part.min(2)];
+        pd.1 += 1;
+        if right {
+            pd.0 += 1;
         }
         s.last_at = now_secs();
         if let Some(t) = self.esp.last_answer {
@@ -439,7 +457,8 @@ impl App {
     pub(crate) fn esp_options(&mut self, ui: &mut egui::Ui, part: usize) {
         self.esp_student();
         match part {
-            0 => self.t_menus(ui),
+            // (the trainer's choices are its sentence)
+            0 => return,
             1 => self.d_menus(ui),
             _ => self.p_menus(ui),
         }
@@ -486,6 +505,14 @@ impl App {
         let now = ui.input(|i| i.time);
         self.esp_student();
         self.esp_events(now, part);
+        // the trainer: its choices as a sentence, the views as switches under it
+        if part == 0 {
+            ui.add_space(4.0);
+            self.t_sentence(ui);
+            ui.add_space(4.0);
+            self.t_switches(ui);
+            ui.add_space(6.0);
+        }
         if self.esp.settings {
             match part {
                 0 => self.t_settings(ui, now),
@@ -495,6 +522,11 @@ impl App {
             ui.add_space(8.0);
         }
         let keys = self.ed.id == 0 && !self.panel_open() && !ui.ctx().wants_keyboard_input();
+        // (the trainer's level, as a keyboard)
+        if part == 0 {
+            self.t_level_keys(ui);
+            ui.add_space(8.0);
+        }
         match part {
             0 => self.t_view(ui, now, keys),
             1 => self.d_view(ui, now, keys),
@@ -519,7 +551,7 @@ impl App {
 
     // ================================================================== EAR TRAINER
 
-    fn rank_key(s: &EspState, n: usize) -> String {
+    pub(crate) fn rank_key(s: &EspState, n: usize) -> String {
         let kind = if s.mode == 2 {
             format!("echo-{}", ["note", "interval", "triad", "seventh"][(s.echo as usize).min(3)])
         } else {

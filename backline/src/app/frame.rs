@@ -66,6 +66,7 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         if crate::test_hooks::hidden_test_copy() {
             crate::test_hooks::fake_clicks(raw);
+            crate::test_hooks::jumps_input(raw);
         }
         if cfg!(target_os = "macos") {
             static HELD: AtomicBool = AtomicBool::new(false);
@@ -639,6 +640,8 @@ impl eframe::App for App {
         if self.auth == Auth::In && !self.offline && !self.net_down {
             crate::lyrics_known::tick(&self.api, ctx);
         }
+        // (a test copy with BACKLINE_JUMPS: its buttons clicked one by one, watching for any that move)
+        crate::test_hooks::jumps_tick(self, ctx);
         // (a test copy with BACKLINE_SCAN: this frame looked over for text cut off or drawn over)
         crate::test_hooks::scan_layout(ctx);
     }

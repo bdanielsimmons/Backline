@@ -1156,14 +1156,14 @@ impl App {
             if !noted.is_empty() {
                 for (label, up, tip) in [("<", false, "Previous day with notes"), (">", true, "Next day with notes")] {
                     let to = note_step(&noted, self.diary_sel, up);
-                    let r = ui
-                        .scope(|ui| {
-                            if to.is_none() {
-                                ui.set_opacity(0.35);
-                            }
-                            retro_btn_w(ui, label, 34.0, false)
-                        })
-                        .inner;
+                    // (dimmed in place, not in a box of its own: a box is a little taller than the button and would
+                    // push the row, the tools at its end with it, down as the day gets notes)
+                    let was = ui.opacity();
+                    if to.is_none() {
+                        ui.set_opacity(0.35);
+                    }
+                    let r = retro_btn_w(ui, label, 34.0, false);
+                    ui.set_opacity(was);
                     if to.is_some() && r.tip(tip).clicked() {
                         (jump, turn) = (to, Some(up));
                     }

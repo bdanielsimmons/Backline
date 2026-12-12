@@ -292,7 +292,7 @@ fn go_list(plan: bool, book: bool) -> (Vec<&'static str>, Vec<(usize, &'static s
     ];
     if let Some(chords) = groups.iter_mut().find(|g| g.0 == "CHORDS") {
         let at = chords.1.iter().position(|p| p.0 == "SCALE HARMONY").unwrap_or(chords.1.len());
-        chords.1.splice(at..at, book.iter().copied());
+        chords.1.splice(at..at, book.iter().copied().chain(std::iter::once(("NOTES ON THE NECK", Chords(11, ANY)))));
     }
     let (mut items, mut heads, mut gos) = (Vec::new(), Vec::new(), Vec::new());
     for (head, pages) in groups {

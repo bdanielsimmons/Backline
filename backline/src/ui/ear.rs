@@ -18,6 +18,9 @@ use crate::theory;
 mod drills;
 pub(crate) use drills::*;
 use drills::Rng;
+#[path = "ear_home.rs"]
+mod home;
+pub(crate) use home::*;
 
 /// A skin with light text on a dark ground.
 fn dark_skin() -> bool {
@@ -154,6 +157,8 @@ fn share_since(st: &EarStats, from: i64) -> Option<(u32, u32)> {
 #[derive(Default)]
 pub(crate) struct Ear {
     pub drill: usize,
+    /// a drill is open (else the landing page shows)
+    pub open: bool,
     /// intervals: up, down, together, mixed
     pub dir: u8,
     pub q: Option<Question>,
@@ -188,7 +193,7 @@ impl App {
     /// A test copy opened on a drill (BACKLINE_EAR=drill number) with a question asked and answered wrong (a sung
     /// one sung and marked right).
     pub(crate) fn ear_demo(&mut self, drill: usize) {
-        self.ear = Ear { drill: drill.min(DRILLS.len() - 1), ..Default::default() };
+        self.ear = Ear { drill: drill.min(DRILLS.len() - 1), open: true, ..Default::default() };
         if self.ear.drill > NECK {
             if let Ok(how) = std::env::var("BACKLINE_ESP") {
                 self.esp_demo(&how);
@@ -491,57 +496,122 @@ impl App {
     pub(crate) fn ear_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         crate::tour::mark("EARVIEW", ui.clip_rect());
         self.seq_tick(ui.ctx());
+        // the landing page until a drill is opened
+        if !self.ear.open {
+            return self.ear_home(ui, acts);
+        }
+        // the drills in a list down the left when there's room for it beside the drill; else in a menu
+        let sc = crate::font::ui_scale();
+        let list_w = 176.0 * sc;
+        if ui.available_width() >= 720.0 * sc {
+            let top = ui.cursor().min.y;
+            let r = ui
+                .horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(list_w);
+                        ui.add_space(10.0);
+                        self.ear_list(ui, acts, list_w);
+                    });
+                    ui.add_space(18.0);
+                    ui.vertical(|ui| self.ear_drill(ui, acts, false));
+                })
+                .response
+                .rect;
+            // (a fine rule between)
+            ui.painter().vline(r.min.x + list_w + 9.0, top + 10.0..=r.max.y - 8.0, Stroke::new(1.0_f32, pal().groove));
+        } else {
+            self.ear_drill(ui, acts, true);
+        }
+    }
+
+    /// The drill open: its name (or, in a narrow window, the drills in a menu), its choices, then the drill.
+    fn ear_drill(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, menu: bool) {
         ui.add_space(6.0);
-        // (the page's path over it names the page)
-        if !self.path_on {
+        let drill = self.ear.drill.min(DRILLS.len() - 1);
+        // (beside the list, a drill whose only choice is the chime has it on its title line, not a row of its own)
+        let chime_up = !menu && drill != 1 && drill < ATONAL;
+        if !menu {
+            let top = ui.cursor().min.y;
+            let right = ui.max_rect().max.x;
+            title_line(ui, &drill_name(drill), 3.0, pal().ink);
+            if chime_up {
+                let r = egui::Rect::from_min_max(egui::pos2(right - 160.0, top), egui::pos2(right - 4.0, ui.cursor().min.y));
+                let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                if check_box(&mut cu, "CHIME", !self.store.ear_quiet).tip("Chime after each answer").clicked() {
+                    self.store.ear_quiet = !self.store.ear_quiet;
+                    self.store_dirty = true;
+                }
+            }
+        } else if !self.path_on {
+            // (the page's path over it names the page)
             title_line(ui, "EAR TRAINING", 3.0, pal().ink);
         }
         ui.add_space(4.0);
-        let drill = self.ear.drill.min(DRILLS.len() - 1);
-        crate::views::centered_row(ui, "ear_0", |ui| {
-            let names: Vec<&str> = DRILLS.iter().map(|d| d.name).collect();
-            // the drill's colour
-            let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, bh()), Sense::hover());
-            ui.painter().circle_filled(r.center(), 5.0, drill_col(drill));
-            // the menu in two groups, each drill with its colour
-            let dots: Vec<Color32> = (0..DRILLS.len()).map(drill_col).collect();
-            let heads = [(0, "TONAL"), (ATONAL, "ATONAL"), (NECK, "NECK"), (NECK + 1, "EAR AND VOICE")];
-            if let Some(i) = crate::dropdown_grouped(ui, "ear_drill", "DRILL", &names, drill, &heads, &dots) {
-                if i != drill {
-                    self.ear = Ear { drill: i, dir: self.ear.dir, ..Default::default() };
-                    acts.push(Action::StopSequence);
+        // (the trainer's choices are its sentence: no row for them beside the list)
+        if menu || !(drill == NECK + 1 || chime_up) {
+            crate::views::centered_row(ui, "ear_0", |ui| {
+                if menu {
+                    if retro_btn(ui, "ALL DRILLS", false).tip("Ear training's drills, as tiles").clicked() {
+                        self.ear.open = false;
+                        acts.push(Action::StopSequence);
+                    }
+                    // the drill's colour
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, bh()), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 5.0, drill_col(drill));
+                    // the menu in its groups, each drill with its colour (one opened from elsewhere that isn't listed at the end)
+                    let mut order: Vec<usize> = Vec::new();
+                    let mut heads: Vec<(usize, &str)> = Vec::new();
+                    for (head, list) in EAR_GROUPS.iter() {
+                        heads.push((order.len(), *head));
+                        order.extend(list.iter().copied());
+                    }
+                    if !order.contains(&drill) {
+                        heads.push((order.len(), "MORE"));
+                        order.push(drill);
+                    }
+                    let names: Vec<&str> = order.iter().map(|d| DRILLS[*d].name).collect();
+                    let dots: Vec<Color32> = order.iter().map(|d| drill_col(*d)).collect();
+                    let at = order.iter().position(|d| *d == drill).unwrap_or(0);
+                    if let Some(i) = crate::dropdown_grouped(ui, "ear_drill", "DRILL", &names, at, &heads, &dots) {
+                        if order[i] != drill {
+                            self.ear_open(order[i], acts);
+                        }
+                    }
                 }
-            }
-            if drill == 1 || drill == 8 || drill == 9 {
-                let sung = drill == 8 && self.store.ear_atonal.sing_first;
-                if !sung {
-                    if let Some(i) = crate::dropdown(ui, "ear_dir", "PLAYED", &DIRECTIONS, self.ear.dir as usize, 0.0) {
-                        if i as u8 != self.ear.dir {
-                            self.ear.dir = i as u8;
-                            if drill != 1 {
-                                self.ear_fresh();
+                if drill == 1 || drill == 8 || drill == 9 {
+                    let sung = drill == 8 && self.store.ear_atonal.sing_first;
+                    if !sung {
+                        if let Some(i) = crate::dropdown(ui, "ear_dir", "PLAYED", &DIRECTIONS, self.ear.dir as usize, 0.0) {
+                            if i as u8 != self.ear.dir {
+                                self.ear.dir = i as u8;
+                                if drill != 1 {
+                                    self.ear_fresh();
+                                }
                             }
                         }
                     }
                 }
-            }
-            if drill == NECK {
-                self.nn_options(ui);
-                return;
-            }
-            if drill > NECK {
-                self.esp_options(ui, drill - NECK - 1);
-                return;
-            }
-            if drill >= ATONAL {
-                self.ear_atonal_options(ui, acts, drill);
-            }
-            if check_box(ui, "CHIME", !self.store.ear_quiet).tip("Chime after each answer").clicked() {
-                self.store.ear_quiet = !self.store.ear_quiet;
-                self.store_dirty = true;
-            }
-        });
-        para(ui, DRILLS[drill].about, pal().ink2);
+                if drill == NECK {
+                    self.nn_options(ui);
+                    return;
+                }
+                if drill > NECK {
+                    self.esp_options(ui, drill - NECK - 1);
+                    return;
+                }
+                if drill >= ATONAL {
+                    self.ear_atonal_options(ui, acts, drill);
+                }
+                if check_box(ui, "CHIME", !self.store.ear_quiet).tip("Chime after each answer").clicked() {
+                    self.store.ear_quiet = !self.store.ear_quiet;
+                    self.store_dirty = true;
+                }
+            });
+        }
+        // (the trainer says what it does in its sentence)
+        if drill != NECK + 1 {
+            para(ui, DRILLS[drill].about, pal().ink2);
+        }
         if drill > NECK {
             self.esp_view(ui, drill - NECK - 1);
             ui.add_space(16.0);
@@ -587,35 +657,13 @@ impl App {
                         self.ear.choose = !self.ear.choose;
                     }
                 }
-                _ => {
-                    let lv: Vec<usize> = o.levels.iter().copied().filter(|l| *l < LEVELS.len()).collect();
-                    let text = match lv.as_slice() {
-                        [l] => LEVELS[*l].to_string(),
-                        [] => LEVELS[1].to_string(),
-                        _ => format!("{} LEVELS", lv.len()),
-                    };
-                    if retro_btn(ui, &text, self.ear.choose).tip("Choose levels").clicked() {
-                        self.ear.choose = !self.ear.choose;
-                    }
-                }
+                // (the levels are the chips under this row)
+                _ => {}
             }
         });
-        if o.mode == 0 && self.ear.choose {
-            crate::views::centered_row(ui, "ear_2", |ui| {
-                for (l, name) in LEVELS.iter().enumerate() {
-                    let on = o.levels.contains(&l);
-                    if check_box(ui, name, on).clicked() {
-                        if on {
-                            if o.levels.len() > 1 {
-                                o.levels.retain(|x| *x != l);
-                            }
-                        } else {
-                            o.levels.push(l);
-                            o.levels.sort();
-                        }
-                    }
-                }
-            });
+        if o.mode == 0 {
+            ui.add_space(4.0);
+            self.ear_level_chips(ui, &mut o);
         }
         if o.mode != self.store.ear_chords.mode {
             self.ear.choose = false;
@@ -1322,6 +1370,119 @@ impl App {
                 acts.push(Action::StopSequence);
             }
         }
+    }
+
+    /// CHORD QUALITIES' levels as chips you switch on: a dot for each of a level's chords, filled when it's in play,
+    /// and how many are; the level still growing stands out; one that's off says how many chords it holds. Under them
+    /// the chords in play, and this session's score against the 80% that brings in the next ones.
+    fn ear_level_chips(&mut self, ui: &mut egui::Ui, o: &mut crate::store::EarChords) {
+        let sc = crate::font::ui_scale();
+        let st = self.ear_stats().clone();
+        let pool = chord_pool(o, &st);
+        let mut lv: Vec<usize> = o.levels.iter().copied().filter(|l| *l < LEVELS.len()).collect();
+        lv.sort();
+        let grow = lv.iter().copied().find(|l| level_in_play(o, *l) < level_chords(*l).len());
+        // (every chip the same height, so switching one moves nothing)
+        let w = ((ui.available_width() - 8.0 * (LEVELS.len() as f32 - 1.0) - 4.0) / LEVELS.len() as f32).clamp(128.0, 172.0 * sc);
+        let per_row = ((w - 20.0) / 11.0).floor().max(1.0) as usize;
+        let rows = (0..LEVELS.len()).map(|l| level_chords(l).len().div_ceil(per_row)).max().unwrap_or(1);
+        let h = 30.0 + rows as f32 * 11.0 + 16.0;
+        let mut flip: Option<usize> = None;
+        crate::views::centered_row(ui, "ear_chips", |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            for (l, name) in LEVELS.iter().enumerate() {
+                let on = lv.contains(&l);
+                let chords = level_chords(l);
+                let have = if on { level_in_play(o, l) } else { 0 };
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip(if on { "In play · Click to leave it out" } else { "Click to bring it in" });
+                let p = ui.painter();
+                let lead = grow == Some(l);
+                let (fill, ink) = if lead {
+                    (pal().display, pal().bar_txt)
+                } else if on {
+                    (pal().display.lerp_to_gamma(pal().panel_lt, 0.4), pal().ink)
+                } else {
+                    (Color32::TRANSPARENT, pal().ink2)
+                };
+                p.rect_filled(r, crate::corner(), fill);
+                p.rect_stroke(r, crate::corner(), Stroke::new(1.0_f32, if resp.hovered() { pal().ink } else if on { pal().ink2 } else { pal().groove }));
+                let inn = r.shrink2(Vec2::new(10.0, 8.0));
+                let title = if crate::winamp_ui::chrome_on() { crate::winamp_ui::display_case(name).into_owned() } else { name.to_string() };
+                // (a "+" on a chip to bring in; how many are in play on its bottom line, so the name has the width)
+                let sw = if on { 0.0 } else { text_w("+", 1.4) + 8.0 };
+                crate::winamp_ui::as_title(|| crate::ui_text(p, Pos2::new(inn.min.x, inn.min.y + 6.0), Align::Min, &title, 1.8, inn.width() - sw, ink));
+                if !on {
+                    ptext(p, Pos2::new(inn.max.x, inn.min.y + 6.0), Align::Max, "+", 1.4, ink);
+                }
+                for (k, c) in chords.iter().enumerate() {
+                    let at = Pos2::new(inn.min.x + 4.0 + (k % per_row) as f32 * 11.0, inn.min.y + 24.0 + (k / per_row) as f32 * 11.0);
+                    if on && pool.contains(c) {
+                        p.circle_filled(at, 3.6, ink);
+                    } else {
+                        p.circle_stroke(at, 3.2, Stroke::new(1.2_f32, ink.gamma_multiply(if on { 1.0 } else { 0.7 })));
+                    }
+                }
+                let foot = if !on {
+                    format!("{} CHORDS", chords.len())
+                } else if have >= chords.len() {
+                    format!("ALL {} IN PLAY", chords.len())
+                } else {
+                    format!("{} OF {} IN PLAY", have, chords.len())
+                };
+                ptext(p, Pos2::new(inn.min.x, inn.max.y - 4.0), Align::Min, &foot, 1.1, if on { ink } else { pal().dim });
+                if resp.clicked() {
+                    flip = Some(l);
+                }
+            }
+        });
+        if let Some(l) = flip {
+            if o.levels.contains(&l) {
+                if o.levels.len() > 1 {
+                    o.levels.retain(|x| *x != l);
+                }
+            } else {
+                o.levels.push(l);
+                o.levels.sort();
+            }
+        }
+        // the chords in play, as their symbols
+        ui.add_space(6.0);
+        crate::views::centered_row(ui, "ear_inplay", |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+            crate::views::label(ui, "IN PLAY", 0.0);
+            for c in &pool {
+                let t = CHORDS[*c].label;
+                let (r, _) = ui.allocate_exact_size(Vec2::new(text_w(t, 1.8).max(14.0) + 14.0, bh() - 2.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_stroke(r, crate::corner(), Stroke::new(1.0_f32, pal().groove));
+                crate::font::keep_caps(|| ptext(p, r.center(), Align::Center, t, 1.8, pal().ink));
+            }
+        });
+        // this session against the 80% that brings in the next chords
+        let next: Vec<&str> = grow
+            .map(|l| {
+                let have = level_in_play(o, l);
+                let all = level_chords(l);
+                all[have..(have + 2).min(all.len())].iter().map(|c| CHORDS[*c].label).collect()
+            })
+            .unwrap_or_default();
+        let (n, right) = (self.ear.n, self.ear.right);
+        ui.add_space(4.0);
+        crate::views::centered_row(ui, "ear_unlock", |ui| {
+            let pct = if n > 0 { right as f32 / n as f32 } else { 0.0 };
+            let words = if n > 0 { format!("THIS SESSION {}%", (pct * 100.0).round()) } else { "THIS SESSION".to_string() };
+            crate::views::label(ui, &words, 0.0);
+            let (r, _) = ui.allocate_exact_size(Vec2::new(260.0 * sc, bh()), Sense::hover());
+            let bar = Rect::from_center_size(r.center(), Vec2::new(r.width(), 9.0));
+            let p = ui.painter();
+            p.rect_filled(bar, 4.5, pal().groove.gamma_multiply(0.6));
+            p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * pct, bar.height())), 4.5, pal().ink2);
+            let x = bar.min.x + bar.width() * 0.8;
+            p.vline(x, bar.min.y - 5.0..=bar.max.y + 5.0, Stroke::new(2.0_f32, ok_col()));
+            let tail = if next.is_empty() { "ALL OF THESE LEVELS IN PLAY".to_string() } else { format!("80% BRINGS IN {}", next.join(" AND ")) };
+            crate::views::label(ui, &tail, 0.0);
+        });
     }
 
     /// CHORD QUALITIES, by levels: two more chords of the first level ticked that has more, once you get 80%; and

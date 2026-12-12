@@ -260,7 +260,7 @@ impl App {
             e.0 += right as u32;
             push_cap(&mut e.2, right as u8, 10);
         }
-        self.esp_day(right, now);
+        self.esp_day(right, now, 1);
         self.esp_sfx(right);
         let h = &HARM[dq.id];
         let bass = dq.notes.iter().copied().min().unwrap_or(dq.root);

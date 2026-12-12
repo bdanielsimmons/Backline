@@ -194,7 +194,9 @@ impl App {
     /// NOTES ON THE NECK is on screen, on its page or in My Plan's block (so the letter keys are its answers).
     pub(crate) fn nn_here(&self) -> bool {
         self.mode() == 0
-            && ((self.sec == Sec::Ear && self.ear.drill == Self::nn_drill()) || (self.sec == Sec::Diary && self.diary_tab == 3 && self.nn_inline))
+            && ((self.sec == Sec::Chords && self.chords_tab == 11)
+                || (self.sec == Sec::Ear && self.ear.open && self.ear.drill == Self::nn_drill())
+                || (self.sec == Sec::Diary && self.diary_tab == 3 && self.nn_inline))
     }
 
     /// A player command the drill keeps its key from: one on a letter A to G, while the drill is on screen.
