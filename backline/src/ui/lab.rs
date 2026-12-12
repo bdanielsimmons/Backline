@@ -1095,7 +1095,7 @@ impl App {
             return;
         }
         let playing = lit.is_some() || self.lab_loop_play || self.lab_play.is_some();
-        let tip = if self.lab_over_loop() { "Play the loop with the record" } else { "Play at tempo" };
+        let tip = if playing { "Stop" } else if self.lab_over_loop() { "Play the loop with the record" } else { "Play at tempo" };
         if retro_btn(ui, if playing { "STOP" } else { "PLAY" }, playing).tip(tip).clicked() {
             if playing {
                 if self.lab_loop_play {
@@ -1120,6 +1120,8 @@ impl App {
             } else {
                 "Tap each chord change after a count-in, then once after the last  (Space)"
             };
+            // (Space taps only once timing has started)
+            let tip = if running { tip } else { tip.trim_end_matches("  (Space)") };
             // what the next tap does: wait through the count-off, start (along a record), next, or end on the last chord
             let last = self.store.lab_bench.chords.len().saturating_sub(1);
             let tap_label = match self.lab_run.as_ref() {

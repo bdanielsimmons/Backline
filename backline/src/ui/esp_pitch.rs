@@ -223,14 +223,14 @@ impl App {
         }
         ui.add_space(6.0);
         crate::views::centered_row(ui, "esp_pb", |ui| {
-            if retro_btn(ui, if pq_m.is_none() { "START" } else { "NEXT NOTE" }, false).tip("Space").clicked() {
+            if retro_btn(ui, if pq_m.is_none() { "START" } else { "NEXT NOTE" }, false).tip(if pq_m.is_none() { "Start  (Space)" } else { "Next note  (Space)" }).clicked() {
                 self.p_next(now);
             }
             if pq_m.is_some() {
-                if retro_btn(ui, "HEAR THE NOTE", false).tip("H").clicked() {
+                if retro_btn(ui, "HEAR THE NOTE", false).tip("Hear the note  (H)").clicked() {
                     self.p_hear(now);
                 }
-                if retro_btn(ui, "SKIP", false).tip("K").clicked() {
+                if retro_btn(ui, "SKIP", false).tip("Skip  (K)").clicked() {
                     self.p_skip(now);
                 }
             }

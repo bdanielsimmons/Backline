@@ -428,7 +428,7 @@ impl App {
             self.esp_check(ui, "SOUND EFFECTS", "A chime after each answer", |s| !s.quiet, |s, v| s.quiet = !v);
             let armed = self.esp.reset_tap.is_some_and(|t| now - t < 4.0);
             if retro_btn(ui, if armed { "TAP AGAIN TO ERASE" } else { "RESET PROGRESS" }, armed)
-                .tip("Clears this student's ear trainer levels, scores and stats (choices stay)")
+                .tip("Clear ranks, scores and stats · Level and choices stay")
                 .clicked()
                 && Self::esp_two_taps(&mut self.esp.reset_tap, now)
             {
@@ -1123,7 +1123,7 @@ impl App {
         let q = self.esp.q.clone();
         crate::views::centered_row(ui, "esp_tb", |ui| {
             let play = if q.is_none() || answered { "START" } else if s.mode == 1 { "STARTING NOTE" } else { "REPLAY" };
-            if retro_btn(ui, play, false).tip("Space").clicked() {
+            if retro_btn(ui, play, false).tip(key_tip(play, "Space")).clicked() {
                 if q.is_none() || answered {
                     self.t_new(now);
                 } else if s.mode == 1 {
@@ -1138,12 +1138,12 @@ impl App {
                 _ if s.kind == 1 => "BASS ONLY",
                 _ => "ROOT ONLY",
             };
-            if (s.mode != 1 || q.is_none()) && retro_btn(ui, root, false).tip("R").clicked() {
+            if (s.mode != 1 || q.is_none()) && retro_btn(ui, root, false).tip(key_tip(root, "R")).clicked() {
                 self.t_root_btn(now);
             }
             if let Some(q) = &q {
                 if q.answered {
-                    if retro_btn(ui, "NEXT", false).tip("Enter").clicked() {
+                    if retro_btn(ui, "NEXT", false).tip("Next  (Enter)").clicked() {
                         self.t_new(now);
                     }
                     if retro_btn(ui, "HEAR IT AGAIN", false).clicked() {
@@ -1151,15 +1151,15 @@ impl App {
                     }
                 } else if s.mode != 0 {
                     if !q.revealed {
-                        if retro_btn(ui, if s.mode == 1 { "PLAY ANSWER" } else { "SHOW ANSWER" }, false).tip("Enter").clicked() {
+                        if retro_btn(ui, if s.mode == 1 { "PLAY ANSWER" } else { "SHOW ANSWER" }, false).tip(if s.mode == 1 { "Play answer  (Enter)" } else { "Show answer  (Enter)" }).clicked() {
                             self.t_check(now);
                         }
                     } else {
                         crate::strip(ui, |ui| {
-                            if retro_btn(ui, "I GOT IT", false).tip("Y").clicked() {
+                            if retro_btn(ui, "I GOT IT", false).tip("I got it  (Y)").clicked() {
                                 self.t_record(true, now);
                             }
-                            if retro_btn(ui, "I MISSED IT", false).tip("N").clicked() {
+                            if retro_btn(ui, "I MISSED IT", false).tip("I missed it  (N)").clicked() {
                                 self.t_record(false, now);
                             }
                         });
@@ -1169,7 +1169,7 @@ impl App {
                     }
                 } else {
                     let ready = if q.iv_q() { self.esp.picked.len() == q.count - 1 } else { self.esp.pick.is_some() };
-                    let r = retro_btn(ui, "CHECK", false).tip("Enter");
+                    let r = retro_btn(ui, "CHECK", false).tip("Check  (Enter)");
                     if ready && r.clicked() {
                         self.t_check(now);
                     }

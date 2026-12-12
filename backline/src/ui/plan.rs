@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+thread_local! {
+    /// The frame the plan's timer was last drawn on (Space is its start / pause while it's showing).
+    static TIMER_FRAME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 // ------------------------------------------------------------------ the private file
 
 /// One block of a session: its name, how long, and what to do (`{tune}`, `{tune_step}`, `{line}`, `{rung}`,
@@ -210,22 +215,27 @@ pub(crate) struct Keeper {
 
 impl Keeper {
     /// Solid: played cold on 3 days or more, a week or more apart from first to last.
+    /// Its last time up was a NOT YET, so it comes back the next day.
+    pub(crate) fn missed(&self) -> bool {
+        !self.seen.is_empty() && !self.played.contains(&self.seen)
+    }
+
     pub(crate) fn solid(&self) -> bool {
         let days: Vec<i64> = self.played.iter().filter_map(|d| day_number(d)).collect();
         days.len() >= 3 && days.iter().max().unwrap_or(&0) - days.iter().min().unwrap_or(&0) >= 7
     }
 }
 
-/// Today's keepers for Review: the ones already up today, then the longest unseen (new ones first), two in all.
-/// A solid one comes back only every two weeks.
+/// Today's keepers for Review: the ones already up today, then yesterday's NOT YETs, then the longest unseen (new
+/// ones first), two in all. A solid one comes back only every two weeks (unless it was a NOT YET).
 pub(crate) fn keepers_today(ks: &[Keeper], today: &str, n: usize) -> Vec<usize> {
     let t = day_number(today).unwrap_or(0);
     let mut out: Vec<usize> = (0..ks.len()).filter(|i| ks[*i].seen == today).take(n).collect();
     let mut rest: Vec<usize> = (0..ks.len())
         .filter(|i| ks[*i].seen != today)
-        .filter(|i| !ks[*i].solid() || day_number(&ks[*i].seen).is_none_or(|s| t - s >= 14))
+        .filter(|i| !ks[*i].solid() || ks[*i].missed() || day_number(&ks[*i].seen).is_none_or(|s| t - s >= 14))
         .collect();
-    rest.sort_by_key(|i| (day_number(&ks[*i].seen).unwrap_or(i64::MIN), day_number(&ks[*i].added).unwrap_or(0)));
+    rest.sort_by_key(|i| (!ks[*i].missed(), day_number(&ks[*i].seen).unwrap_or(i64::MIN), day_number(&ks[*i].added).unwrap_or(0)));
     out.extend(rest.into_iter().take(n.saturating_sub(out.len())));
     out
 }
@@ -824,7 +834,7 @@ impl App {
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
             let out = crate::views::field(ui, &mut self.ed, id, &mut self.plan.keeper_new, r, "a keeper: the lick, phrase or solo bit, and where it's from", false);
             add = out.enter;
-            if retro_btn(ui, "ADD", false).tip("Add to Review until played cold").clicked() {
+            if retro_btn(ui, "ADD", false).tip("Add to Review").clicked() {
                 add = true;
             }
         });
@@ -1243,11 +1253,19 @@ impl App {
 
     /// Today's session: the blocks as a bar (click one to go to it), the one on now big with its time, start,
     /// pause, back, skip, a minute more, and what to do in it.
+    /// My Plan's timer takes Space (start / pause) while it shows, so the song doesn't play / pause with it.
+    pub(crate) fn plan_owns(&self, cmd: crate::prefs::Cmd, frame: u64) -> bool {
+        let key = crate::prefs::CMDS.iter().position(|c| c.cmd == cmd).and_then(|k| self.binds.get(k).copied().flatten());
+        let shown = TIMER_FRAME.with(|c| c.get() > 0 && c.get() + 1 >= frame);
+        key == Some(egui::Key::Space) && self.sec == Sec::Diary && self.diary_tab == 3 && shown
+    }
+
     fn plan_session(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, plan: &Plan, week: &Week, day: &Day, blocks: &[Block]) {
         let done = self.plan.done_today();
         let total: u32 = blocks.iter().map(|b| b.min).sum::<u32>().max(1);
         let cur = self.plan.block.min(blocks.len() - 1);
         let running = self.plan.end.is_some();
+        TIMER_FRAME.with(|c| c.set(ui.ctx().cumulative_pass_nr()));
         // the bar: every block as wide as its minutes; click one to go to it
         let jump = block_bar(ui, "plan_seg", blocks, total, 46.0, Some(cur), &done);
         // the minutes along it
@@ -1379,12 +1397,17 @@ impl App {
             "rung" => ("DOWN A RUNG", "UP A RUNG", "RUNG"),
             _ => ("STEP BACK", "NEXT STEP", "STEP"),
         };
+        let (back_tip, fwd_tip) = match kind {
+            "rung" => ("Down a rung", "Up a rung"),
+            "project" => ("Previous project step", "Next project step"),
+            _ => ("Previous tune step", "Next tune step"),
+        };
         let mut step: i32 = 0;
         ui.horizontal_wrapped(|ui| {
-            if retro_btn(ui, back, false).tip("Move plan back one").clicked() {
+            if retro_btn(ui, back, false).tip(back_tip).clicked() {
                 step = -1;
             }
-            if retro_btn(ui, fwd, false).tip("Move plan ahead one").clicked() {
+            if retro_btn(ui, fwd, false).tip(fwd_tip).clicked() {
                 step = 1;
             }
             if off != 0 && retro_btn(ui, "BACK ON PLAN", false).tip("Back to today's place in the plan").clicked() {
@@ -1503,11 +1526,13 @@ mod tests {
         let ks = vec![
             k("old seen", "2026-10-01", &["2026-10-20"], "2026-10-20"),
             k("new", "2026-10-22", &[], ""),
-            k("seen yesterday", "2026-10-02", &[], "2026-10-23"),
-            k("solid", "2026-09-01", &["2026-10-01", "2026-10-05", "2026-10-12"], "2026-10-20"),
+            k("not yet yesterday", "2026-10-02", &[], "2026-10-23"),
+            k("solid", "2026-09-01", &["2026-10-01", "2026-10-05", "2026-10-12", "2026-10-20"], "2026-10-20"),
         ];
         assert!(ks[3].solid() && !ks[0].solid());
-        assert_eq!(keepers_today(&ks, "2026-10-24", 2), vec![1, 0]);
+        assert!(ks[2].missed() && !ks[0].missed() && !ks[1].missed());
+        // yesterday's NOT YET is back first, then the new one
+        assert_eq!(keepers_today(&ks, "2026-10-24", 2), vec![2, 1]);
         // one already up today stays, and the next one fills in
         let mut ks2 = ks.clone();
         ks2[2].seen = "2026-10-24".into();
@@ -1515,6 +1540,10 @@ mod tests {
         // a solid one is back after two weeks
         assert!(keepers_today(&ks, "2026-11-10", 4).contains(&3));
         assert!(!keepers_today(&ks, "2026-10-24", 4).contains(&3));
+        // ...or the next day, when it was a NOT YET
+        let mut ks3 = ks.clone();
+        ks3[3].seen = "2026-10-23".into();
+        assert_eq!(keepers_today(&ks3, "2026-10-24", 1), vec![3]);
     }
 
     #[test]

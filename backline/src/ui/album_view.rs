@@ -1066,7 +1066,7 @@ impl App {
         let used = ui
             .allocate_new_ui(egui::UiBuilder::new().max_rect(row), |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if retro_btn(ui, "CLOSE", false).tip("Library  (Esc)").clicked() {
+                if retro_btn(ui, "CLOSE", false).tip("Close Now Playing  (Esc)").clicked() {
                     acts.push(Action::ToggleArt);
                 }
                 let more = foot_icon(ui, "more", over, "More");

@@ -339,7 +339,7 @@ impl App {
                         para(ui, "Keep plan, progress, loops and lists the same on your computers on this network (song files stay put), and copy your playlists to your phone.", pal().ink2);
                         ui.horizontal_wrapped(|ui| {
                             if retro_btn(ui, if sv.on { "SYNC: ON" } else { "SYNC: OFF" }, sv.on)
-                                .tip("If your computer asks about network access, choose Allow")
+                                .tip(if sv.on { "Turn sync off" } else { "Turn sync on · Allow network access if Windows asks" })
                                 .clicked()
                             {
                                 crate::sync::set_on(!sv.on);

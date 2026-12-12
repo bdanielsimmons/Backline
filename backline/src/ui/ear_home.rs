@@ -75,7 +75,7 @@ impl App {
         if let Some(k) = bigs.iter().position(|x| *x == d) {
             bigs.remove(k);
         } else if bigs.len() >= BIG_MAX {
-            self.toast("Four big tiles at most: make one small first");
+            self.toast("Four pinned at most: unpin one first");
             return;
         } else {
             bigs.push(d);
@@ -187,7 +187,7 @@ impl App {
                     Some(d) => format!("CONTINUE: {}", DRILLS[d].name),
                     None => format!("START: {}", DRILLS[go].name),
                 };
-                if retro_btn(ui, &words, true).tip("Back to the drill you were last on").clicked() {
+                if retro_btn(ui, &words, true).tip(if last.is_some() { "Back to the last drill" } else { "Open the first drill" }).clicked() {
                     self.ear_open(go, acts);
                 }
             });
@@ -245,7 +245,7 @@ impl App {
             let col = if hot { pal().ink } else if big { pal().ink2 } else { pal().dim };
             crate::vicon::named(ui.painter(), at.shrink(at.width() * 0.2), "pin", col);
         }
-        if resp.tip(if big { "Make small" } else { "Make big" }).clicked() {
+        if resp.tip(if big { "Unpin" } else { "Pin" }).clicked() {
             self.ear_pin(d);
         }
     }

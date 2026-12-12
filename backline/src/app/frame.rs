@@ -408,8 +408,9 @@ impl eframe::App for App {
                     if self.lab_here() && ctx.input(|i| i.modifiers.command) {
                         continue;
                     }
-                    // the chord book's walk: its arrow keys walk it; NOTES ON THE NECK: the letters are its answers
-                    if self.cb_owns(cmd) || self.nn_owns(cmd) || self.esp_owns(cmd) {
+                    // the chord book's walk: its arrow keys walk it; NOTES ON THE NECK: the letters are its answers;
+                    // My Plan's timer: Space
+                    if self.cb_owns(cmd) || self.nn_owns(cmd) || self.esp_owns(cmd) || self.plan_owns(cmd, ctx.cumulative_pass_nr()) {
                         continue;
                     }
                     self.run_cmd(cmd, &mut acts);
@@ -547,7 +548,11 @@ impl eframe::App for App {
         }
         self.tour_overlay(ctx);
         self.demo_tick(ctx);
-        if self.tour.is_none() && !self.show_prefs && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K)) {
+        if self.tour.is_none()
+            && !self.show_prefs
+            && !crate::views::tools_typing(ctx.cumulative_pass_nr())
+            && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K))
+        {
             self.open_palette();
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {

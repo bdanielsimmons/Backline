@@ -81,7 +81,7 @@ impl App {
             let refs: Vec<&str> = pos.iter().map(|x| x.as_str()).collect();
             self.esp_menu(ui, "esp_gpos", "GUITAR POSITION", &refs, |s| s.drone.gpos, |s, v| s.drone.gpos = v);
             self.esp_menu(ui, "esp_ring", "LET IT RING", &["UNTIL I STOP IT", "8 SECONDS", "4 SECONDS"], |s| s.drone.ring, |s, v| s.drone.ring = v);
-            self.esp_check(ui, "LOW ROOT UNDERNEATH", "A pedal an octave under the lowest note", |s| s.drone.pedal, |s, v| s.drone.pedal = v);
+            self.esp_check(ui, "LOW ROOT UNDERNEATH", "The root, under the lowest note", |s| s.drone.pedal, |s, v| s.drone.pedal = v);
         });
         crate::views::centered_row(ui, "esp_d3", |ui| {
             label(ui, "SHOW THE ANSWER AS", 0.0);
@@ -167,8 +167,14 @@ impl App {
         let d = self.es().drone.clone();
         let mut notes = notes.to_vec();
         if d.pedal {
+            // the root an octave or so under the lowest note (an inversion's lowest note isn't the root)
             let lo = notes.iter().copied().min().unwrap_or(48);
-            notes.push(if lo - 12 >= 28 { lo - 12 } else { lo });
+            let root = self.esp.dq.as_ref().map_or(lo, |q| q.root);
+            let mut p = lo - 12 - (lo - 12 - root).rem_euclid(12);
+            while p < 28 {
+                p += 12;
+            }
+            notes.push(p);
         }
         let sound = match d.sound {
             1 => snd::DroneSound::Organ,
@@ -344,7 +350,7 @@ impl App {
         ui.add_space(6.0);
         crate::views::centered_row(ui, "esp_db", |ui| {
             let play = if dq.is_none() { "START" } else { "REPLAY" };
-            if dq.as_ref().is_none_or(|q| !q.answered) && retro_btn(ui, play, false).tip("Space").clicked() {
+            if dq.as_ref().is_none_or(|q| !q.answered) && retro_btn(ui, play, false).tip(key_tip(play, "Space")).clicked() {
                 match &dq {
                     Some(q) => {
                         let n = q.notes.clone();
@@ -354,7 +360,7 @@ impl App {
                 }
             }
             if let Some(q) = &dq {
-                if q.answered && retro_btn(ui, "NEXT", false).tip("Enter").clicked() {
+                if q.answered && retro_btn(ui, "NEXT", false).tip("Next  (Enter)").clicked() {
                     self.d_new(now);
                 }
                 // the ways to hear it, one strip (style sheet 13)
@@ -375,12 +381,12 @@ impl App {
                             }
                         }
                     }
-                    if retro_btn(ui, "HEAR IT AS AN ARPEGGIO", false).tip("A").clicked() {
+                    if retro_btn(ui, "HEAR IT AS AN ARPEGGIO", false).tip("Hear it as an arpeggio  (A)").clicked() {
                         let n = q.notes.clone();
                         self.d_play(&n, "arp", 0.3, now);
                     }
                 });
-                if retro_btn(ui, "STOP", false).tip("S").clicked() {
+                if retro_btn(ui, "STOP", false).tip("Stop  (S)").clicked() {
                     self.d_stop(0.8);
                 }
             }

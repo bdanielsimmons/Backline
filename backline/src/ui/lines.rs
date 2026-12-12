@@ -581,7 +581,7 @@ impl App {
                 self.ln_root = i as i32;
             }
             if retro_btn(ui, "BACKWARDS", self.ln_back)
-                .tip("Play in reverse (descending)")
+                .tip("Play in reverse")
                 .clicked()
             {
                 self.ln_back = !self.ln_back;

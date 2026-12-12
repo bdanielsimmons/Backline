@@ -461,7 +461,7 @@ impl App {
             let (r, _) = ui.allocate_exact_size(Vec2::new(room.min(text_w(&line, 2.0) + 12.0), bh()), Sense::hover());
             ptext_fit(ui.painter(), Pos2::new(r.min.x + 4.0, r.center().y), Align::Min, &line, 2.0, room - 8.0, pal().ink2);
             if retro_btn(ui, if self.tune_more { "HIDE DETAILS" } else { "DETAILS" }, self.tune_more)
-                .tip("Edit composer, year, origin and style")
+                .tip(if self.tune_more { "Hide details" } else { "Edit composer, year, origin and style" })
                 .clicked()
             {
                 self.tune_more = !self.tune_more;
@@ -689,7 +689,7 @@ impl App {
                     cache::has(t.id),
                 );
                 if let Some(r) = r {
-                    let r = r.tip(format!("Album: {}", t.album));
+                    let r = r.tip(if t.album.is_empty() { "Play".to_string() } else { format!("Album: {}", t.album) });
                     if r.clicked() {
                         acts.push(Action::Play(found.clone(), k));
                     }

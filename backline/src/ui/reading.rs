@@ -1501,7 +1501,7 @@ impl App {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if retro_btn(ui, "SHOW TAB", self.rd_tab).tip("Show tab in this position").clicked()
+            if retro_btn(ui, "SHOW TAB", self.rd_tab).tip(if self.rd_tab { "Hide tab" } else { "Show tab in this position" }).clicked()
             {
                 self.rd_tab = !self.rd_tab;
             }
@@ -1510,7 +1510,7 @@ impl App {
             }
             if self.rd_mode == 0
                 && retro_btn(ui, "MARKS", self.rd_marks)
-                .tip("Show fingering, string, picking and expression marks")
+                .tip(if self.rd_marks { "Hide marks" } else { "Show fingering, string, picking and expression marks" })
                 .clicked()
             {
                 self.rd_marks = !self.rd_marks;
@@ -1529,7 +1529,7 @@ impl App {
                 self.rd_zoom = (self.rd_zoom + 0.25).min(3.0);
             }
             ui.add_space(10.0);
-            if retro_btn(ui, "THE POSITION", self.rd_map).tip("Show the key's notes in this position").clicked() {
+            if retro_btn(ui, "THE POSITION", self.rd_map).tip(if self.rd_map { "Hide the key's notes" } else { "Show the key's notes in this position" }).clicked() {
                 self.rd_map = !self.rd_map;
             }
         });
@@ -1677,7 +1677,7 @@ impl App {
             for (i, p) in lesson.pieces.iter().enumerate() {
                 let done = self.store.reading_done.contains_key(&id(&lesson, p));
                 let label = format!("{}{}", p.name.to_uppercase(), if done { " *" } else { "" });
-                if retro_btn(ui, &label, self.rd_piece == i).tip(if done { "Done" } else { "Not done" }).clicked() {
+                if retro_btn(ui, &label, self.rd_piece == i).tip(if done { "Open exercise · Done" } else { "Open exercise" }).clicked() {
                     self.rd_piece = i;
                     self.rd_part = 0;
                     self.player.send(Cmd::StopOnce);
@@ -1697,7 +1697,7 @@ impl App {
                 }
                 ui.add_space(10.0);
                 if retro_btn(ui, "BOTH STAVES", self.rd_both)
-                    .tip("Show both parts as systems")
+                    .tip(if self.rd_both { "Show one part at a time" } else { "Show both parts as systems" })
                     .clicked()
                 {
                     self.rd_both = !self.rd_both;
@@ -1813,7 +1813,7 @@ impl App {
         self.rd_controls(ui, &line, None);
         ui.horizontal_wrapped(|ui| {
             if retro_btn(ui, "FINGERING", self.rd_fingering)
-                .tip("Show fingers (0 = open) and circled strings")
+                .tip(if self.rd_fingering { "Hide fingers and circled strings" } else { "Show fingers (0 = open) and circled strings" })
                 .clicked()
             {
                 self.rd_fingering = !self.rd_fingering;

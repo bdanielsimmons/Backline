@@ -410,7 +410,7 @@ impl App {
                 }
             }
         }
-        if ui.interact(time_r, id.with("time_left"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Time left / elapsed").clicked() {
+        if ui.interact(time_r, id.with("time_left"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Elapsed / remaining").clicked() {
             self.time_left = !self.time_left;
             self.dirty = true;
         }
@@ -645,12 +645,14 @@ impl App {
             ui.ctx().request_repaint();
         }
         // transport
-        let buttons: [(&str, f32, f32, f32, Action, &str); 5] = [
-            ("prev", 16.0, 0.0, 23.0, Action::Prev, "Previous"),
-            ("play", 39.0, 23.0, 23.0, Action::PlayBtn, "Play  (Space)"),
-            ("pause", 62.0, 46.0, 23.0, Action::PauseBtn, "Pause  (Space)"),
-            ("stop", 85.0, 69.0, 23.0, Action::StopBtn, "Stop"),
-            ("next", 108.0, 92.0, 22.0, Action::Next, "Next"),
+        use crate::prefs::Cmd;
+        let kt = |word: &str, c: Cmd| format!("{}  ({})", word, self.key_text(c));
+        let buttons: [(&str, f32, f32, f32, Action, String); 5] = [
+            ("prev", 16.0, 0.0, 23.0, Action::Prev, kt("Previous", Cmd::Prev)),
+            ("play", 39.0, 23.0, 23.0, Action::PlayBtn, kt("Play", Cmd::Play)),
+            ("pause", 62.0, 46.0, 23.0, Action::PauseBtn, kt("Pause", Cmd::Pause)),
+            ("stop", 85.0, 69.0, 23.0, Action::StopBtn, kt("Stop", Cmd::Stop)),
+            ("next", 108.0, 92.0, 22.0, Action::Next, kt("Next", Cmd::Next)),
         ];
         for (name, x, sx, w, a, tip) in buttons {
             let r = pl.r(x, 88.0, w, 18.0);
@@ -671,7 +673,7 @@ impl App {
             }
         }
         let ej = pl.r(136.0, 89.0, 22.0, 16.0);
-        let ejh = hit(ui, "eject", ej, false).tip("Open files");
+        let ejh = hit(ui, "eject", ej, false).tip("Add files to My Files");
         if !t.spr(&p, "cbuttons", (114.0, if ejh.is_pointer_button_down_on() { 16.0 } else { 0.0 }, 22.0, 16.0), ej) {
             plate(&p, ej.shrink(pl.s), "^", ejh.is_pointer_button_down_on());
         }
@@ -967,7 +969,7 @@ impl App {
             let h = ui
                 .interact(r, id.with(("band", i)), Sense::click_and_drag())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .tip(format!("{} Hz: {:+} dB · Double-click to reset", HZ[i], self.eq_gains[i].round() as i32));
+                .tip(format!("{}: {:+} dB · Double-click to reset", HZ[i].strip_suffix('K').map_or(format!("{} Hz", HZ[i]), |n| format!("{} kHz", n)), self.eq_gains[i].round() as i32));
             if h.dragged() || h.clicked() {
                 if let Some(pp) = h.interact_pointer_pos() {
                     let f = ((pp.y - r.min.y - 5.5 * pl.s) / (51.0 * pl.s)).clamp(0.0, 1.0);
@@ -1383,7 +1385,7 @@ impl App {
         let add = ui
             .interact(bl(14.0), id.with("add"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .tip("Add files");
+            .tip("Add files to My Files");
         if add.clicked() {
             acts.push(Action::AddFiles);
         }
@@ -1510,7 +1512,7 @@ impl App {
         }
         // the mini transport
         let acts_row = [Action::Prev, Action::PlayBtn, Action::PauseBtn, Action::StopBtn, Action::Next, Action::AddFiles];
-        const MINI_TIPS: [&str; 6] = ["Previous", "Play", "Pause", "Stop", "Next", "Open files"];
+        const MINI_TIPS: [&str; 6] = ["Previous", "Play", "Pause", "Stop", "Next", "Add files to My Files"];
         for (n, a) in acts_row.into_iter().enumerate() {
             let r = Rect::from_min_size(br.min + Vec2::new(3.0 + n as f32 * 10.0, 22.0) * k, Vec2::new(10.0, 10.0) * k);
             if ui

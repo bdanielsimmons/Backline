@@ -668,7 +668,7 @@ impl App {
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 if retro_btn_w(ui, &format!("Play from {}", name), 220.0, true)
-                    .tip("Stream over the network")
+                    .tip("Play without keeping a copy")
                     .clicked()
                 {
                     pick = Some(false);

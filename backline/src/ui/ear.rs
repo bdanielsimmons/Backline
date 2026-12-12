@@ -1395,7 +1395,7 @@ impl App {
                 let chords = level_chords(l);
                 let have = if on { level_in_play(o, l) } else { 0 };
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip(if on { "In play · Click to leave it out" } else { "Click to bring it in" });
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip(if !on { "Bring it in" } else if lv.len() > 1 { "In play · Leave it out" } else { "In play" });
                 let p = ui.painter();
                 let lead = grow == Some(l);
                 let (fill, ink) = if lead {

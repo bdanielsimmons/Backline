@@ -385,7 +385,7 @@ impl App {
             }
             if let Some((a, b)) = self.chart_sel {
                 if retro_btn(ui, &format!("BARS {}-{}  X", a + 1, b + 1), true)
-                    .tip("Clear loop  (Esc)")
+                    .tip("Clear loop")
                     .clicked()
                 {
                     self.chart_sel = None;

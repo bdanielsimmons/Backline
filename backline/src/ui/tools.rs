@@ -190,10 +190,12 @@ impl App {
             if retro_btn_w(ui, "-", 28.0, false).tip(tip).clicked() {
                 acts.push(Action::Knob(k, -1));
             }
-            if let Some(t) = self.entry(ui, id, w, &shown) {
+            let typed = ui.scope(|ui| self.entry(ui, id, w, &shown));
+            typed.response.tip(tip);
+            if let Some(t) = typed.inner {
                 acts.push(Action::SetKnob(k, t));
             }
-            if retro_btn_w(ui, "+", 28.0, false).clicked() {
+            if retro_btn_w(ui, "+", 28.0, false).tip(tip).clicked() {
                 acts.push(Action::Knob(k, 1));
             }
         });
@@ -323,7 +325,9 @@ impl App {
         if retro_btn_w(ui, "-", 28.0, false).tip(tip).clicked() {
             out = Some(v.saturating_sub(1).max(lo));
         }
-        if let Some(t) = self.entry(ui, id, w, &shown) {
+        let typed = ui.scope(|ui| self.entry(ui, id, w, &shown));
+        typed.response.tip(tip);
+        if let Some(t) = typed.inner {
             let t = t.trim();
             if let Ok(n) = t.parse::<u32>() {
                 out = Some(n.within(lo, hi));
@@ -331,7 +335,7 @@ impl App {
                 out = Some(lo);
             }
         }
-        if retro_btn_w(ui, "+", 28.0, false).clicked() {
+        if retro_btn_w(ui, "+", 28.0, false).tip(tip).clicked() {
             out = Some((v + 1).min(hi));
         }
         ui.add_space(6.0);

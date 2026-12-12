@@ -478,7 +478,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let playing = mine && self.band_on;
                 if retro_btn(ui, if playing { "STOP THE BAND" } else { "LOOP IT WITH THE BAND" }, playing)
-                    .tip("Loop the vamp with the band · Also on Chart")
+                    .tip(if playing { "Stop the band" } else { "Loop the vamp with the band · Also on Chart" })
                     .clicked()
                 {
                     if playing {

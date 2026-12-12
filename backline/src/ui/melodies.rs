@@ -1288,7 +1288,7 @@ impl App {
                 // a saved move plays its own beats; the song's beats play as the song does (with LOOP)
                 let playing = if saved.is_some() { self.cm_mplay.is_some() } else { self.cm_play.is_some() };
                 if retro_btn(ui, if playing { "STOP" } else { "PLAY" }, playing)
-                    .tip("Play selection")
+                    .tip(if playing { "Stop" } else { "Play selection" })
                     .clicked()
                 {
                     if playing {
@@ -1359,8 +1359,9 @@ impl App {
                         close = true;
                     }
                 } else if let Some(m) = picked_mark {
+                    let kept = self.cm_moves.iter().any(|mv| mv.tune == tune.title && mv.kind == m.0 && mv.spots == Some((m.1, m.2)));
                     if retro_btn(ui, "REMOVE THIS MOVE", false)
-                        .tip("Hide this move here  (Restore under Moves)")
+                        .tip(if kept { "Delete from Moves" } else { "Hide on this tune" })
                         .clicked()
                     {
                         // one you kept: forgotten; one Backline spotted: hidden
@@ -1395,7 +1396,7 @@ impl App {
                     self.chords_tab = 1;
                     acts.push(Action::Section(Sec::Chords));
                 }
-                if retro_btn_w(ui, "X", 28.0, false).tip("Close · Keeps the loop").clicked() {
+                if retro_btn_w(ui, "X", 28.0, false).tip(if saved.is_some() { "Close" } else { "Close · Keeps the loop" }).clicked() {
                     close = true;
                 }
             });
@@ -2326,7 +2327,7 @@ impl App {
                 continue;
             }
             ui.horizontal(|ui| {
-                if retro_btn_w(ui, if m.star { "*" } else { " " }, 26.0, m.star).tip("Star").clicked() {
+                if retro_btn_w(ui, if m.star { "*" } else { " " }, 26.0, m.star).tip(if m.star { "Unstar" } else { "Star" }).clicked() {
                     star = Some(i);
                 }
                 if retro_btn_w(ui, "PLAY", 60.0, false).clicked() {

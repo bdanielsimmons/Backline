@@ -398,7 +398,7 @@ impl App {
             self.store_dirty = true;
             self.nn_next();
         }
-        if check_box(ui, "SOUND", !self.store.neck.mute).tip("Play the note after answering").clicked() {
+        if check_box(ui, "SOUND", !self.store.neck.mute).tip("Play the notes").clicked() {
             self.store.neck.mute = !self.store.neck.mute;
             self.store_dirty = true;
         }

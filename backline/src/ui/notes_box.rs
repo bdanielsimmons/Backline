@@ -2,6 +2,16 @@
 //! marks faint (`notes_box`), the tool strip over it (`note_tools`). The marks themselves: notes_fmt.rs.
 
 use crate::Within;
+
+thread_local! {
+    /// The pass a notes box with its tools last had the keyboard (its Ctrl+K is a link, not the command palette).
+    static TOOLS_TYPING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A notes box with its tools has the keyboard (this pass or the last).
+pub(crate) fn tools_typing(pass: u64) -> bool {
+    TOOLS_TYPING.with(|c| c.get() > 0 && c.get() + 1 >= pass)
+}
 use super::*;
 
 // -------------------------------------------------------------- notes with formatting
@@ -235,6 +245,7 @@ pub(crate) fn note_tools(ui: &mut egui::Ui, ed: &mut Ed, id: u32, text: &mut Str
     use crate::notes_fmt::{apply, Tool, TOOLS};
     let mut used: Option<Tool> = None;
     if ed.id == id {
+        TOOLS_TYPING.with(|c| c.set(ui.ctx().cumulative_pass_nr()));
         ui.input(|i| {
             for (key, tool) in [(egui::Key::B, Tool::Bold), (egui::Key::U, Tool::Underline), (egui::Key::K, Tool::Link)] {
                 if i.modifiers.command && i.key_pressed(key) {

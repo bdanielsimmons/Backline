@@ -1142,7 +1142,7 @@ impl App {
                     64.0,
                     Knob::Speed,
                     format!("{}%", self.speed),
-                    "1% slower · Or type a speed, 25 to 250%",
+                    "Speed · Or type one, 25 to 250%",
                 );
                 let sp = retro_btn_w(ui, "", 30.0, false).tip("Speed presets");
                 crate::chevron(ui.painter(), sp.rect.center(), 3.5, crate::key_text(false));
@@ -1380,7 +1380,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.add_space(12.0);
             for g in &groups {
-                if retro_btn(ui, &crate::font::as_label(g), *g == self.clip_group).tip("Move to this group").clicked() {
+                if retro_btn(ui, &crate::font::as_label(g), *g == self.clip_group).tip("Put in this group").clicked() {
                     self.clip_group = g.clone();
                 }
             }
@@ -1812,7 +1812,7 @@ impl App {
                     } else if parts > 0 {
                         // (a song's stems stay in reach while another song splits, or this one gets guitar and piano)
                         for (i, name) in stems::NAMES.iter().enumerate().take(parts) {
-                            let r = stem_btn(ui, i, self.stem_on[i]).tip(format!("{} · Click: mute · Right-click: solo", name));
+                            let r = stem_btn(ui, i, self.stem_on[i]).tip(format!("{} · Click to {} · Right-click to solo", name, if self.stem_on[i] { "mute" } else { "unmute" }));
                             if r.clicked() {
                                 acts.push(Action::StemToggle(i));
                             }

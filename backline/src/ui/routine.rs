@@ -114,7 +114,7 @@ impl App {
                         Stroke::new(2.0_f32, pal().ink),
                     );
                 }
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip("Mark done").clicked() {
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip(if ticked { "Mark not done" } else { "Mark done" }).clicked() {
                     acts.push(Action::RoutineDone(k as u8));
                 }
             });

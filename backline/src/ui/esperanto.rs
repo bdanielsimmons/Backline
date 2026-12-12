@@ -24,6 +24,14 @@ mod esp_drone;
 #[path = "esp_pitch.rs"]
 mod esp_pitch;
 
+/// A button's tip with its key: its words in sentence case, then the key ("Replay  (Space)").
+fn key_tip(label: &str, key: &str) -> String {
+    let low = label.to_lowercase();
+    let mut c = low.chars();
+    let first: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
+    format!("{}{}  ({})", first, c.as_str(), key)
+}
+
 /// What the practice diary calls this time (the EAR page's own).
 const DIARY_LABEL: &str = "Ear training";
 /// How close counts, by sensitivity 1 to 5: cents either side, and how long the trainer wants it held.

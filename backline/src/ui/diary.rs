@@ -917,7 +917,12 @@ impl App {
                     let (pr, presp) = ui.allocate_exact_size(Vec2::new(128.0, 66.0), Sense::click());
                     let (s, shown, _) = page_turn(&self.notes_flip, now, &words);
                     paint_page(ui.painter(), pr, s.max(0.02), &shown);
-                    let tip = ["Show months", "Show days", "Open in Diary"][mode as usize];
+                    let sel = store::date_str(self.diary_sel);
+                    let tip = match mode {
+                        0 => format!("Show {}", period_name(&sel[..7])),
+                        1 => format!("Show {}", period_name(&sel)),
+                        _ => "Open in Diary".to_string(),
+                    };
                     if presp.on_hover_cursor(egui::CursorIcon::PointingHand).tip(tip).clicked() {
                         deeper = true;
                     }
@@ -1168,7 +1173,7 @@ impl App {
                         (jump, turn) = (to, Some(up));
                     }
                 }
-                if retro_btn(ui, "ALL NOTES", false).tip("Search notes").clicked() {
+                if retro_btn(ui, "ALL NOTES", false).tip("Browse and search notes").clicked() {
                     self.diary_all = SKIM;
                 }
             }
@@ -1410,7 +1415,7 @@ impl App {
         let tot: u32 = rows_d.iter().map(|r| r.1).sum();
         // the day's times changed, or added by hand
         ui.horizontal_wrapped(|ui| {
-            if retro_btn(ui, "EDIT TIMES", self.diary_edit).tip("Edit times or add practice").clicked() {
+            if retro_btn(ui, "EDIT TIMES", self.diary_edit).tip(if self.diary_edit { "Done editing" } else { "Edit times or add practice" }).clicked() {
                 self.diary_edit = !self.diary_edit;
             }
         });

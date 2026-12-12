@@ -1310,7 +1310,7 @@ impl App {
         }
         x -= 8.0;
         let pl_on = !self.queue_hidden;
-        let toggles = [("list", pl_on, "Playlist"), ("sliders", self.show_eq, "Equalizer"), ("wave", self.mini_viz, "Visualizer")];
+        let toggles = [("list", pl_on, if pl_on { "Hide queue" } else { "Show queue" }), ("sliders", self.show_eq, "Equalizer"), ("wave", self.mini_viz, "Visualizer")];
         for (n, (icon, on, tip)) in toggles.into_iter().enumerate() {
             let r = Rect::from_min_size(Pos2::new(x - 20.0, card.min.y + 3.0), Vec2::splat(20.0));
             x = r.min.x - 4.0;
@@ -1556,7 +1556,7 @@ impl App {
             ("pause", Action::PauseBtn, "Pause", self.paused),
             ("stop", Action::StopBtn, "Stop", false),
             ("skip", Action::Next, "Next", false),
-            ("folder", Action::AddFiles, "Open files", false),
+            ("folder", Action::AddFiles, "Add files to My Files", false),
         ];
         let kh = 34.0 * s;
         let kw = (r.width() - 5.0 * 6.0) / 6.0;
@@ -1588,7 +1588,7 @@ impl App {
             ("shuffle", self.shuffle, "Shuffle"),
             ("loop", rep_on, crate::widgets::rep_tip(self.repeat)),
             ("sliders", self.show_eq, "Equalizer"),
-            ("list", !self.queue_hidden, "Playlist"),
+            ("list", !self.queue_hidden, if self.queue_hidden { "Show queue" } else { "Hide queue" }),
         ];
         let tw = 30.0 * s;
         for (n, (icon, on, tip)) in toggles.into_iter().enumerate() {

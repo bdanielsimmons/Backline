@@ -824,7 +824,7 @@ impl App {
                 ui,
                 acts,
                 "PLAY ALL",
-                "Play each inversion up the neck",
+                "Play each voicing up the neck",
                 "inv",
                 || up.iter().map(grip_notes).collect(),
                 0.9,
@@ -1286,7 +1286,7 @@ impl App {
             let name = self.gs_name.trim().to_string();
             let ready = !name.is_empty() && self.an_frets.iter().flatten().count() >= 2;
             let known = theory::chord_notes(&name).is_some();
-            if retro_btn(ui, "SAVE", false).tip("Save as my grip for this chord").clicked() && ready {
+            if retro_btn(ui, "SAVE", false).tip("Save grip under this name").clicked() && ready {
                 let key = grip_key(&name);
                 let list = self.store.custom_grips.entry(key).or_default();
                 if !list.contains(&self.an_frets) {

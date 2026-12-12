@@ -157,7 +157,7 @@ impl App {
             let h = ui
                 .interact(hit, ui.id().with(("hw_knob", k)), Sense::click_and_drag())
                 .on_hover_cursor(egui::CursorIcon::ResizeVertical)
-                .tip(format!("{} · Drag to turn · Double-click to reset", tip));
+                .tip(if k == 0 { format!("{} · Drag to turn", tip) } else { format!("{} · Drag to turn · Double-click to reset", tip) });
             let wheel = if h.hovered() { ui.input(|i| i.raw_scroll_delta.y) } else { 0.0 };
             let step = -h.drag_delta().y / m.v(120.0) * 9.0 + wheel.signum() * if wheel != 0.0 { 0.25 } else { 0.0 };
             if h.dragged() || h.double_clicked() || step != 0.0 {

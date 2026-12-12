@@ -1201,7 +1201,7 @@ impl App {
             // (a rule being tried moves from the walk's voicing; a passing chord goes into it)
             let into = trying.is_some_and(|r| r.kind == "Passing chord");
             let from_g = if trying.is_some() { st.grip } else { st.from.and_then(|j| f.walk.steps[j].grip) };
-            let tip = if into { "Play passing chord into this chord" } else { "Play previous voicing into this one" };
+            let tip = if into { "Play passing chord into this chord" } else { "Play the chord it came from into this one" };
             if retro_btn(ui, "HEAR THE MOVE", false).tip(tip).clicked() {
                 let pair = if into { (shown_grip, st.grip) } else { (from_g, shown_grip) };
                 if let (Some(a), Some(b)) = pair {
@@ -1209,7 +1209,7 @@ impl App {
                 }
             }
             let auto = self.cb_auto.is_some();
-            if retro_btn(ui, if auto { "STOP" } else { "AUTO" }, auto).tip("Auto-advance every few seconds").clicked() {
+            if retro_btn(ui, if auto { "STOP" } else { "AUTO" }, auto).tip(if auto { "Stop auto-advance" } else { "Auto-advance every few seconds" }).clicked() {
                 self.cb_auto = if auto { None } else { Some(Instant::now()) };
             }
             ui.add_space(14.0);
@@ -1397,7 +1397,7 @@ impl App {
             if others.len() > n_core {
                 let label = if self.cb_more_rules { "FEWER RULES".to_string() } else { format!("MORE RULES ({})", others.len() - n_core) };
                 if retro_btn(ui, &label, false)
-                    .tip("Transformations: 5th/4th, tritone, string transference, planing")
+                    .tip(if self.cb_more_rules { "Show fewer rules" } else { "Show all rules" })
                     .clicked()
                 {
                     self.cb_more_rules = !self.cb_more_rules;

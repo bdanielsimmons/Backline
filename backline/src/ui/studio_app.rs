@@ -119,7 +119,7 @@ impl App {
             ("pause", Action::PauseBtn, "Pause", self.paused),
             ("stop", Action::StopBtn, "Stop", false),
             ("skip", Action::Next, "Next", false),
-            ("folder", Action::AddFiles, "Open files", false),
+            ("folder", Action::AddFiles, "Add files to My Files", false),
         ];
         let kh = 24.0 * s;
         let kw = 30.0 * s;
@@ -155,7 +155,7 @@ impl App {
         y += kh + 6.0;
         // ---- Shuffle, Repeat, EQ, PL with their lights; the balance
         let rep_on = !matches!(self.repeat, crate::Repeat::Off);
-        let toggles = [("SHUF", self.shuffle, "Shuffle"), ("REP", rep_on, crate::widgets::rep_tip(self.repeat)), ("EQ", self.show_eq, "Equalizer"), ("PL", !self.queue_hidden, "Playlist")];
+        let toggles = [("SHUF", self.shuffle, "Shuffle"), ("REP", rep_on, crate::widgets::rep_tip(self.repeat)), ("EQ", self.show_eq, "Equalizer"), ("PL", !self.queue_hidden, if self.queue_hidden { "Show queue" } else { "Hide queue" })];
         let mut x = r.min.x;
         for (n, (name, on, tip)) in toggles.into_iter().enumerate() {
             let w = p.ctx().fonts(|f| f.layout_no_wrap(name.to_string(), egui::FontId::new(10.0 * s, egui::FontFamily::Name("studio_mono".into())), Color32::WHITE).size().x) + 22.0;
