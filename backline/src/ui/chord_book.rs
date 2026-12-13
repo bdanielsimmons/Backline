@@ -145,10 +145,13 @@ struct WalkFrame<'a> {
     i: usize,
     n: usize,
     hidden: bool,
-    /// where it resolves, then the passing chords into it (`n_pass`), then the rules
-    rules: Vec<cb::Rule>,
+    /// where it resolves, then the passing chords into it (`n_pass`), then the top voice's other notes (`n_top`) and
+    /// the voice exchanges (`n_vx`), then the rules (in `rules.rules`)
+    rules: Arc<WalkRules>,
     n_res: usize,
     n_pass: usize,
+    n_top: usize,
+    n_vx: usize,
     /// the family's root, as its scale spells it
     root: String,
     /// each step starred (this one: `stars[i]`)
@@ -167,6 +170,8 @@ struct WalkAsk {
     jump: Option<(usize, usize, Option<(usize, usize)>)>,
     /// in TYPES, the notes of the chord to land on there
     want: Option<Vec<i32>>,
+    /// chords to play one after another (each a grip's notes)
+    play: Option<Vec<Vec<i32>>>,
     /// star this chord, or take its star off
     star: bool,
 }
@@ -252,9 +257,31 @@ thread_local! {
     static FAM: RefCell<Option<(usize, usize, usize, cb::Order, Arc<Fam>)>> = const { RefCell::new(None) };
     /// TYPES' walk: (the set's shapes, set, type, root, order) it was made for, the type as a family, and worked out.
     static TYPE_FAM: RefCell<Option<(TypeKey, Arc<cb::Family>, Arc<Fam>)>> = const { RefCell::new(None) };
+    /// The walk's chord's resolutions, passing chords, top voice notes, voice exchanges and rules (and how many of
+    /// each but the last), worked out once for the chord on screen.
+    static RULES: RefCell<Option<(RulesKey, Arc<WalkRules>)>> = const { RefCell::new(None) };
 }
 
 type TypeKey = (usize, usize, usize, i32, cb::Order);
+
+/// What a walk's rules were worked out for: the walk and family (where they are), the step, and what's there (the
+/// family's name and root, the chord's notes and grip), so a new walk at the same place doesn't get the old ones.
+type RulesKey = (usize, usize, usize, String, i32, Vec<i32>, Option<[Option<u8>; 6]>);
+
+struct WalkRules {
+    rules: Vec<cb::Rule>,
+    n_res: usize,
+    n_pass: usize,
+    n_top: usize,
+    n_vx: usize,
+}
+
+impl std::ops::Deref for WalkRules {
+    type Target = Vec<cb::Rule>;
+    fn deref(&self) -> &Vec<cb::Rule> {
+        &self.rules
+    }
+}
 
 /// TYPES' grips for each string set, found on a thread of their own (a few hundred ms a set): the book they're from,
 /// the set, and the shapes (None while they're being found).
@@ -1001,12 +1028,36 @@ impl App {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         let i = self.cb_at;
-        // (where it resolves first, then the passing chords into it, then the rules: one list, so a try is one index)
-        let mut rules = fam.resolutions(set, &f.walk, i);
-        let n_res = rules.len();
-        rules.extend(fam.passing(set, &f.walk, i));
-        let n_pass = rules.len() - n_res;
-        rules.extend(fam.rules(&f.walk, i, &set.strings));
+        // (where it resolves first, then the passing chords into it, then the rules: one list, so a try is one index;
+        // worked out once for the chord on screen)
+        let key: RulesKey = (
+            Arc::as_ptr(f) as usize,
+            fam as *const cb::Family as usize,
+            i,
+            fam.name.clone(),
+            fam.root,
+            fam.voicing(f.walk.steps[i].at).pcs.clone(),
+            f.walk.steps[i].grip,
+        );
+        let kept = RULES.with(|c| c.borrow().as_ref().filter(|x| x.0 == key).map(|x| x.1.clone()));
+        let wr = kept.unwrap_or_else(|| {
+            let mut rules = fam.resolutions(set, &f.walk, i);
+            let n_res = rules.len();
+            rules.extend(fam.passing(set, &f.walk, i));
+            let n_pass = rules.len() - n_res;
+            // (the top voice's other notes and the voice exchanges have their own rows, before the rules)
+            let (top, rest): (Vec<cb::Rule>, Vec<cb::Rule>) = fam.rules(&f.walk, i, &set.strings).into_iter().partition(|r| r.kind == "Top voice");
+            let (vx, rest): (Vec<cb::Rule>, Vec<cb::Rule>) = rest.into_iter().partition(|r| r.kind == "Voice exchange");
+            let (n_top, n_vx) = (top.len(), vx.len());
+            rules.extend(top);
+            rules.extend(vx);
+            rules.extend(rest);
+            let wr = Arc::new(WalkRules { rules, n_res, n_pass, n_top, n_vx });
+            RULES.with(|c| *c.borrow_mut() = Some((key, wr.clone())));
+            wr
+        });
+        let (n_res, n_pass, n_top, n_vx) = (wr.n_res, wr.n_pass, wr.n_top, wr.n_vx);
+        let rules = wr;
         let stars = self.cb_stars();
         let stars: Vec<bool> = f.cards.iter().map(|c| stars.contains(&c.key)).collect();
         let w = WalkFrame {
@@ -1021,6 +1072,8 @@ impl App {
             rules,
             n_res,
             n_pass,
+            n_top,
+            n_vx,
             root: fam.scale_text.split_whitespace().next().unwrap_or("").to_string(),
             stars,
             ty,
@@ -1046,12 +1099,21 @@ impl App {
         if pinned {
             self.cb_walk_top(ui, acts, &w, &mut ask);
         }
-        egui::ScrollArea::vertical().id_salt("cb_walk").auto_shrink([false, false]).show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().id_salt("cb_walk").auto_shrink([false, false]);
+        // (a test copy with BACKLINE_CB_SCROLL=<px>: scrolled that far, for pictures of what's under the neck)
+        static SCROLL: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        if let Some(px) = *SCROLL.get_or_init(|| std::env::var("BACKLINE_CB_SCROLL").ok().and_then(|v| v.parse().ok())) {
+            area = area.vertical_scroll_offset(px);
+        }
+        area.show(ui, |ui| {
             if !pinned {
                 self.cb_walk_top(ui, acts, &w, &mut ask);
             }
             self.cb_walk_rest(ui, &w, &mut ask);
         });
+        if let Some(seq) = ask.play.take() {
+            acts.push(Action::PlaySequenceAt(seq, 0.9, "cb_move".into()));
+        }
         // what was asked for
         let st = &f.walk.steps[i];
         let trying = self.cb_try.filter(|t| t.0 == i).and_then(|t| w.rules.get(t.1));
@@ -1449,20 +1511,110 @@ impl App {
             );
             ui.add_space(6.0);
         }
+        // TOP VOICE: the other voices hold and the top voice takes each other scale note in reach, low to high, the one
+        // it's on now lit: a line over one chord
+        let n_top = w.n_top;
+        let tops = n_res + n_pass..n_res + n_pass + n_top;
+        if n_top > 0 {
+            section_header(ui, "TOP VOICE");
+            let top_s = set.strings[set.strings.len() - 1];
+            let fret = |g: Option<[Option<u8>; 6]>| g.and_then(|g| g[top_s]).unwrap_or(0);
+            // (each chip: a rule, or None for the chord as it is)
+            let mut chips: Vec<Option<usize>> = tops.clone().map(Some).collect();
+            chips.push(None);
+            chips.sort_by_key(|k| fret(k.map_or(st.grip, |k| rules[k].grip)));
+            let trying_top = self.cb_try.is_some_and(|t| t.0 == i && tops.contains(&t.1));
+            // (a note's degree the type's way in TYPES: F#m7b5's D is its b13)
+            let degree = |pc: i32, fallback: &str| match w.ty {
+                Some(t) => cb::CHORD_TYPES[t].degree(pc - fam.root).to_string(),
+                None => fallback.to_string(),
+            };
+            ui.horizontal_wrapped(|ui| {
+                for chip in &chips {
+                    let (label, on, tip) = match *chip {
+                        Some(k) => {
+                            let r = &rules[k];
+                            let label = if hidden {
+                                format!("FRET {}", fret(r.grip))
+                            } else {
+                                let d = degree(*r.pcs.last().unwrap_or(&0), r.degrees.last().map_or("", |s| s.as_str()));
+                                format!("{}  {d}", r.spelled.last().cloned().unwrap_or_default())
+                            };
+                            let tip = if hidden { "Try on the neck".to_string() } else { format!("{}: try on the neck", r.name) };
+                            (label, self.cb_try == Some((i, k)), tip)
+                        }
+                        None => {
+                            let label = if hidden {
+                                format!("FRET {}", fret(st.grip))
+                            } else {
+                                let d = degree(*v.pcs.last().unwrap_or(&0), c.degrees.last().map_or("", |s| s.as_str()));
+                                format!("{}  {d}", v.spelled.last().cloned().unwrap_or_default())
+                            };
+                            (label, !trying_top, "Back to where it is now".to_string())
+                        }
+                    };
+                    if retro_btn(ui, &label, on).tip(&tip).clicked() {
+                        match *chip {
+                            Some(k) => ask.try_k = Some(k),
+                            None => ask.back = self.cb_try.is_some_and(|t| t.0 == i),
+                        }
+                    }
+                }
+                ui.add_space(10.0);
+                if retro_btn(ui, "HEAR ALL", false).tip("Play each top note over the chord, low to high").clicked() {
+                    let seq: Vec<Vec<i32>> = chips.iter().filter_map(|k| k.map_or(st.grip, |k| rules[k].grip)).map(|g| grip_pitches(&g)).collect();
+                    ask.play = Some(seq);
+                }
+            });
+            dim_line(
+                ui,
+                "The other voices hold while the top voice moves.",
+                "The other voices hold while the top voice takes each scale note in reach: a melody over one chord. Lit: the note it's on now.",
+            );
+            ui.add_space(6.0);
+        }
+        // VOICE EXCHANGE: two voices trade notes on their own strings, the others holding
+        let n_vx = w.n_vx;
+        if n_vx > 0 {
+            section_header(ui, "VOICE EXCHANGE");
+            ui.horizontal_wrapped(|ui| {
+                for k in n_res + n_pass + n_top..n_res + n_pass + n_top + n_vx {
+                    let r = &rules[k];
+                    let label = if hidden { r.over.clone() } else { r.name.clone() };
+                    let tip = if hidden { hide_notes(&r.how) } else { format!("{} Over {root}: {}.", r.how, r.over) };
+                    if retro_btn(ui, &label, self.cb_try == Some((i, k))).tip(&tip).clicked() {
+                        ask.try_k = Some(k);
+                    }
+                }
+            });
+            dim_line(
+                ui,
+                "Two voices trade notes, the rest hold.",
+                "Two voices trade notes, each on its own string: a lower voice takes the top voice's note while the top moves on a step, or two notes a step apart swap. The voices between hold, so the line moves and the chord stays.",
+            );
+            ui.add_space(6.0);
+        }
         // RULES: what the core changes make of this voicing, each to try on the neck; the rest one click away
-        let others = &rules[n_res + n_pass..];
+        let others = &rules[n_res + n_pass + n_top + n_vx..];
         if !others.is_empty() {
             section_header(ui, "RULES");
             let core = |kind: &str| {
                 matches!(
                     kind,
-                    "Core rule" | "The chain" | "Diminished to altered" | "Altered to diminished" | "Diminished to dominant" | "Voice exchange" | "Next inversion"
+                    "Core rule"
+                        | "The chain"
+                        | "Diminished to altered"
+                        | "Altered to diminished"
+                        | "Diminished to dominant"
+                        | "Voice exchange"
+                        | "Next inversion"
+                        | "Smaller stretch"
                 )
             };
             let n_core = others.iter().filter(|r| core(r.kind)).count().max(3).min(others.len());
             let shown = if self.cb_more_rules { others.len() } else { n_core };
             for (k, r) in others.iter().enumerate().take(shown) {
-                let k = k + n_res + n_pass;
+                let k = k + n_res + n_pass + n_top + n_vx;
                 ui.horizontal(|ui| {
                     let label = if hidden { "TRY".to_string() } else { r.name.clone() };
                     if retro_btn_w(ui, &label, 170.0, self.cb_try == Some((i, k))).tip("Try on the neck").clicked() {

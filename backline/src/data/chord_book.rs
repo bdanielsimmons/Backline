@@ -723,6 +723,22 @@ fn distance(a: &[Option<u8>; 6], b: &[Option<u8>; 6]) -> i32 {
     }).sum()
 }
 
+/// How far a grip stretches: its highest fretted note's fret less its lowest's (open strings left out).
+fn fret_span(g: &[Option<u8>; 6]) -> i32 {
+    let f: Vec<u8> = g.iter().flatten().copied().filter(|f| *f > 0).collect();
+    f.iter().max().copied().unwrap_or(0) as i32 - f.iter().min().copied().unwrap_or(0) as i32
+}
+
+/// "1st", "2nd", "6th": a string's number as a word.
+fn ordinal(k: usize) -> String {
+    match k {
+        1 => "1st".into(),
+        2 => "2nd".into(),
+        3 => "3rd".into(),
+        _ => format!("{k}th"),
+    }
+}
+
 impl Family {
     /// Its voicings in order: (group, index in the group).
     pub fn order(&self) -> Vec<(usize, usize)> {
@@ -1248,6 +1264,96 @@ impl Family {
                     out.push(r);
                 }
             }
+            // and two voices a 2nd apart as notes but a 7th or more apart on the neck: each moves that step to the
+            // other's note on its own string, the rest holding (an altered grip's #5 and #9 trading places)
+            let pitch_in = |g: &[Option<u8>; 6], v: usize| g[strings[v]].map(|f| theory::STANDARD[strings[v]] + f as i32);
+            for v in 0..n {
+                for u in v + 1..n {
+                    let (Some(p), Some(q)) = (pitch(v), pitch(u)) else { continue };
+                    let e = (q - p).rem_euclid(12);
+                    if q - p < 10 || ![1, 2, 10, 11].contains(&e) {
+                        continue;
+                    }
+                    // (the lower voice's step: up to meet the other's note, or down away from it)
+                    let d = if e <= 2 { e } else { e - 12 };
+                    let (Some(fv), Some(fu)) = (g[strings[v]], g[strings[u]]) else { continue };
+                    let (fv, fu) = (fv as i32 + d, fu as i32 - d);
+                    if !(0..=19).contains(&fv) || !(0..=19).contains(&fu) {
+                        continue;
+                    }
+                    let mut ng = g;
+                    ng[strings[v]] = Some(fv as u8);
+                    ng[strings[u]] = Some(fu as u8);
+                    let climbs = (1..n).all(|k| matches!((pitch_in(&ng, k - 1), pitch_in(&ng, k)), (Some(x), Some(y)) if x < y));
+                    if !climbs || fret_span(&ng) > 5 {
+                        continue;
+                    }
+                    let mut pcs = a.pcs.clone();
+                    pcs.swap(v, u);
+                    let how = format!(
+                        "The {} and {} trade notes ({} and {}), each moving a {} on its own string: the same chord, {}.",
+                        voice_name(v, n).to_lowercase(),
+                        voice_name(u, n).to_lowercase(),
+                        a.spelled[v],
+                        a.spelled[u],
+                        if d.abs() == 1 { "half step" } else { "whole step" },
+                        if u + 1 == n { "a new top note" } else { "a new voicing" }
+                    );
+                    if let Some(r) = make("Voice exchange", how, pcs, strings, Some(ng), vec![v, u], None) {
+                        out.push(r);
+                    }
+                }
+            }
+            // and the way a lesson trades the outer voices: a lower voice takes the top voice's note (on its own
+            // string) as the top moves on to a scale note a 2nd or a minor 3rd away, the voices between holding.
+            // F# C E A, then A C E G# (the bass takes the A, the top goes on down to G#), then G# C E B
+            let u = n.saturating_sub(1);
+            if let Some(fu) = g[strings[u]].filter(|_| n >= 2) {
+                for v in 0..u {
+                    let (Some(p), Some(fv)) = (pitch(v), g[strings[v]]) else { continue };
+                    // (the nearest pitch with the top's note on this voice's string)
+                    let dv = match (a.pcs[u] - p).rem_euclid(12) {
+                        d if d > 6 => d - 12,
+                        d => d,
+                    };
+                    if dv == 0 || dv.abs() > 4 {
+                        continue;
+                    }
+                    for du in [-1, 1, -2, 2, -3, 3] {
+                        let to = (a.pcs[u] + du).rem_euclid(12);
+                        if !self.scale.contains(&to) || a.pcs.iter().enumerate().any(|(k, x)| k != v && k != u && *x == to) {
+                            continue;
+                        }
+                        let (nv, nu) = (fv as i32 + dv, fu as i32 + du);
+                        if !(0..=19).contains(&nv) || !(0..=19).contains(&nu) {
+                            continue;
+                        }
+                        let mut ng = g;
+                        ng[strings[v]] = Some(nv as u8);
+                        ng[strings[u]] = Some(nu as u8);
+                        let climbs = (1..n).all(|k| matches!((pitch_in(&ng, k - 1), pitch_in(&ng, k)), (Some(x), Some(y)) if x < y));
+                        if !climbs || fret_span(&ng) > 4 || out.iter().any(|r| r.kind == "Voice exchange" && r.grip == Some(ng)) {
+                            continue;
+                        }
+                        let mut pcs = a.pcs.clone();
+                        pcs[v] = a.pcs[u];
+                        pcs[u] = to;
+                        let how = format!(
+                            "{} {} to {} ({}) takes the top voice's note; top voice {} to {} ({}) moves on.",
+                            voice_name(v, n),
+                            a.spelled[v],
+                            a.spelled[u],
+                            step_words(dv),
+                            a.spelled[u],
+                            self.spell(to),
+                            step_words(du)
+                        );
+                        if let Some(r) = make("Voice exchange", how, pcs, strings, Some(ng), vec![v, u], None) {
+                            out.push(r);
+                        }
+                    }
+                }
+            }
         }
         // 3. the next inversion: every voice to the next note of the chord (lined up as a scale), up and down
         let mut tones = a.pcs.clone();
@@ -1433,18 +1539,85 @@ impl Family {
             if k == i || bk != key || b.pcs == a.pcs || out.iter().any(|r| r.pcs == b.pcs && r.strings == strings) {
                 continue;
             }
-            let span = |g: &[Option<u8>; 6]| {
-                let f: Vec<u8> = g.iter().flatten().copied().filter(|f| *f > 0).collect();
-                f.iter().max().copied().unwrap_or(0) as i32 - f.iter().min().copied().unwrap_or(0) as i32
-            };
             let easier = match (st.grip, here.grip) {
-                (Some(x), Some(y)) if span(&x) < span(&y) => " (a smaller stretch)",
+                (Some(x), Some(y)) if fret_span(&x) < fret_span(&y) => " (a smaller stretch)",
                 _ => "",
             };
             let how = format!("The same notes in another order{easier}.");
             let moved: Vec<usize> = (0..n).filter(|&v| b.pcs.get(v) != a.pcs.get(v)).collect();
             if let Some(r) = make("Same notes", how, b.pcs.clone(), strings, st.grip, moved, None) {
                 out.push(r);
+            }
+        }
+        // 9. a smaller stretch, for a grip that spans five frets or more: the same notes at the same pitch with a
+        // voice (or two) on the string beside its own, a string between left out (Eb C F A: the Eb onto the low E)
+        if let Some(g) = here.grip.filter(|g| fret_span(g) >= 4) {
+            let pitches: Vec<i32> = strings.iter().filter_map(|&s| g[s].map(|f| theory::STANDARD[s] + f as i32)).collect();
+            if pitches.len() == n {
+                let mut found: Vec<(usize, i32, Vec<usize>, [Option<u8>; 6])> = Vec::new();
+                for mask in 0u32..64 {
+                    let on: Vec<usize> = (0..6).filter(|s| mask >> s & 1 == 1).collect();
+                    if on.len() != n || on == strings {
+                        continue;
+                    }
+                    let mut ng = [None; 6];
+                    let fits = on.iter().zip(&pitches).all(|(&s, &m)| {
+                        let f = m - theory::STANDARD[s];
+                        ng[s] = Some(f.clamp(0, 19) as u8);
+                        (0..=19).contains(&f)
+                    });
+                    let wide = ng.iter().flatten().any(|f| *f > 6);
+                    if !fits || (wide && ng.iter().flatten().any(|f| *f == 0)) || fret_span(&ng) + 2 > fret_span(&g) {
+                        continue;
+                    }
+                    let moved = (0..n).filter(|&k| on[k] != strings[k]).count();
+                    found.push((moved, fret_span(&ng), on, ng));
+                }
+                // (the fewest voices moved, then the smallest stretch)
+                found.sort_by_key(|x| (x.0, x.1));
+                for (_, sp, on, ng) in found.into_iter().take(2) {
+                    let moved: Vec<usize> = (0..n).filter(|&k| on[k] != strings[k]).collect();
+                    let what: Vec<String> =
+                        moved.iter().map(|&k| format!("{} {} to the {} string", voice_name(k, n), a.spelled[k], ordinal(6 - on[k]))).collect();
+                    let how = format!(
+                        "{}: the same notes at the same pitch on the {} strings, spanning {} frets instead of {}.",
+                        what.join(", "),
+                        set_name(&on),
+                        sp + 1,
+                        fret_span(&g) + 1
+                    );
+                    if let Some(r) = make("Smaller stretch", how, a.pcs.clone(), &on, Some(ng), moved, None) {
+                        out.push(r);
+                    }
+                }
+            }
+        }
+        // 10. the top voice to each other note of the scale in reach, the rest holding: a line over one chord
+        if let Some(g) = here.grip.filter(|_| n >= 2) {
+            let (top, below) = (strings[n - 1], strings[n - 2]);
+            if let (Some(ft), Some(fb)) = (g[top], g[below]) {
+                let under = theory::STANDARD[below] + fb as i32;
+                let now = theory::STANDARD[top] + ft as i32;
+                for f in 0..=19i32 {
+                    let m = theory::STANDARD[top] + f;
+                    let pc = m.rem_euclid(12);
+                    // (in the scale, above the voice under it, not a note another voice plays)
+                    if m <= under || pc == a.pcs[n - 1] || !sc.contains(&pc) || a.pcs[..n - 1].contains(&pc) {
+                        continue;
+                    }
+                    let mut ng = g;
+                    ng[top] = Some(f as u8);
+                    let wide = ng.iter().flatten().any(|x| *x > 6);
+                    if fret_span(&ng) > 4 || (f == 0 && wide) {
+                        continue;
+                    }
+                    let mut pcs = a.pcs.clone();
+                    pcs[n - 1] = pc;
+                    let how = format!("Top voice {} to {} ({}): the rest hold.", a.spelled[n - 1], self.spell(pc), step_words(m - now));
+                    if let Some(r) = make("Top voice", how, pcs, strings, Some(ng), vec![n - 1], None) {
+                        out.push(r);
+                    }
+                }
             }
         }
         // his rules first, then the moves, then the rest
@@ -1458,8 +1631,8 @@ fn rule_rank(kind: &str) -> u8 {
     match kind {
         "Core rule" | "The chain" => 0,
         "Diminished to altered" | "Altered to diminished" | "Diminished to dominant" => 1,
-        "Voice exchange" | "Next inversion" => 2,
-        "Tritone" | "Rule of the fifth" | "Rule of the fourth" | "String transference" | "Octave transference" => 3,
+        "Voice exchange" | "Next inversion" | "Smaller stretch" => 2,
+        "Top voice" | "Tritone" | "Rule of the fifth" | "Rule of the fourth" | "String transference" | "Octave transference" => 3,
         "Same notes" | "Add a bass" | "Add a top note" => 4,
         "Planing" => 5,
         _ => 6,
@@ -1471,8 +1644,9 @@ fn rule_rank(kind: &str) -> u8 {
 pub struct Rule {
     /// which rule: "Core rule", "The chain", "Diminished to altered", "Altered to diminished", "Diminished to
     /// dominant", "One note", "Voice exchange", "Next inversion", "Tritone", "Rule of the fifth", "Rule of the
-    /// fourth", "String transference", "Octave transference", "Add a bass", "Add a top note", "Planing", "Same notes";
-    /// "Resolution" (where it goes) and "Passing chord" (a chord before it that leads into it)
+    /// fourth", "String transference", "Octave transference", "Add a bass", "Add a top note", "Planing", "Same notes",
+    /// "Smaller stretch" (the same notes on other strings), "Top voice" (the top voice to another scale note, the rest
+    /// holding); "Resolution" (where it goes) and "Passing chord" (a chord before it that leads into it)
     pub kind: &'static str,
     /// the change in words
     pub how: String,
@@ -2460,6 +2634,24 @@ impl ChordType {
         colour.iter().any(|c| rel.contains(c)) && rel.iter().all(|t| *t == 0 || self.need.contains(t) || self.any.contains(t) || self.may.contains(t))
     }
 
+    /// Whether notes without the root (the bass has it) play this type: all it needs there but the root, every other
+    /// note one it may have. A m7b5, maj7#11 or maj7#5 may leave its 3rd out too, its colour there: G# C E B over F#
+    /// is F#m7b5's 9, b5, b7 and 11 (the book's Cmaj7#5, a melodic minor grip). Not a dim7: its grips are all roots.
+    fn rootless(&self, rel: &[i32]) -> bool {
+        if rel.contains(&0) || self.name == "dim7" {
+            return false;
+        }
+        let allowed = rel.iter().all(|t| self.need.contains(t) || self.any.contains(t) || self.may.contains(t));
+        let any = self.any.is_empty() || self.any.iter().any(|t| rel.contains(t));
+        let missing: Vec<i32> = self.need.iter().copied().filter(|t| !rel.contains(t)).collect();
+        // (a m7b5 without its b3 needs its 11 to sound minor: 9 b5 b7 b13 is a whole tone sound)
+        let no3 = matches!(self.name, "m7b5" | "maj7#11" | "maj7#5")
+            && matches!(missing.as_slice(), [3] | [4])
+            && self.heard_as(rel)
+            && (self.name != "m7b5" || (rel.contains(&5) && !rel.contains(&8)));
+        allowed && any && (missing.is_empty() || no3)
+    }
+
     /// Notes over a root (half steps up from it), spelled as this type's degrees on `root_name` ("F#"); a dim7's 6
     /// as its double-flat 7th (F#dim7 is F# A C Eb).
     fn spell(&self, rel: &[i32], root: i32, root_name: &str) -> Vec<String> {
@@ -2526,6 +2718,9 @@ pub struct Shape {
     pub heard_deg: String,
     /// how good a source: the book as written first, then the same grip over another root, then a rule
     pub rank: u8,
+    /// the book's grip, as written there (not for a rule's): to find it in the book when it's in another key
+    pub book_notes: Vec<String>,
+    pub book_pcs: Vec<i32>,
 }
 
 impl Shape {
@@ -2537,9 +2732,13 @@ impl Shape {
         } else {
             format!("{} in {}", fam.name, theory::note_name(fam.root, fam.sharps))
         };
+        // (heard over a root it doesn't play: the bass has it)
+        let unplayed = self.reread && self.heard_on.is_empty();
         match &self.rule {
+            None if unplayed => format!("Same grip as the book's {} ({family}).", self.from),
             None if self.reread => format!("Same grip as the book's {} ({family}), heard over its {}.", self.from, self.heard_deg),
             None => format!("In the book as {} ({family}).", self.from),
+            Some((kind, _)) if unplayed => format!("{kind} on the book's {} ({family}).", self.from),
             // (the rule's move counts from the book chord's root: heard over another, only which note is the root now)
             Some((kind, _)) if self.reread => format!("{kind} on the book's {} ({family}), then heard over its {}.", self.from, self.heard_on),
             Some((kind, _)) => {
@@ -2606,27 +2805,26 @@ impl Set {
         // (`also`: the family's own type, which its grips are over its root the way the lesson hears them, the 3rd or
         // 7th left out: Gb Eb Ab C in Gb Lydian is a maj7#11 voicing)
         let mut add = |pcs: &[i32], spelled: &[String], degrees: &[String], home: Option<i32>, s: &Shape, base: u8, also: Option<usize>| {
-            let mut roots: Vec<i32> = pcs.to_vec();
-            roots.sort();
-            roots.dedup();
-            if let Some(h) = home.filter(|h| !roots.contains(h)) {
-                roots.push(h);
-            }
-            for r in roots {
+            for r in 0..12 {
                 let rel: Vec<i32> = pcs.iter().map(|p| (p - r).rem_euclid(12)).collect();
-                // (a grip without its root only over the root the book names it on)
-                if !rel.contains(&0) && Some(r) != home {
-                    continue;
-                }
+                let played = rel.contains(&0);
                 let mut tones = rel.clone();
                 tones.sort();
                 tones.dedup();
                 let reread = Some(r) != home;
-                let mut types: Vec<usize> = (0..CHORD_TYPES.len()).filter(|&t| CHORD_TYPES[t].fits(&tones)).collect();
+                // (over a root it doesn't play: over the one the book names it on, or, a grip as the book has it, as a
+                // type it plays without its root, the bass player's note: G# C E B over F# is a F#m7b5)
+                let unplayed_ok = !reread || s.rule.is_none();
+                let mut types: Vec<usize> = (0..CHORD_TYPES.len())
+                    .filter(|&t| (CHORD_TYPES[t].fits(&tones) && (played || !reread)) || (!played && unplayed_ok && CHORD_TYPES[t].rootless(&tones)))
+                    .collect();
                 if let Some(t) = also.filter(|t| !reread && !types.contains(t) && CHORD_TYPES[*t].heard_as(&tones)) {
                     types.push(t);
                 }
-                let rank = base + if reread { 10 } else { 0 };
+                if types.is_empty() {
+                    continue;
+                }
+                let rank = base + if !reread { 0 } else if played { 10 } else { 15 };
                 let at = pcs.iter().position(|p| *p == r).filter(|_| reread);
                 let heard_on = at.and_then(|k| spelled.get(k)).cloned().unwrap_or_default();
                 let heard_deg = at.and_then(|k| degrees.get(k)).cloned().unwrap_or_default();
@@ -2664,7 +2862,13 @@ impl Set {
                     None if fam.own_roots => v.own_chord().map(|s| s.root),
                     None => Some(fam.root),
                 };
-                let src = Shape { fam: fi, from: v.symbol(fam).replace("mMaj7", "m(maj7)"), ..Default::default() };
+                let src = Shape {
+                    fam: fi,
+                    from: v.symbol(fam).replace("mMaj7", "m(maj7)"),
+                    book_notes: v.spelled.clone(),
+                    book_pcs: v.pcs.clone(),
+                    ..Default::default()
+                };
                 add(&v.pcs, &v.spelled, &v.degrees(fam), home, &src, 0, fam.chord_type());
                 for r in fam.rules(&walk, i, &self.strings) {
                     if r.strings != self.strings || r.grip.is_none() || r.kind == "Same notes" {
@@ -2672,7 +2876,7 @@ impl Set {
                     }
                     // (the rules that keep the root: a moved shape or a planed one is a chord on another root)
                     let keeps = !matches!(r.kind, "Rule of the fifth" | "Rule of the fourth" | "Planing");
-                    let s = Shape { rule: Some((r.kind, r.pcs.clone())), how: r.how.clone(), ..src.clone() };
+                    let s = Shape { rule: Some((r.kind, r.pcs.clone())), how: r.how.clone(), book_notes: Vec::new(), book_pcs: Vec::new(), ..src.clone() };
                     add(&r.pcs, &r.spelled, &r.degrees, if keeps { home } else { None }, &s, 20 + rule_rank(r.kind), None);
                 }
             }
@@ -2740,6 +2944,34 @@ impl Set {
         };
         let fits = |rel: &[i32]| rel.len() == n && !all_grips(&pcs(rel), &self.strings).is_empty();
         let found = |rel: &[i32]| shapes.iter().find(|s| s.rel == rel && s.ty == t);
+        let sharps = root_name.contains('#');
+        // where a grip is from; one heard over a root it doesn't play, what it is on its own first ("Cmaj7#5 over F#");
+        // the book's notes for it when they're in another key, to find it there ("C E G# D#, up a major 3rd")
+        let note = |s: &Shape| -> String {
+            let p = pcs(&s.rel);
+            let mut text = s.source(self);
+            if s.reread && s.heard_on.is_empty() {
+                let sp = theory::Spelling { sharps, ..Default::default() };
+                let own = theory::suggestions(&p, p.first().copied())
+                    .into_iter()
+                    .find(|x| x.exact && x.missing.is_empty())
+                    .map(|x| x.name(sp).replace("mMaj7", "m(maj7)"));
+                text = match own {
+                    Some(o) => format!("{o} over {root_name}, the root left to the bass. {text}"),
+                    None => format!("Over {root_name}, the root left to the bass. {text}"),
+                };
+            }
+            if let (Some(here), Some(there)) = (p.first(), s.book_pcs.first()) {
+                let d = match (there - here).rem_euclid(12) {
+                    d if d > 6 => d - 12,
+                    d => d,
+                };
+                if d != 0 {
+                    text += &format!(" The book's notes: {}, {}.", s.book_notes.join(" "), step_words(d));
+                }
+            }
+            text
+        };
         // the stations: the type's notes where this set's stations put a 7th chord's
         let mut stations: Vec<Vec<i32>> = Vec::new();
         for p in self.station_slots() {
@@ -2753,7 +2985,7 @@ impl Set {
             let voicings = stations
                 .iter()
                 .map(|rel| {
-                    let note = found(rel).map_or_else(|| "Voiced the way these strings' stations are.".to_string(), |s| s.source(self));
+                    let note = found(rel).map_or_else(|| "Voiced the way these strings' stations are.".to_string(), &note);
                     voicing(rel, note)
                 })
                 .collect();
@@ -2779,7 +3011,7 @@ impl Set {
         others.dedup();
         basses.extend(others);
         for b in basses {
-            let voicings: Vec<Voicing> = rest.iter().filter(|s| s.rel[0] == b).map(|s| voicing(&s.rel, s.source(self))).collect();
+            let voicings: Vec<Voicing> = rest.iter().filter(|s| s.rel[0] == b).map(|s| voicing(&s.rel, note(s))).collect();
             let Some(bass) = voicings.first().map(|v| v.spelled[0].clone()) else { continue };
             groups.push(Group { title: format!("{bass} in the bass (the {})", degree_words(ty.degree(b))), voicings });
         }
@@ -2792,8 +3024,10 @@ impl Set {
         }
         let mut up = tones.clone();
         up.sort();
-        let sharps = root_name.contains('#');
-        let mut about = format!("Every {root_name}{} grip on these strings the book has or a rule makes: the stations, then the rest by the note in the bass.", ty.name);
+        let mut about = format!(
+            "Every {root_name}{} grip on these strings the book has or a rule makes, some with the root left to the bass: the stations, then the rest by the note in the bass.",
+            ty.name
+        );
         if !ty.homes.is_empty() {
             let homes: Vec<&str> = ty.homes.iter().map(|h| theory::note_name(root + h, sharps)).collect();
             about += &format!(" Resolves to {} major or minor.", homes.join(", "));
@@ -3042,6 +3276,79 @@ mod tests {
             assert_eq!(it.map(|x| x.symbol(&fam)), Some(format!("{name}maj7#11")), "on {name}");
             let names = theory::chords_containing(&want, Some(root));
             assert!(names.iter().take(4).any(|(n, _)| n.starts_with(&format!("{name}69#11(no3)"))), "on {name}: {names:?}");
+        }
+    }
+
+    #[test]
+    fn a_lesson_voice_exchange_moves_the_top_and_keeps_the_chord() {
+        // the F#m7b5 grip on 2345 a lesson worked over (Inner Urge): F# C E A at 9 10 9 10. The C and E hold; the
+        // bass takes the top's A as the top goes down to G# (A C E G#), then the bass takes the G# as the top goes up
+        // to B (G# C E B, 11 10 9 12). All of it A melodic minor, so all of it F#m7b5 over an F# bass. In every key.
+        let g = |frets: [i32; 4]| {
+            let mut out = [None; 6];
+            for (k, f) in frets.iter().enumerate() {
+                out[k + 1] = Some(*f as u8);
+            }
+            out
+        };
+        let t = |name: &str| CHORD_TYPES.iter().position(|c| c.name == name).unwrap();
+        for k in 0..12 {
+            let nm = |pcs: &[i32]| pcs.iter().map(|p| theory::note_name(p + k, true)).collect::<Vec<_>>().join(" ");
+            // (A melodic minor, moved up k half steps)
+            let text = format!(
+                "@set 2 3 4 5 | A D G B\n@family Minor Major 7th | {}\n@group Grips\n{} | The basic grip.\n{} | The bass takes the G#.\n\
+                 @family Major 7th | {}\n@group Grips\n{} | The #11 on top.\n",
+                nm(&[9, 11, 0, 2, 4, 6, 8]),
+                nm(&[6, 0, 4, 9]),
+                nm(&[8, 0, 4, 11]),
+                nm(&[3, 5, 7, 9, 10, 0, 2]),
+                nm(&[3, 0, 5, 9])
+            );
+            let (b, errs) = parse(&text);
+            assert!(errs.is_empty(), "{errs:?}");
+            let set = &b.sets[0];
+            let fam = &set.families[0];
+            let walk = fam.walk(&set.strings, Order::Lesson);
+            let up = |pcs: &[i32]| pcs.iter().map(|p| (p + k).rem_euclid(12)).collect::<Vec<i32>>();
+            // (how far each string's fret moves, A string to B string)
+            let moves = |a: Option<[Option<u8>; 6]>, b: Option<[Option<u8>; 6]>| -> Vec<i32> {
+                let (a, b) = (a.unwrap(), b.unwrap());
+                (1..5).map(|s| b[s].unwrap() as i32 - a[s].unwrap() as i32).collect()
+            };
+            let (s0, s1) = (walk.steps[0].grip, walk.steps[1].grip);
+            if k == 0 {
+                assert_eq!((s0, s1), (Some(g([9, 10, 9, 10])), Some(g([11, 10, 9, 12]))));
+            }
+            let rules = fam.rules(&walk, 0, &set.strings);
+            let key = nm(&[6]);
+            let vx = rules.iter().find(|r| r.kind == "Voice exchange" && r.pcs == up(&[9, 0, 4, 8])).expect("F# up to A, A down to G#");
+            assert_eq!(moves(s0, vx.grip), vec![3, 0, 0, -1], "in {key}");
+            assert!(vx.how.starts_with("Bass") && vx.how.contains("takes the top voice's note"), "{}", vx.how);
+            // the top voice alone: up to B (the 11th)
+            let top = rules.iter().find(|r| r.kind == "Top voice" && r.pcs == up(&[6, 0, 4, 11])).expect("A up to B");
+            assert_eq!(moves(s0, top.grip), vec![0, 0, 0, 2], "in {key}");
+            // and from G# C E B the tenor's C and the top's B trade, each a half step: G# B E C (11 9 9 13)
+            let rules = fam.rules(&walk, 1, &set.strings);
+            let swap = rules.iter().find(|r| r.kind == "Voice exchange" && r.pcs == up(&[8, 11, 4, 0])).expect("C and B trade");
+            assert_eq!(moves(s1, swap.grip), vec![0, -1, 0, 1], "in {key}");
+            // in TYPES G# C E B is a F#m7b5 grip without its root: the book's Am(maj7) family's grip, as Cmaj7#5 over F#
+            let shapes = set.shapes();
+            let root = (6 + k).rem_euclid(12);
+            let tf = set.type_family(t("m7b5"), root, theory::note_name(root, true), &shapes);
+            let it = tf.order().into_iter().map(|a| tf.voicing(a)).find(|v| v.pcs == up(&[8, 0, 4, 11])).expect("G# C E B");
+            assert_eq!(it.degrees(&tf).join(" "), "9 b5 b7 11");
+            let rn = theory::note_name(root, true);
+            let own = format!("{}maj7#5 over {rn}", theory::note_name(k, rn.contains('#')));
+            assert!(it.note.starts_with(&own), "{}", it.note);
+            // a stretch has a smaller one: Eb C F A (6 10 10 10) with the Eb on the low E string, 11 x 10 10 10
+            let maj = &set.families[1];
+            let walk = maj.walk(&set.strings, Order::Lesson);
+            if k == 0 || walk.steps[0].grip.is_some_and(|g| fret_span(&g) >= 4) {
+                let r = maj.rules(&walk, 0, &set.strings).into_iter().find(|r| r.kind == "Smaller stretch").expect("a smaller stretch");
+                assert_eq!(r.strings, vec![0, 2, 3, 4]);
+                assert_eq!(r.pcs, up(&[3, 0, 5, 9]));
+                assert!(r.grip.is_some_and(|g| fret_span(&g) <= 1), "{:?}", r.grip);
+            }
         }
     }
 
