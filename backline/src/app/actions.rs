@@ -194,7 +194,7 @@ pub(crate) enum Action {
     Rescan,
     ForgetFolder(usize),
     AddYt,
-    /// SOCIAL: read the link in that page's box (0 Instagram, 1 TikTok).
+    /// SOCIAL: read the link in that page's box (0 Instagram, 1 TikTok, 2 Facebook).
     AddSoc(u8),
     /// search YouTube for what's in the YouTube page's box (this many videos)
     YtSearch(usize),
@@ -1406,11 +1406,11 @@ impl App {
                     });
                     return;
                 }
-                // an Instagram or TikTok link: it belongs on its own page under SOCIAL, and goes there
+                // an Instagram, TikTok or Facebook link: it belongs on its own page under SOCIAL, and goes there
                 if let Some(url) = sources::social_link(&self.yt_in) {
-                    let k = url.contains("tiktok.com") as u8;
+                    let k = sources::social_k(&url);
                     self.soc_in[k as usize] = std::mem::take(&mut self.yt_in);
-                    self.apply(Action::Section(if k == 0 { Sec::Insta } else { Sec::Tiktok }));
+                    self.apply(Action::Section(Sec::SOCIAL[k as usize]));
                     self.apply(Action::AddSoc(k));
                     return;
                 }
@@ -1428,20 +1428,20 @@ impl App {
                 self.bg(move |_| Msg::YtAdded(sources::yt_info(&vid)));
             }
             Action::AddSoc(k) => {
-                let k = k.min(1);
+                let k = k.min(2);
                 let i = k as usize;
                 if self.soc_busy || self.soc_in[i].trim().is_empty() {
                     return;
                 }
                 let Some(url) = sources::social_link(&self.soc_in[i]) else {
-                    self.soc_msg[i] = if k == 0 { "PASTE AN INSTAGRAM REEL OR POST LINK" } else { "PASTE A TIKTOK VIDEO LINK" }.to_string();
+                    self.soc_msg[i] = ["PASTE AN INSTAGRAM REEL OR POST LINK", "PASTE A TIKTOK VIDEO LINK", "PASTE A FACEBOOK VIDEO OR REEL LINK"][i].to_string();
                     return;
                 };
-                // (the other site's link: to its own page)
-                let theirs = url.contains("tiktok.com") as u8;
+                // (another site's link: to its own page)
+                let theirs = sources::social_k(&url);
                 if theirs != k {
                     self.soc_in[theirs as usize] = std::mem::take(&mut self.soc_in[i]);
-                    self.apply(Action::Section(if theirs == 0 { Sec::Insta } else { Sec::Tiktok }));
+                    self.apply(Action::Section(Sec::SOCIAL[theirs as usize]));
                     self.apply(Action::AddSoc(theirs));
                     return;
                 }
@@ -1457,7 +1457,9 @@ impl App {
                 if self.sc_busy {
                     return;
                 }
+                // (a link without its trackers: it's kept as the playlist's link)
                 let q = self.sc_in.trim().to_string();
+                let q = if q.starts_with("http") { crate::clean_link(&q) } else { q };
                 if q.is_empty() {
                     return;
                 }

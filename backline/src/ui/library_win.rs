@@ -828,6 +828,7 @@ impl App {
                         Sec::Yt => self.yt_view(ui, acts),
                         Sec::Insta => self.social_view(ui, acts, 0),
                         Sec::Tiktok => self.social_view(ui, acts, 1),
+                        Sec::Facebook => self.social_view(ui, acts, 2),
                         Sec::Sc => self.sc_view(ui, acts),
                         Sec::Tunes => self.tunes_view(ui, acts),
                         Sec::Diary => self.diary_view(ui, acts),

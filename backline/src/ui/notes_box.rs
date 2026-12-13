@@ -234,7 +234,8 @@ pub(crate) const TOOL_W: f32 = 28.0;
 /// Opens a link from notes in the web browser (web addresses only).
 pub(crate) fn open_link(url: &str) {
     if url.starts_with("https://") || url.starts_with("http://") {
-        let _ = webbrowser::open(url);
+        // (without its trackers, a link written before they were taken out on the way in too)
+        let _ = webbrowser::open(&crate::links::untrack(url));
     }
 }
 

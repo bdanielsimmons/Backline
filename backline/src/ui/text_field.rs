@@ -236,6 +236,11 @@ pub(crate) fn field_x(ui: &mut egui::Ui, ed: &mut Ed, id: u32, text: &mut String
             }
         };
         for ev in events {
+            // (a link pasted in comes without its trackers)
+            let ev = match ev {
+                egui::Event::Paste(t) => egui::Event::Paste(crate::links::untrack_text(&t)),
+                ev => ev,
+            };
             match ev {
                 egui::Event::Copy | egui::Event::Cut => {
                     if let Some((s, e)) = sel_of(anchor, cur) {

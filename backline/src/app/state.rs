@@ -403,11 +403,12 @@ app_state! {
     yt_busy: bool,
     yt_msg: String,
     yt_in: String,
-    /// SOCIAL (0 Instagram, 1 TikTok): reading a link, what each page said, each page's link box
+    /// SOCIAL (0 Instagram, 1 TikTok, 2 Facebook): reading a link, what each page said, each page's link box
     soc_busy: bool,
-    soc_msg: [String; 2],
-    soc_in: [String; 2],
-    /// SOCIAL's tab you were on last (0 Instagram, 1 TikTok): where the side list's Social and the SOCIAL tab go back to
+    soc_msg: [String; 3],
+    soc_in: [String; 3],
+    /// SOCIAL's tab you were on last (0 Instagram, 1 TikTok, 2 Facebook): where the side list's Social and the SOCIAL tab
+    /// go back to
     soc_k: u8,
     sc_in: String,
     marker_drag: u8,

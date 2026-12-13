@@ -200,9 +200,9 @@ Second line: comp lighter here.", m.1.note);
             Ok("mine") => app.sec = Sec::Mine,
             Ok("yt") => app.sec = Sec::Yt,
             // SOCIAL's pages (BACKLINE_YT_Q=<a link>: that post read in)
-            Ok(p @ ("insta" | "tiktok")) => {
-                let k = (p == "tiktok") as u8;
-                app.sec = if k == 0 { Sec::Insta } else { Sec::Tiktok };
+            Ok(p @ ("insta" | "tiktok" | "facebook")) => {
+                let k = ["insta", "tiktok", "facebook"].iter().position(|x| *x == p).unwrap_or(0) as u8;
+                app.sec = Sec::SOCIAL[k as usize];
                 if let Ok(q) = std::env::var("BACKLINE_YT_Q") {
                     app.soc_in[k as usize] = q;
                     app.apply(Action::AddSoc(k));

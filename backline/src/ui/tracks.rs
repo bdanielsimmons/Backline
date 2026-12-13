@@ -888,13 +888,15 @@ pub(crate) fn track_cells(id: i64, title: &str, artist: &str, album: &str, kind:
     format!("{}\t{}\t{}\t{}|{}\t{}", title, artist, album, key, bpm, source_label(kind))
 }
 
-/// Where a track comes from ("tidal", "file", "yt", "sc", "tt" TikTok, "ig" Instagram), by what it plays from: a song
+/// Where a track comes from ("tidal", "file", "yt", "sc", "tt" TikTok, "ig" Instagram, "fb" Facebook), by what it plays
+/// from: a song
 /// not on Tidal is in `src`; one that isn't (and isn't a Tidal song) says nothing.
 pub(crate) fn track_kind(src: &HashMap<i64, crate::Src>, id: i64) -> &'static str {
     match src.get(&id) {
         Some(crate::Src::File(_)) => "file",
         Some(crate::Src::Yt(v)) if v.contains("tiktok.com") => "tt",
         Some(crate::Src::Yt(v)) if v.contains("instagram.com") => "ig",
+        Some(crate::Src::Yt(v)) if crate::sources::site_of(v) == "Facebook" => "fb",
         Some(crate::Src::Yt(v)) if v.starts_with("http") => "sc",
         Some(crate::Src::Yt(_)) => "yt",
         None if id > 0 => "tidal",
@@ -902,11 +904,13 @@ pub(crate) fn track_kind(src: &HashMap<i64, crate::Src>, id: i64) -> &'static st
     }
 }
 
-/// A saved song's source for the SOURCE column, from its kind and source: a clip ("yt") from TikTok or Instagram says so.
+/// A saved song's source for the SOURCE column, from its kind and source: a clip ("yt") from TikTok, Instagram or
+/// Facebook says so.
 pub(crate) fn ext_kind<'a>(kind: &'a str, src: &str) -> &'a str {
     match (kind, crate::sources::site_of(src)) {
         ("yt", "TikTok") => "tt",
         ("yt", "Instagram") => "ig",
+        ("yt", "Facebook") => "fb",
         _ => kind,
     }
 }
@@ -920,6 +924,7 @@ pub(crate) fn source_label(kind: &str) -> &'static str {
         "yt" => "YouTube",
         "tt" => "TikTok",
         "ig" => "Instagram",
+        "fb" => "Facebook",
         _ => "",
     }
 }
@@ -1163,9 +1168,9 @@ thread_local! {
     pub(crate) static PL_MENU: std::cell::RefCell<PlMenu> = std::cell::RefCell::new(PlMenu::default());
 }
 
-/// Menu entry that shows the link and copies it. Nothing is shown when there is no link (local files).
-/// A playlist's link with nothing else (the owner: no trackers): YouTube keeps only which list it is
-/// (`list=`, or `v=` for a single video), every other site its address without what follows `?` or `#`.
+/// A song's or a playlist's link with nothing else (the owner: no trackers): YouTube keeps only which list it is
+/// (`list=`, or `v=` for a single video), every other site what `links::untrack` leaves (a Facebook video its `v=`;
+/// Spotify, SoundCloud, Instagram, TikTok nothing after `?`), and nothing after `#`.
 pub(crate) fn clean_link(url: &str) -> String {
     let url = url.trim();
     let (base, rest) = match url.split_once('?') {
@@ -1183,7 +1188,7 @@ pub(crate) fn clean_link(url: &str) -> String {
             return format!("{}?{}", base, v);
         }
     }
-    base.to_string()
+    crate::links::untrack(url.split('#').next().unwrap_or(url))
 }
 
 thread_local! {
@@ -1196,6 +1201,7 @@ pub(crate) fn set_list_link(link: &str) {
     LIST_LINK.with(|l| *l.borrow_mut() = Some(link.to_string()).filter(|s| !s.is_empty()));
 }
 
+/// Menu entry that shows the link and copies it. Nothing is shown when there is no link (local files).
 pub(crate) fn link_item(ui: &mut egui::Ui, acts: &mut Vec<Action>, link: Option<String>) {
     if let Some(l) = link.map(|l| clean_link(&l)).filter(|l| !l.is_empty()) {
         let short: String =
@@ -1810,6 +1816,10 @@ mod link_tests {
         assert_eq!(clean_link("https://open.spotify.com/playlist/37i9dQZF1?si=a1b2c3"), "https://open.spotify.com/playlist/37i9dQZF1");
         assert_eq!(clean_link("https://music.apple.com/us/playlist/x/pl.u-123?ls=1&app=music"), "https://music.apple.com/us/playlist/x/pl.u-123");
         assert_eq!(clean_link("  https://soundcloud.com/a/sets/b#t=1  "), "https://soundcloud.com/a/sets/b");
+        assert_eq!(clean_link("https://soundcloud.com/a/sets/b?si=x&utm_source=clipboard"), "https://soundcloud.com/a/sets/b");
+        // a Facebook clip's link keeps which video it is
+        assert_eq!(clean_link("https://www.facebook.com/watch/?v=943540425459705"), "https://www.facebook.com/watch/?v=943540425459705");
+        assert_eq!(clean_link("https://www.facebook.com/share/v/1FGwa3JV5K/?mibextid=wwXIfr"), "https://www.facebook.com/share/v/1FGwa3JV5K/");
     }
 }
 

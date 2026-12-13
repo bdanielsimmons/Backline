@@ -13,7 +13,7 @@ pub(crate) static KEEP: std::sync::LazyLock<std::sync::Mutex<KeepLine>> =
 /// keeping songs is on (off stops the downloader after the song it is on)
 pub(crate) static KEEP_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Your clips (MY CLIPS, MY REELS, MY TIKTOKS, MY SOUNDCLOUD) waiting to be saved on this computer - whatever SAVING
+/// Your clips (MY CLIPS, MY REELS, MY TIKTOKS, MY FACEBOOK VIDEOS, MY SOUNDCLOUD) waiting to be saved on this computer - whatever SAVING
 /// is set to, as a post can be taken down and its sound with it - one download at a time in the background; the ones
 /// lined up since Backline started (one that failed waits for the next start), and whether the saver is running.
 pub(crate) static CLIP_LINE: std::sync::LazyLock<std::sync::Mutex<KeepLine>> =
@@ -98,7 +98,8 @@ impl App {
     // ------------------------------------------------------------ sources
     /// Every song you still have somewhere: your clips, liked songs, saved playlists, your playlists, tunes, the queue
     /// and the song left playing.
-    /// One of your clips (MY CLIPS, MY REELS, MY TIKTOKS, MY SOUNDCLOUD): always kept on this computer.
+    /// One of your clips (MY CLIPS, MY REELS, MY TIKTOKS, MY FACEBOOK VIDEOS, MY SOUNDCLOUD): always kept on this
+    /// computer.
     pub(crate) fn is_clip(&self, id: i64) -> bool {
         self.store.yt.iter().chain(self.store.sc.iter()).any(|e| e.id == id)
     }

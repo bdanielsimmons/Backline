@@ -85,7 +85,7 @@ pub(crate) enum Msg {
     /// a rescan of the watched folders
     Scanned(Vec<store::Ext>),
     YtAdded(Result<store::Ext, String>),
-    /// A post read for SOCIAL's page (0 Instagram, 1 TikTok).
+    /// A post read for SOCIAL's page (0 Instagram, 1 TikTok, 2 Facebook).
     SocAdded(u8, Result<store::Ext, String>),
     /// A clip's length, measured once its sound is in (its site didn't say).
     ClipLen(i64, f32),
@@ -884,7 +884,7 @@ impl App {
             }
             Msg::SocAdded(k, r) => {
                 self.soc_busy = false;
-                let i = (k as usize).min(1);
+                let i = (k as usize).min(2);
                 match r {
                     Ok(e) => {
                         self.soc_msg[i] = format!("ADDED: {}", e.title);

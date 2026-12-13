@@ -102,6 +102,8 @@ mod lyrics_known;
 mod meta;
 #[path = "data/pack.rs"]
 mod pack;
+#[path = "data/links.rs"]
+mod links;
 #[path = "data/playlist_link.rs"]
 mod playlist_link;
 #[path = "data/search.rs"]
@@ -380,6 +382,8 @@ enum Sec {
     Insta,
     /// SOCIAL > TIKTOK: TikTok videos (the same)
     Tiktok,
+    /// SOCIAL > FACEBOOK: Facebook videos and reels (the same)
+    Facebook,
     Sc,
     Tunes,
     Diary,
@@ -406,13 +410,28 @@ impl Sec {
             Sec::Tunes | Sec::Diary | Sec::Loops | Sec::Reading | Sec::Chords | Sec::Lines | Sec::Melodies | Sec::Ear | Sec::Chart
         )
     }
+
+    /// SOCIAL's tabs, in order (`soc_k`: 0 Instagram, 1 TikTok, 2 Facebook, as `sources::social_k` says a link's).
+    pub(crate) const SOCIAL: [Sec; 3] = [Sec::Insta, Sec::Tiktok, Sec::Facebook];
+
+    /// Which of SOCIAL's tabs this page is, if one.
+    pub(crate) fn soc_k(self) -> Option<u8> {
+        Sec::SOCIAL.iter().position(|s| *s == self).map(|k| k as u8)
+    }
 }
 
 /// The sources Backline plays from: (key, name). A song's source is "tidal" for Tidal, otherwise its kind
-/// ("file", "sc", "yt"; an Instagram or TikTok clip, kept as "yt", is "ig" / "tt": `tracks::ext_kind`). Adding a
-/// source is one more line here.
-pub(crate) const SOURCES: [(&str, &str); 6] =
-    [("tidal", "TIDAL"), ("file", "FILES"), ("sc", "SOUNDCLOUD"), ("yt", "YOUTUBE"), ("ig", "INSTAGRAM"), ("tt", "TIKTOK")];
+/// ("file", "sc", "yt"; an Instagram, TikTok or Facebook clip, kept as "yt", is "ig" / "tt" / "fb": `tracks::ext_kind`).
+/// Adding a source is one more line here.
+pub(crate) const SOURCES: [(&str, &str); 7] = [
+    ("tidal", "TIDAL"),
+    ("file", "FILES"),
+    ("sc", "SOUNDCLOUD"),
+    ("yt", "YOUTUBE"),
+    ("ig", "INSTAGRAM"),
+    ("tt", "TIKTOK"),
+    ("fb", "FACEBOOK"),
+];
 
 /// Which text field has the keyboard (0 = none), where its caret is, and where a selection starts (it runs from
 /// there to the caret).

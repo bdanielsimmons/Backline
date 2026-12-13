@@ -468,18 +468,22 @@ fn cookie_args() -> Vec<String> {
     }
 }
 
-/// Whether a link's site gets your browser's sign-in (when switched on): SoundCloud only. Never Instagram (the owner:
-/// an account used by a program gets flagged; a reel's own link plays to anyone, as in a browser, and that's enough).
+/// Whether a link's site gets your browser's sign-in (when switched on): SoundCloud only. Never Instagram or Facebook
+/// (the owner: an account used by a program gets flagged; a public post plays to anyone, as in a browser, and that's
+/// enough).
 fn signs_in(url: &str) -> bool {
     url.contains("soundcloud.com")
 }
 
-/// Which site a clip's source is from, by name: a YouTube video id, or a link (SoundCloud's, TikTok's, Instagram's).
+/// Which site a clip's source is from, by name: a YouTube video id, or a link (SoundCloud's, TikTok's, Instagram's,
+/// Facebook's).
 pub fn site_of(src: &str) -> &'static str {
     if src.contains("tiktok.com") {
         "TikTok"
     } else if src.contains("instagram.com") {
         "Instagram"
+    } else if src.contains("facebook.com") || src.contains("fb.watch") {
+        "Facebook"
     } else if src.starts_with("http") {
         "SoundCloud"
     } else {
@@ -487,28 +491,57 @@ pub fn site_of(src: &str) -> &'static str {
     }
 }
 
-/// A TikTok video or an Instagram reel or post, its link tidied (nothing after `?` or `#`: share trackers), or None
-/// for anything else. Instagram's only a reel or post (a profile's link would read the whole profile).
+/// A TikTok video, an Instagram reel or post, or a Facebook video, reel or post, its link tidied (share trackers
+/// dropped: nothing after `?` or `#`, but the video a Facebook watch link is), or None for anything else. Only one
+/// post (a profile's link would read the whole profile).
 pub fn social_link(input: &str) -> Option<String> {
     let t = input.trim();
-    let t = t.split(['?', '#']).next()?.trim();
+    let (t, query) = match t.split_once('?') {
+        Some((a, q)) => (a, q.split('#').next().unwrap_or("")),
+        None => (t.split('#').next()?, ""),
+    };
+    let t = t.trim();
     let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let h = host.to_ascii_lowercase();
     let h = h.trim_start_matches("www.").trim_start_matches("m.");
     let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let ok = match h {
-        "instagram.com" => segs.windows(2).any(|w| ["reel", "reels", "p", "tv"].contains(&w[0])),
-        "tiktok.com" => segs.windows(2).any(|w| ["video", "photo", "t"].contains(&w[0])),
-        "vm.tiktok.com" | "vt.tiktok.com" => !segs.is_empty(),
-        _ => false,
-    };
-    ok.then(|| format!("https://{}/{}", host, segs.join("/")))
+    // (a Facebook watch link's video: its v=, digits)
+    let v = query.split('&').find_map(|kv| kv.strip_prefix("v=")).filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+    match h {
+        "instagram.com" if segs.windows(2).any(|w| ["reel", "reels", "p", "tv"].contains(&w[0])) => {}
+        "tiktok.com" if segs.windows(2).any(|w| ["video", "photo", "t"].contains(&w[0])) => {}
+        "vm.tiktok.com" | "vt.tiktok.com" if !segs.is_empty() => {}
+        // Facebook: a shared video, reel or post, a reel, a page's video or post, a watch link (one address for
+        // www., m. and web.)
+        "facebook.com" | "web.facebook.com" | "mbasic.facebook.com" => {
+            if segs.first() == Some(&"watch") {
+                return v.map(|v| format!("https://www.facebook.com/watch/?v={}", v));
+            }
+            let shared = segs.first() == Some(&"share") && segs.len() >= 2;
+            if !shared && !segs.windows(2).any(|w| ["reel", "videos", "posts"].contains(&w[0])) {
+                return None;
+            }
+            return Some(format!("https://www.facebook.com/{}", segs.join("/")));
+        }
+        "fb.watch" if !segs.is_empty() => {}
+        _ => return None,
+    }
+    Some(format!("https://{}/{}", host, segs.join("/")))
 }
 
-/// Whether a link is a TikTok or Instagram one (a clip that shows under REELS, not YouTube).
+/// Whether a link is a TikTok, Instagram or Facebook one (a clip that shows under SOCIAL, not YouTube).
 pub fn is_social(url: &str) -> bool {
-    url.contains("tiktok.com") || url.contains("instagram.com")
+    matches!(site_of(url), "TikTok" | "Instagram" | "Facebook")
+}
+
+/// Which of SOCIAL's tabs a post's link belongs on (0 Instagram, 1 TikTok, 2 Facebook: `Sec::SOCIAL`).
+pub fn social_k(url: &str) -> u8 {
+    match site_of(url) {
+        "TikTok" => 1,
+        "Facebook" => 2,
+        _ => 0,
+    }
 }
 
 /// A post's name from its caption: the first line, without its hashtags, mentions and emoji, cut short at a word;
@@ -539,7 +572,14 @@ fn social_title(v: &serde_json::Value, site: &str, who: &str) -> String {
         return from_caption;
     }
     let title = v["title"].as_str().unwrap_or("");
-    let from_title = words(title);
+    // (Facebook's: "5.2K views · 105 reactions | its caption | who posted it")
+    let title = if site == "Facebook" {
+        let counts = ["views", "reactions", "comments", "shares"];
+        title.split(" | ").filter(|p| p.trim() != who && !counts.iter().any(|c| p.contains(c))).collect::<Vec<_>>().join(" | ")
+    } else {
+        title.to_string()
+    };
+    let from_title = words(&title);
     if !title.starts_with("Video by") && from_title.chars().any(char::is_alphanumeric) {
         return from_title;
     }
@@ -554,14 +594,20 @@ fn offers_sound(v: &serde_json::Value) -> bool {
     }
 }
 
-/// What yt-dlp says when Instagram won't hand over a post, put plainly (a private or removed post, or too many asked
-/// for in a while).
-fn insta_plain(err: String) -> String {
+/// What yt-dlp says when Instagram or Facebook won't hand over a post, put plainly (a private or removed post, one
+/// without a video, or too many asked for in a while); another site's as it is.
+fn meta_plain(err: String, site: &str) -> String {
     let e = err.to_lowercase();
-    if e.contains("empty media response") || e.contains("login") || e.contains("rate-limit") || e.contains("not available") {
-        "Instagram didn't share that post - it may be private or removed, or Instagram wants a break: try again later".to_string()
-    } else {
-        err
+    let refused = ["empty media response", "login", "logged-in", "registered users", "rate-limit", "not available", "cannot parse data"];
+    match site {
+        "Instagram" if refused.iter().any(|r| e.contains(r)) => {
+            "Instagram didn't share that post - it may be private or removed, or Instagram wants a break: try again later".to_string()
+        }
+        "Facebook" if e.contains("no video formats") || e.contains("unsupported url") => "No video in that Facebook post".to_string(),
+        "Facebook" if refused.iter().any(|r| e.contains(r)) => {
+            "Facebook didn't share that video - it may be private or removed, or Facebook wants a break: try again later".to_string()
+        }
+        _ => err,
     }
 }
 
@@ -920,24 +966,23 @@ pub fn sc_sets(user: &str) -> Result<Vec<(String, String)>, String> {
 pub fn yt_info(vid: &str) -> Result<Ext, String> {
     let exe = ytdlp_path().ok_or_else(|| "yt-dlp is not installed - press GET YT-DLP".to_string())?;
     let url = media_url(vid);
-    let insta = url.contains("instagram.com");
+    let site = site_of(vid);
     let out = command(&exe)
         .args(["--no-playlist", "--no-warnings", "--dump-single-json"])
         .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
-        .args(if site_of(vid) == "YouTube" { js_args() } else { Vec::new() })
+        .args(if site == "YouTube" { js_args() } else { Vec::new() })
         .arg(&url)
         .timed("reading a YouTube video")
         .map_err(|e| format!("could not run yt-dlp: {}", e))?;
     if !out.status.success() {
-        let e = last_line(&out.stderr);
-        return Err(if insta { insta_plain(e) } else { e });
+        return Err(meta_plain(last_line(&out.stderr), site));
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-    let site = site_of(vid);
-    // a TikTok or an Instagram post: named from its caption, by who posted it (TikTok's "artist" is its background
-    // track's), kept under its own link as the site gives it (a short link, or one with share trackers, the same post)
+    // a TikTok, Instagram or Facebook post: named from its caption, by who posted it (TikTok's "artist" is its
+    // background track's), kept under its own link as the site gives it (a short link, or one with share trackers,
+    // the same post)
     if is_social(&url) {
-        if insta && !offers_sound(&v) {
+        if site != "TikTok" && !offers_sound(&v) {
             return Err("No sound came with that post".to_string());
         }
         let who = v["uploader"].as_str().or_else(|| v["channel"].as_str()).unwrap_or(site).to_string();
@@ -1169,10 +1214,11 @@ fn yt_fetch_once(src: &str) -> Result<Vec<u8>, String> {
     let url = media_url(src);
     let t0 = Instant::now();
     // TikTok: the video's own sound (its "audio" is the post's background track, which can leave the playing out; its
-    // "download" is watermarked and ends on TikTok's jingle). Instagram: its sound alone, else a video with sound
+    // "download" is watermarked and ends on TikTok's jingle). Instagram and Facebook: its sound alone, else a video
+    // with sound
     let formats = if url.contains("tiktok.com") {
         "best[acodec!=none][vcodec!=none][format_id!=download]/best[acodec!=none][format_id!=download]/best"
-    } else if url.contains("instagram.com") {
+    } else if matches!(site_of(src), "Instagram" | "Facebook") {
         "bestaudio[ext=m4a]/bestaudio/best[acodec!=none]/best"
     } else {
         "140/http_mp3_1_0/http_mp3_0_0/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio"
@@ -1242,8 +1288,7 @@ fn yt_fetch_once(src: &str) -> Result<Vec<u8>, String> {
         }
     }
     if !status.success() {
-        let e = last_line(&stderr);
-        return Err(if url.contains("instagram.com") { insta_plain(e) } else { e });
+        return Err(meta_plain(last_line(&stderr), site_of(src)));
     }
     let path = found.ok_or_else(|| "yt-dlp finished but the file is missing".to_string())?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -1840,6 +1885,28 @@ mod tests {
     }
 
     #[test]
+    fn facebook_links_are_known_and_tidied() {
+        use super::{site_of, social_k, social_link};
+        let fb = |s: &str| social_link(s);
+        // the share link from the app, with its trackers
+        assert_eq!(fb("https://www.facebook.com/share/v/1FGwa3JV5K/?mibextid=wwXIfr").as_deref(), Some("https://www.facebook.com/share/v/1FGwa3JV5K"));
+        assert_eq!(fb("https://www.facebook.com/share/r/15abcDEF/").as_deref(), Some("https://www.facebook.com/share/r/15abcDEF"));
+        // what yt-dlp says the video is (m., and its _rdr): one address
+        assert_eq!(fb("https://m.facebook.com/watch/?v=943540425459705&_rdr").as_deref(), Some("https://www.facebook.com/watch/?v=943540425459705"));
+        assert_eq!(fb("https://www.facebook.com/watch?v=943540425459705&ref=sharing").as_deref(), Some("https://www.facebook.com/watch/?v=943540425459705"));
+        assert_eq!(fb("https://www.facebook.com/reel/1234567890/?s=fb_shorts_tab").as_deref(), Some("https://www.facebook.com/reel/1234567890"));
+        assert_eq!(fb("https://web.facebook.com/SomePage/videos/987654321/").as_deref(), Some("https://www.facebook.com/SomePage/videos/987654321"));
+        assert_eq!(fb("https://fb.watch/abCD12/?mibextid=x").as_deref(), Some("https://fb.watch/abCD12"));
+        // a profile, a page, the feed, a watch link without its video: not a post
+        for no in ["https://www.facebook.com/someone", "https://www.facebook.com/", "https://www.facebook.com/watch/", "https://www.facebook.com/watch/?v=abc", "https://fb.watch/"] {
+            assert_eq!(fb(no), None, "{}", no);
+        }
+        assert_eq!(site_of("https://www.facebook.com/watch/?v=1"), "Facebook");
+        assert_eq!(site_of("https://fb.watch/abCD12"), "Facebook");
+        assert_eq!([social_k("https://www.instagram.com/reel/x"), social_k("https://www.tiktok.com/t/x"), social_k("https://fb.watch/x")], [0, 1, 2]);
+    }
+
+    #[test]
     fn a_posts_name_comes_from_its_caption() {
         use super::social_title;
         let v = serde_json::json!({"description": "Tag 1 Friend reverse this Video \u{1F929}\u{1F631} @skyandtami  are the Best #patrox #viral\nmore", "title": "x"});
@@ -1849,6 +1916,9 @@ mod tests {
         // nothing but tags: who posted it
         let v = serde_json::json!({"description": "#guitar #jazz \u{1F3B8}", "title": "Video by someone"});
         assert_eq!(social_title(&v, "Instagram", "someone"), "Instagram by someone");
+        // Facebook's title, without its counts and who posted it (when there's no caption)
+        let v = serde_json::json!({"title": "5.2K views \u{00B7} 105 reactions | Just some practicing session | Misha Mendelenko"});
+        assert_eq!(social_title(&v, "Facebook", "Misha Mendelenko"), "Just some practicing session");
         let long = "word ".repeat(30);
         let v = serde_json::json!({"description": long});
         let t = social_title(&v, "TikTok", "a");
