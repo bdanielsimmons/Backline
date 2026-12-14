@@ -229,6 +229,9 @@ fn command(p: &Path) -> Command {
     // (what it says in UTF-8: on Windows it otherwise writes the system code page, and YouTube's curly quotes came
     // out garbled)
     c.args(["--encoding", "utf-8"]);
+    // (Deno, when it answers YouTube's challenges: its cache kept in Backline's folder, and no looking for its own
+    // updates)
+    c.env("DENO_DIR", ytdlp_dir().join("deno-cache")).env("DENO_NO_UPDATE_CHECK", "1");
     c
 }
 
@@ -1077,7 +1080,7 @@ fn oembed_ext(vid: &str, v: &serde_json::Value) -> Option<Ext> {
 }
 
 /// Download the audio of a clip (AAC in an m4a, which the player can decode) and return the bytes. YouTube's
-/// challenges are answered every time (QuickJS: a few seconds more a song, but let through); a run YouTube still turns
+/// challenges are answered every time (Deno, or QuickJS until it's in: let through); a run YouTube still turns
 /// away (a 403 on the download, or its "not a bot" check) is tried once more after a moment, then said in plain words.
 pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
     let site = site_of(src);
@@ -1117,17 +1120,46 @@ fn qjs_path() -> PathBuf {
     ytdlp_dir().join(if cfg!(windows) { "qjs.exe" } else { "qjs" })
 }
 
-/// Whether yt-dlp answers YouTube's challenges this session (switched on with the first YouTube song).
-static JS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Deno, the faster engine (about a second a song where QuickJS takes ten - measured): this release's zip, checked
+/// against its SHA-256 as GitHub lists it. A big download (about 44 MB), so fetched in the background the first time
+/// a YouTube song is; QuickJS answers until it's in.
+const DENO_RELEASE: &str = "https://github.com/denoland/deno/releases/download/v2.9.9/";
+fn deno_asset() -> Option<(&'static str, &'static str)> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    Some(match (os, arch) {
+        ("windows", "x86_64") => ("deno-x86_64-pc-windows-msvc.zip", "efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade"),
+        ("windows", "aarch64") => ("deno-aarch64-pc-windows-msvc.zip", "ff26a561821d20dde72a982a69d5db2dfc70cec75abdfdf620666f4f076d9d41"),
+        ("macos", "x86_64") => ("deno-x86_64-apple-darwin.zip", "a9b39ef1fb1839eb3a5c37573f3967ce43be4ea0cc0592cacec7a924b2f9e6cb"),
+        ("macos", "aarch64") => ("deno-aarch64-apple-darwin.zip", "09a92f9c78ae8f6215631156dd5585f038aa81f9e20d185d6f8a7dcfe925e17f"),
+        ("linux", "x86_64") => ("deno-x86_64-unknown-linux-gnu.zip", "96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909"),
+        ("linux", "aarch64") => ("deno-aarch64-unknown-linux-gnu.zip", "038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1"),
+        _ => return None,
+    })
+}
 
-/// Switch on answering YouTube's challenges, fetching QuickJS the first time: whether it's on (false: no QuickJS for
-/// this computer, or it couldn't be fetched; fetched at most once a session, so songs don't each wait on GitHub).
+/// Where Deno is kept: beside yt-dlp.
+fn deno_path() -> PathBuf {
+    ytdlp_dir().join(if cfg!(windows) { "deno.exe" } else { "deno" })
+}
+
+/// Which engine yt-dlp answers YouTube's challenges with this session: 0 none yet (switched on with the first YouTube
+/// song), 1 QuickJS, 2 Deno.
+static JS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Switch on answering YouTube's challenges: Deno once it's in (asked for in the background the first time), else
+/// QuickJS, fetched the first time: whether it's on (false: neither for this computer, or neither could be fetched;
+/// QuickJS fetched at most once a session, so songs don't each wait on GitHub).
 fn js_on() -> bool {
     use std::sync::atomic::{AtomicBool, Ordering};
+    deno_soon();
+    if deno_path().is_file() {
+        JS.store(2, Ordering::Relaxed);
+        return true;
+    }
     static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     static TRIED: AtomicBool = AtomicBool::new(false);
     let _one = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
-    if JS_ON.load(Ordering::Relaxed) {
+    if JS.load(Ordering::Relaxed) != 0 {
         return true;
     }
     let ok = qjs_path().is_file() || !TRIED.swap(true, Ordering::Relaxed) && {
@@ -1138,17 +1170,66 @@ fn js_on() -> bool {
         }
         r.is_ok()
     };
-    JS_ON.store(ok, Ordering::Relaxed);
+    if ok {
+        let _ = JS.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+    }
     ok
 }
 
-/// yt-dlp's `--js-runtimes quickjs:<path>` once answering YouTube's challenges is on.
+/// yt-dlp's `--js-runtimes deno:<path>` (or `quickjs:<path>`) once answering YouTube's challenges is on.
 fn js_args() -> Vec<String> {
-    if JS_ON.load(std::sync::atomic::Ordering::Relaxed) {
-        vec!["--js-runtimes".to_string(), format!("quickjs:{}", qjs_path().display())]
-    } else {
-        Vec::new()
+    match JS.load(std::sync::atomic::Ordering::Relaxed) {
+        2 => vec!["--js-runtimes".to_string(), format!("deno:{}", deno_path().display())],
+        1 => vec!["--js-runtimes".to_string(), format!("quickjs:{}", qjs_path().display())],
+        _ => Vec::new(),
     }
+}
+
+/// Deno fetched in the background, once a session, if it isn't in yet.
+fn deno_soon() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if deno_asset().is_none() || deno_path().is_file() || crate::api::guard().is_err() || ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let t0 = Instant::now();
+        match deno_download() {
+            Ok(p) => crate::api::log(&format!("youtube: Deno in place to answer YouTube's challenges faster, in {:.0} s ({})", t0.elapsed().as_secs_f32(), p.display())),
+            Err(e) => crate::api::log(&format!("youtube: couldn't get Deno (QuickJS answers instead): {}", e)),
+        }
+    });
+}
+
+/// Deno from its GitHub release into Backline's folder: the zip's SHA-256 checked, then Deno taken out of it.
+fn deno_download() -> Result<PathBuf, String> {
+    use sha2::Digest;
+    crate::api::guard()?;
+    let (name, sha) = deno_asset().ok_or("no Deno for this computer")?;
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(900)).build().map_err(|e| e.to_string())?;
+    let bytes = client.get(format!("{}{}", DENO_RELEASE, name)).send().map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().map_err(|e| e.to_string())?;
+    let got: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{:02x}", b)).collect();
+    if got != sha {
+        return Err("Deno didn't match its published SHA-256".to_string());
+    }
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes[..])).map_err(|e| e.to_string())?;
+    let mut inside = zip.by_name(if cfg!(windows) { "deno.exe" } else { "deno" }).map_err(|e| e.to_string())?;
+    let dir = ytdlp_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join("deno.download");
+    let wrote = std::fs::File::create(&tmp).and_then(|mut f| std::io::copy(&mut inside, &mut f));
+    if let Err(e) = wrote {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
+    let fin = deno_path();
+    std::fs::rename(&tmp, &fin).map_err(|e| e.to_string())?;
+    Ok(fin)
 }
 
 /// QuickJS from its GitHub release into Backline's folder, its SHA-256 checked first.
@@ -2019,6 +2100,22 @@ mod tests {
         println!("UPDATED in {:.1} s: {}", t0.elapsed().as_secs_f32(), line);
         assert_eq!(ytdlp_version(&ytdlp_dir().join(exe_name())), Some(newest));
         assert!(ytdlp_dir().join(".checked").is_file());
+    }
+
+    /// Deno fetched (the zip's SHA-256 checked, Deno taken out) and YouTube's challenges answered with it (run by hand:
+    /// BACKLINE_HOME with yt-dlp in its bin folder).
+    #[test]
+    #[ignore]
+    fn youtube_challenges_answered_with_deno() {
+        let t0 = Instant::now();
+        let p = deno_download().expect("Deno fetched");
+        println!("DENO in {:.1} s: {}", t0.elapsed().as_secs_f32(), p.display());
+        assert!(js_on() && JS.load(std::sync::atomic::Ordering::Relaxed) == 2, "Deno answers");
+        let t0 = Instant::now();
+        let b = yt_fetch_once("BfgUj860hG8").expect("fetched");
+        assert!(b.len() > 1_000_000);
+        let log = std::fs::read_to_string(crate::api::config_dir().join("log.txt")).unwrap();
+        println!("FETCHED {} bytes in {:.1} s; {}", b.len(), t0.elapsed().as_secs_f32(), log.lines().rev().find(|l| l.contains("youtube BfgUj860hG8")).unwrap_or(""));
     }
 
     /// Fetching a YouTube song logs how long each part took (run by hand: BACKLINE_HOME with yt-dlp in its bin folder).
