@@ -91,7 +91,7 @@ impl App {
             "tab": TABS.iter().position(|t| *t == self.lib_tab).unwrap_or(0),
             "tune": self.tune_open,
             "tune_tab": self.tune_tab,
-            "np": self.art_view,
+            "np": self.art_view && self.cur.is_some(),
             "side": self.side.map(|s| format!("{s:?}")),
             "card": card,
         });
@@ -108,8 +108,8 @@ impl App {
             return false;
         }
         let Some(v) = text.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return false };
-        // (a restart comes straight after the close: an old note is from another day)
-        if now_secs().saturating_sub(v["at"].as_u64().unwrap_or(0)) > 600 {
+        // (a restart comes straight after the close, a swap's within seconds: an older note is from another start)
+        if now_secs().saturating_sub(v["at"].as_u64().unwrap_or(0)) > 120 {
             return false;
         }
         // the page: the tune first (opening one picks its tempo), then the library's page over it
@@ -130,7 +130,8 @@ impl App {
             let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
             self.resume_card = Some(Card { kind, id: s("id"), title: s("title"), subtitle: s("subtitle"), image: s("image") });
         }
-        // the song, from where it was (the queue came back already)
+        // the song, from where it was, only when one was playing (the queue came back already, the song shown and
+        // still: paused, stopped or none at all stays so)
         if v["playing"].as_bool() == Some(true) {
             self.resume_song();
         }
