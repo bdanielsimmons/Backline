@@ -2006,7 +2006,10 @@ impl App {
             }
             Action::ApplyUpdate => {
                 self.flush_practice();
-                // the queue and the song come back after the restart
+                // the queue and the song come back after the restart, and the page you're on with the song going on
+                // (app/resume.rs: the new program is told it's a restart)
+                self.resume_note();
+                std::env::set_var("BACKLINE_RESUME", "1");
                 self.capture_last();
                 self.save_settings();
                 self.store.save();

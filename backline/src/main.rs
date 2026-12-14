@@ -22,6 +22,8 @@ mod files;
 mod keep;
 #[path = "app/practice_log.rs"]
 mod practice_log;
+#[path = "app/resume.rs"]
+mod resume;
 #[path = "app/frame.rs"]
 mod frame;
 #[path = "app/library_load.rs"]
@@ -585,6 +587,11 @@ fn main() -> eframe::Result<()> {
     // opened in the background (BACKLINE_QUIET=1, as when a new build is put in while you're busy): behind your other
     // windows, never taking the keyboard (and not handed on to programs this one starts)
     let quiet = std::env::var_os("BACKLINE_QUIET").is_some_and(|v| !v.is_empty());
+    // (a swap's start, or an update's: back on the page you were on, the song going on: app/resume.rs)
+    if quiet || std::env::var_os("BACKLINE_RESUME").is_some() {
+        std::env::remove_var("BACKLINE_RESUME");
+        resume::RESTART.store(true, Ordering::Relaxed);
+    }
     if quiet {
         std::env::remove_var("BACKLINE_QUIET");
         frame_win::quiet_start();

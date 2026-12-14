@@ -240,6 +240,10 @@ impl App {
                     self.page = Some(Arc::new(p));
                     self.serial += 1;
                     self.loading = false;
+                    // back after a restart for a new build: the album, playlist or artist you were on (app/resume.rs)
+                    if let Some(c) = self.resume_card.take().filter(|_| library) {
+                        self.load(true, move |a| a.open(&c));
+                    }
                     // a test copy: an artist's page once the library is in (Pat Metheny, or BACKLINE_ARTIST=<id>)
                     static ARTIST_SHOWN: AtomicBool = AtomicBool::new(false);
                     if library

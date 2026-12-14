@@ -633,6 +633,8 @@ app_state! {
     notes_tried: (i64, u8) = (0, 0),
     sec_name: String,
     pending_seek: Option<f32>,
+    /// a Tidal page to open again once the library is in, after a restart for a new build (app/resume.rs)
+    resume_card: Option<Card>,
     /// LOOPS shows every song with a loop (else just this week's)
     loops_all: bool,
     /// LOOPS grouped under their songs (else every loop on its own, newest first)
@@ -1417,7 +1419,10 @@ impl App {
         {
             crate::player::MUTED.store(true, Ordering::Relaxed);
         }
-        app.play_intro();
+        // (after a restart for a new build: the page and the song as they were, and no opening sound)
+        if !app.resume_after_restart() {
+            app.play_intro();
+        }
         if app.api.has_token() {
             // the app opens straight away; the saved session is checked behind it (the library shows LOADING
             // meanwhile), and only an expired one brings up the sign-in screen
@@ -1448,6 +1453,7 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         self.flush_practice();
+        self.resume_note();
         self.capture_last();
         self.store.save();
     }
