@@ -226,6 +226,9 @@ fn command(p: &Path) -> Command {
         c.creation_flags(0x0800_0000); // no console window
     }
     c.stdin(Stdio::null());
+    // (what it says in UTF-8: on Windows it otherwise writes the system code page, and YouTube's curly quotes came
+    // out garbled)
+    c.args(["--encoding", "utf-8"]);
     c
 }
 
@@ -450,8 +453,10 @@ fn build_name(exe: &Path) -> String {
     }
 }
 
+/// yt-dlp's last word (its "ERROR: " left off: the app says that itself).
 fn last_line(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error").trim().to_string()
+    let l = String::from_utf8_lossy(bytes).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error").trim().to_string();
+    l.strip_prefix("ERROR: ").map(str::to_string).unwrap_or(l)
 }
 
 /// Which browser's SoundCloud sign-in yt-dlp borrows: 0 none, 1 firefox, 2 chrome, 3 edge.
@@ -962,22 +967,36 @@ pub fn sc_sets(user: &str) -> Result<Vec<(String, String)>, String> {
     Ok(list)
 }
 
-/// Title / uploader / length / thumbnail of a clip.
+/// Title / uploader / length / thumbnail of a clip. YouTube's challenges are answered here too (it turns away reading
+/// a video as often as fetching one), and a refusal is tried once more after a moment, then said in plain words.
 pub fn yt_info(vid: &str) -> Result<Ext, String> {
     let exe = ytdlp_path().ok_or_else(|| "yt-dlp is not installed - press GET YT-DLP".to_string())?;
     let url = media_url(vid);
     let site = site_of(vid);
-    let out = command(&exe)
-        .args(["--no-playlist", "--no-warnings", "--dump-single-json"])
-        .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
-        .args(if site == "YouTube" { js_args() } else { Vec::new() })
-        .arg(&url)
-        .timed("reading a YouTube video")
-        .map_err(|e| format!("could not run yt-dlp: {}", e))?;
-    if !out.status.success() {
-        return Err(meta_plain(last_line(&out.stderr), site));
+    if site == "YouTube" {
+        keep_ytdlp_current();
+        js_on();
     }
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let read = || -> Result<Vec<u8>, String> {
+        let out = command(&exe)
+            .args(["--no-playlist", "--no-warnings", "--dump-single-json"])
+            .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
+            .args(if site == "YouTube" { js_args() } else { Vec::new() })
+            .arg(&url)
+            .timed("reading a YouTube video")
+            .map_err(|e| format!("could not run yt-dlp: {}", e))?;
+        if out.status.success() { Ok(out.stdout) } else { Err(last_line(&out.stderr)) }
+    };
+    let json = match read() {
+        Err(e) if site == "YouTube" && turned_away(&e) => {
+            crate::api::log(&format!("youtube {}: turned away reading it, trying once more", vid));
+            std::thread::sleep(Duration::from_secs(3));
+            read()
+        }
+        r => r,
+    }
+    .map_err(|e| yt_plain(site, meta_plain(e, site)))?;
+    let v: serde_json::Value = serde_json::from_slice(&json).map_err(|e| e.to_string())?;
     // a TikTok, Instagram or Facebook post: named from its caption, by who posted it (TikTok's "artist" is its
     // background track's), kept under its own link as the site gives it (a short link, or one with share trackers,
     // the same post)
@@ -2116,7 +2135,7 @@ mod tests {
         assert_eq!(file_stem("dQw4w9WgXcQ"), "dQw4w9WgXcQ");
         let s = file_stem("https://soundcloud.com/a/b");
         assert!(s.starts_with("sc") && s[2..].chars().all(|c| c.is_ascii_digit()), "{}", s);
-        assert_eq!(last_line(b"line one\nERROR: it broke\n\n  "), "ERROR: it broke");
+        assert_eq!(last_line(b"line one\nERROR: it broke\n\n  "), "it broke");
         assert_eq!(last_line(b""), "unknown error");
     }
 
