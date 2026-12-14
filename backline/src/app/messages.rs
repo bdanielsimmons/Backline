@@ -89,6 +89,8 @@ pub(crate) enum Msg {
     SocAdded(u8, Result<store::Ext, String>),
     /// A clip's length, measured once its sound is in (its site didn't say).
     ClipLen(i64, f32),
+    /// A YouTube video just added whose sound couldn't be got (its title, why).
+    YtNoSound(String, String),
     /// a YouTube search's videos (what was searched)
     YtFound(String, Result<Vec<store::Ext>, String>),
     YtTool(Result<PathBuf, String>),
@@ -870,11 +872,20 @@ impl App {
                         self.register(&e.to_version());
                         if !self.store.yt.iter().any(|x| x.id == e.id) {
                             self.here.insert(e.id);
-                            self.store.yt.insert(0, e);
+                            self.store.yt.insert(0, e.clone());
                             self.store_dirty = true;
                         }
-                        // (its sound saved here now, not when first played: the video can be taken down)
-                        self.save_clips(Duration::ZERO);
+                        // (its sound saved here now, not when first played: the video can be taken down - and named
+                        // by oEmbed, its length measured from it)
+                        if e.dur <= 0.0 {
+                            let (api, lossless, id, title) = (self.api.clone(), self.prefer_lossless, e.id, e.title.clone());
+                            self.bg(move |_| match crate::fetch_audio(&api, id, lossless, true, Some(crate::Src::Yt(e.src))) {
+                                Ok(b) => Msg::ClipLen(id, crate::sources::bytes_duration(b)),
+                                Err(why) => Msg::YtNoSound(title, why),
+                            });
+                        } else {
+                            self.save_clips(Duration::ZERO);
+                        }
                     }
                     Err(e) => {
                         api::log(&format!("youtube: {}", e));
@@ -912,6 +923,10 @@ impl App {
                         self.soc_msg[i] = format!("ERROR: {}", api::plain(&e));
                     }
                 }
+            }
+            Msg::YtNoSound(title, why) => {
+                api::log(&format!("youtube: no sound for {}: {}", title, why));
+                self.yt_msg = format!("ERROR: {} ({})", api::plain(&why), title);
             }
             Msg::ClipLen(id, secs) => {
                 if secs > 0.0 {

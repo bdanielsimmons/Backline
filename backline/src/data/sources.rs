@@ -1040,6 +1040,42 @@ pub fn yt_info(vid: &str) -> Result<Ext, String> {
     })
 }
 
+/// A YouTube video added by link: its title, channel and picture from YouTube's oEmbed (well under a second - no
+/// challenge to answer; its length comes once its sound is in), or read with yt-dlp when oEmbed won't say (a private
+/// or removed video: yt-dlp says why).
+pub fn yt_quick_info(vid: &str) -> Result<Ext, String> {
+    match yt_oembed(vid) {
+        Some(e) => Ok(e),
+        None => yt_info(vid),
+    }
+}
+
+fn yt_oembed(vid: &str) -> Option<Ext> {
+    crate::api::guard().ok()?;
+    let t0 = Instant::now();
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(10)).build().ok()?;
+    let r = client.get("https://www.youtube.com/oembed").query(&[("format", "json"), ("url", &media_url(vid))]).send();
+    let v = r.ok()?.error_for_status().ok()?.json::<serde_json::Value>().ok()?;
+    let e = oembed_ext(vid, &v);
+    crate::api::log(&format!("youtube {}: named by oEmbed in {:.1} s", vid, t0.elapsed().as_secs_f32()));
+    e
+}
+
+/// A clip from what YouTube's oEmbed says of video `vid` (None without a title).
+fn oembed_ext(vid: &str, v: &serde_json::Value) -> Option<Ext> {
+    let title = v["title"].as_str().map(str::trim).filter(|t| !t.is_empty())?.to_string();
+    Some(Ext {
+        kind: "yt".to_string(),
+        id: hash_id(&format!("yt:{}", vid)),
+        src: vid.to_string(),
+        title,
+        artist: v["author_name"].as_str().filter(|a| !a.is_empty()).unwrap_or("YouTube").replace(" - Topic", ""),
+        album: String::new(),
+        dur: 0.0,
+        cover: format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", vid),
+    })
+}
+
 /// Download the audio of a clip (AAC in an m4a, which the player can decode) and return the bytes. YouTube's
 /// challenges are answered every time (QuickJS: a few seconds more a song, but let through); a run YouTube still turns
 /// away (a 403 on the download, or its "not a bot" check) is tried once more after a moment, then said in plain words.
@@ -2247,6 +2283,18 @@ mod smoke {
 #[cfg(test)]
 mod details_tests {
     use super::*;
+
+    #[test]
+    fn a_video_added_by_link_is_named_from_youtubes_oembed() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"title":"Thomas Pridgen w/ Brad Miller playing \u201cKim's Request\u201d","author_name":"Wes Montgomery - Topic","thumbnail_url":"https://i.ytimg.com/vi/YYbleVQsKmE/hqdefault.jpg"}"#,
+        )
+        .unwrap();
+        let e = oembed_ext("YYbleVQsKmE", &v).unwrap();
+        assert_eq!((e.title.as_str(), e.artist.as_str(), e.src.as_str()), ("Thomas Pridgen w/ Brad Miller playing \u{201c}Kim's Request\u{201d}", "Wes Montgomery", "YYbleVQsKmE"));
+        assert_eq!((e.dur, e.id), (0.0, hash_id("yt:YYbleVQsKmE")));
+        assert!(oembed_ext("x", &serde_json::json!({"title": " "})).is_none());
+    }
 
     #[test]
     fn youtube_turning_a_run_away_is_tried_again_and_said_plainly() {

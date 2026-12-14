@@ -1425,7 +1425,7 @@ impl App {
                 }
                 self.yt_busy = true;
                 self.yt_msg = "READING THE VIDEO...".to_string();
-                self.bg(move |_| Msg::YtAdded(sources::yt_info(&vid)));
+                self.bg(move |_| Msg::YtAdded(sources::yt_quick_info(&vid)));
             }
             Action::AddSoc(k) => {
                 let k = k.min(2);
