@@ -615,109 +615,38 @@ mod tests {
     }
 }
 
-/// The ready-made covers: drawn once into Backline's folder, then just files (picked like any picture).
+/// The ready-made covers: photos (CC0, from StockSnap: assets/CREDITS.txt) written once into Backline's folder, then
+/// just files (picked like any picture).
 pub(crate) fn samples() -> Vec<String> {
     let dir = crate::api::config_dir().join("playlist_art").join("covers");
-    (0..SAMPLES)
-        .map(|k| {
-            let path = dir.join(format!("cover{}.png", k + 1));
+    COVERS
+        .iter()
+        .map(|(name, bytes)| {
+            let path = dir.join(format!("{}.jpg", name));
             if !path.exists() {
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = draw_sample(k).save(&path);
+                let _ = std::fs::write(&path, bytes);
             }
             path.to_string_lossy().into_owned()
         })
         .collect()
 }
 
-const SAMPLES: usize = 10;
-
-/// One ready-made cover, 400 pixels square: record-sleeve shapes in two or three colours.
-fn draw_sample(k: usize) -> image::RgbImage {
-    const N: u32 = 400;
-    type C = [f32; 3];
-    fn mix(a: C, b: C, t: f32) -> C {
-        let t = t.clamp(0.0, 1.0);
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-    }
-    fn hex(h: u32) -> C {
-        [((h >> 16) & 255) as f32, ((h >> 8) & 255) as f32, (h & 255) as f32]
-    }
-    // how much of a shape covers a pixel, from its signed distance in pixels (a soft edge)
-    fn inside(d: f32) -> f32 {
-        (0.5 - d).clamp(0.0, 1.0)
-    }
-    let mut img = image::RgbImage::new(N, N);
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        let (fx, fy) = (x as f32, y as f32);
-        let (u, v) = (fx / N as f32, fy / N as f32);
-        let r = ((fx - 200.0).powi(2) + (fy - 200.0).powi(2)).sqrt();
-        let c: C = match k {
-            // midnight: deep blue, a gold moon
-            0 => {
-                let m = ((fx - 270.0).powi(2) + (fy - 130.0).powi(2)).sqrt() - 60.0;
-                mix(mix(hex(0x0b1d3a), hex(0x1f4e79), v), hex(0xf2c14e), inside(m))
-            }
-            // sunset: orange to purple, a low sun cut by stripes
-            1 => {
-                let bg = mix(hex(0xff8c42), hex(0x5b2a86), v);
-                let stripe = fy > 220.0 && ((fy - 220.0) as u32 / 14) % 2 == 1;
-                if !stripe {
-                    mix(bg, hex(0xffd166), inside(r - 120.0))
-                } else {
-                    bg
-                }
-            }
-            // vinyl: a record on a red sleeve
-            2 => {
-                let bg = hex(0xc0392b);
-                let groove = if (r as u32 / 5).is_multiple_of(2) { 0.0 } else { 0.1 };
-                let rec = mix(hex(0x111111), hex(0x3a3a3a), groove);
-                let c = mix(mix(bg, rec, inside(r - 170.0)), hex(0xf4e1c1), inside(r - 55.0));
-                mix(c, bg, inside(r - 8.0))
-            }
-            // stripes: diagonal, three colours
-            3 => [hex(0x1b998b), hex(0xede6e3), hex(0xe84855)][((fx + fy) / 40.0) as usize % 3],
-            // halftone: dots growing down the page
-            4 => {
-                let (gx, gy) = ((fx % 20.0) - 10.0, (fy % 20.0) - 10.0);
-                mix(hex(0xf7f3e3), hex(0x2d3047), inside((gx * gx + gy * gy).sqrt() - (1.0 + 8.0 * v)))
-            }
-            // waves: rolling lines on teal
-            5 => {
-                let w = (fy + (u * 12.0).sin() * 18.0 + (u * 5.0 + v * 3.0).sin() * 10.0).rem_euclid(32.0);
-                mix(mix(hex(0x006d77), hex(0x83c5be), v), hex(0xedf6f9), inside((w - 16.0).abs() - 3.0))
-            }
-            // night sky: stars on violet
-            6 => {
-                let h = (x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663)) % 1000;
-                if h < 3 {
-                    hex(0xffffff)
-                } else {
-                    mix(hex(0x10002b), hex(0x5a189a), v * v)
-                }
-            }
-            // blocks: a circle, a quarter and a square, Bauhaus style
-            7 => {
-                let mut c = if fx < 200.0 && fy > 200.0 { hex(0x2e294e) } else { hex(0xf1e9da) };
-                c = mix(c, hex(0xd90368), inside(((fx - 400.0).powi(2) + fy.powi(2)).sqrt() - 200.0));
-                mix(c, hex(0xffd400), inside(((fx - 120.0).powi(2) + (fy - 120.0).powi(2)).sqrt() - 70.0))
-            }
-            // smoke: soft clouds of colour
-            8 => {
-                let a = (u * 6.0 + (v * 4.0).sin()).sin() * 0.5 + 0.5;
-                let b = (v * 5.0 + (u * 3.0).cos() * 1.5).sin() * 0.5 + 0.5;
-                mix(mix(hex(0x0f2027), hex(0x2c5364), a), hex(0xd4a373), b * b * 0.6)
-            }
-            // spotlight: a cone of light on a dark stage
-            _ => {
-                let d = ((u - 0.5).abs() * 2.0 - v * 0.9).max(0.0);
-                let light = (1.0 - d * 3.0).clamp(0.0, 1.0) * (0.35 + 0.65 * v);
-                let floor = inside((fx - 200.0).abs() + (fy - 360.0).abs() * 4.0 - 150.0) * 0.4;
-                mix(hex(0x0a0a0a), hex(0xf6e7b4), light.max(floor))
-            }
-        };
-        *px = image::Rgb([c[0] as u8, c[1] as u8, c[2] as u8]);
-    }
-    img
-}
+/// The covers' photos, 500 pixels square: records, instruments, a stage, then moods (night, rain, coffee, outdoors).
+const COVERS: [(&str, &[u8]); 15] = [
+    ("turntable", include_bytes!("../../assets/covers/turntable.jpg")),
+    ("records", include_bytes!("../../assets/covers/records.jpg")),
+    ("guitar", include_bytes!("../../assets/covers/guitar.jpg")),
+    ("sax", include_bytes!("../../assets/covers/sax.jpg")),
+    ("piano", include_bytes!("../../assets/covers/piano.jpg")),
+    ("mic", include_bytes!("../../assets/covers/mic.jpg")),
+    ("concert", include_bytes!("../../assets/covers/concert.jpg")),
+    ("stars", include_bytes!("../../assets/covers/stars.jpg")),
+    ("city", include_bytes!("../../assets/covers/city.jpg")),
+    ("rain", include_bytes!("../../assets/covers/rain.jpg")),
+    ("coffee", include_bytes!("../../assets/covers/coffee.jpg")),
+    ("sunset", include_bytes!("../../assets/covers/sunset.jpg")),
+    ("ocean", include_bytes!("../../assets/covers/ocean.jpg")),
+    ("forest", include_bytes!("../../assets/covers/forest.jpg")),
+    ("road", include_bytes!("../../assets/covers/road.jpg")),
+];

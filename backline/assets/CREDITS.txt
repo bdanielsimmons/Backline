@@ -15,3 +15,20 @@ All licensed under the SIL Open Font License 1.1 (see their -OFL.txt files).
 Sixtyfour.ttf, VT323-Regular.ttf (the Hardware style's screen types, Scanline and Terminal)
 Sixtyfour: Copyright 2021 The Sixtyfour Project Authors. VT323: Copyright 2011 The VT323 Project Authors.
 Both licensed under the SIL Open Font License 1.1 (see their -OFL.txt files).
+
+covers/*.jpg (the ready-made playlist covers), from StockSnap (stocksnap.io), all CC0 (public domain):
+turntable.jpg: "Turntable Record" by Krzysztof Puszczyński, https://stocksnap.io/photo/turntable-record-0RN44JI11G
+records.jpg: "Vinyl Record" by Studio 7042, https://stocksnap.io/photo/vinyl-record-OTOSZLA6WF
+guitar.jpg: "Electric Guitar" by Thomas Kelley, https://stocksnap.io/photo/electric-guitar-SQ2DL1GFQF
+sax.jpg: "Band Music" by Jens Thekkeveettil, https://stocksnap.io/photo/band-music-RJWNF1GVHZ
+piano.jpg: "Piano Keys" by Freestocks.org, https://stocksnap.io/photo/piano-keys-DPYMRMG50T
+mic.jpg: "Microphone Music" by Freestocks.org, https://stocksnap.io/photo/microphone-music-8KQC04JDT0
+concert.jpg: "Concert Show" by Nainoa Shizuru, https://stocksnap.io/photo/concert-show-5FGWJW4Z5D
+stars.jpg: "Nature Sky" by Jeremy Thomas, https://stocksnap.io/photo/nature-sky-HZMT3TPXLW
+city.jpg: "Blurry Lights" by Thong Vo, https://stocksnap.io/photo/blurry-lights-5607D011AC
+rain.jpg: "Rain Dark" by Joshua K. Jackson, https://stocksnap.io/photo/rain-dark-N57NAH26SX
+coffee.jpg: "Coffee Latte" by Nolan Issac, https://stocksnap.io/photo/coffee-latte-RP0EJV51J6
+sunset.jpg: "Mountains Peaks" by Nitish Meena, https://stocksnap.io/photo/mountains-peaks-LZDOCDCJAO
+ocean.jpg: "Ocean Sea" by Austin Schmid, https://stocksnap.io/photo/ocean-sea-21WIB1SIX2
+forest.jpg: "Trees Forest" by Lukas Neasi, https://stocksnap.io/photo/trees-forest-ISSD0T1VVU
+road.jpg: "Highway Road" by Salvatore Ventura, https://stocksnap.io/photo/highway-road-XJ2BKV9ASS

@@ -357,6 +357,11 @@ impl App {
         ) {
             self.side = None;
         }
+        // going to an album, artist or track radio (a song's right-click menu, an artist picked, a credit) from Now
+        // Playing: Now Playing closes, so the page shows rather than waiting behind it
+        if matches!(a, Action::GoTo(..) | Action::Open(_)) {
+            self.art_view = false;
+        }
         match a {
             Action::StartLogin => self.start_login(),
             Action::Home => {
