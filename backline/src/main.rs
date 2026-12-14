@@ -88,6 +88,8 @@ mod canon;
 mod crashes;
 #[path = "data/chord_book.rs"]
 mod chord_book;
+#[path = "data/study.rs"]
+mod study;
 #[path = "data/chart.rs"]
 mod chart;
 #[path = "data/music_app.rs"]

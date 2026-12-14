@@ -37,6 +37,8 @@ mod loops_page;
 pub(crate) use loops_page::*;
 #[path = "tunes.rs"]
 mod tunes;
+#[path = "study.rs"]
+pub(crate) mod study_tab;
 #[path = "practice.rs"]
 mod practice;
 pub(crate) use practice::STEM_ICONS;

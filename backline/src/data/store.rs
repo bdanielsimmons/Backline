@@ -337,6 +337,48 @@ pub struct Tune {
     /// what you typed; empty for tunes from before this was kept (their guesses came from a rougher lookup)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub looked: Vec<String>,
+    /// its STUDY tab as you left it (only with THE CHORD BOOK)
+    #[serde(skip_serializing_if = "StudySave::is_empty")]
+    pub study: StudySave,
+}
+
+/// A tune's STUDY tab as you left it: the frets you look in, the strings the path keeps to, the practice tempo and
+/// band, and each chord's #11, scale and grip when you picked them.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct StudySave {
+    /// the window's first fret (0: not moved yet, 7)
+    pub lo: u8,
+    /// the path's strings: "" any, "mix", or a string set's name ("2 3 4 5")
+    pub rule: String,
+    /// PLAY THROUGH's tempo (0: the tune's)
+    pub bpm: u32,
+    /// PLAY THROUGH without the band (bass and drums)
+    pub no_band: bool,
+    /// the chart's chords in order, each as you left it
+    pub chords: Vec<StudyChord>,
+}
+
+impl StudySave {
+    pub fn is_empty(&self) -> bool {
+        *self == StudySave::default()
+    }
+}
+
+/// One chord of a tune's STUDY as you left it (`chord` as charted, to tell it's still the same one).
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct StudyChord {
+    pub chord: String,
+    /// played with the #11 colour (a maj7 or 7)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sharp: bool,
+    /// a scale picked instead of the book's ("": the book's)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scale: String,
+    /// a grip picked instead of the nearest path's
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grip: Option<[Option<u8>; 6]>,
 }
 
 impl Tune {

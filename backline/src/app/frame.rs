@@ -610,6 +610,10 @@ impl eframe::App for App {
                 }
             }
         }
+        // (STUDY's PLAY THROUGH stops once its tab is left: it loops till stopped, and only the tab has its STOP)
+        if self.study_play.is_some() && self.study_seen.elapsed() > Duration::from_millis(500) {
+            self.study_stop();
+        }
         // (what notes boxes' tools were under the pointer this frame, for the next one's presses)
         self.ed.hold = std::mem::take(&mut self.ed.hold_next);
         // covers rows asked for that weren't drawn: asked for now, and one more frame when they are in already

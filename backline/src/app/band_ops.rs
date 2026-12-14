@@ -290,6 +290,8 @@ impl App {
         self.band_lead = bar;
         self.band_order = order;
         self.band_on = true;
+        // (the band's player was STUDY's PLAY THROUGH's: the chart's band has it now)
+        self.study_play = None;
         self.band_chart = text;
         self.band_sig = self.band_sig_now();
         self.player.send(Cmd::Pcm(1, lead, body, 0.9));

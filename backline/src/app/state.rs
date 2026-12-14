@@ -548,6 +548,16 @@ app_state! {
     offline: bool,
     new_tune: String,
     tune_open: Option<usize>,
+    /// STUDY on a tune's page (only with THE CHORD BOOK; data/study.rs, ui/study.rs; what you set there is kept with
+    /// the tune, `Tune.study`): the tab the page shows (0 TUNE, 1 STUDY), the chord on the neck and the tune it's for;
+    /// PLAY THROUGH while it plays, when the tab was last drawn (leaving it stops it), and the band under it as last
+    /// rendered (for which chart, tempo, style and levels)
+    tune_tab: u8,
+    study_sel: usize,
+    study_for: String,
+    study_play: Option<crate::views::study_tab::StudyPlay>,
+    study_seen: Instant = Instant::now(),
+    study_band: Option<(u64, std::sync::Arc<Vec<i16>>)>,
     edit_ver: Option<usize>,
     del_arm: bool,
     pick: Option<Track>,

@@ -369,6 +369,18 @@ impl App {
                 acts.push(Action::OpenChart);
             }
         });
+        // STUDY: only with THE CHORD BOOK's file (everyone else sees the page as it was)
+        self.cb_load();
+        if self.cb_book.is_some() {
+            ui.add_space(4.0);
+            if let Some(k) = crate::segments_tips(ui, &["TUNE", "STUDY"], self.tune_tab.min(1) as usize, &["This tune's page".to_string(), "Its chords on the neck, with the Chord Book's grips".to_string()]) {
+                self.tune_tab = k as u8;
+            }
+            if self.tune_tab == 1 {
+                self.tune_study(ui, acts, i);
+                return;
+            }
+        }
         ui.add_space(4.0);
         if let Some(n) = comfort_meter(ui, status) {
             acts.push(Action::Status(i, n));

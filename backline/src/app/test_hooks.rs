@@ -495,6 +495,19 @@ Second line: comp lighter here.", m.1.note);
             Ok("tunepage") => {
                 app.sec = Sec::Tunes;
                 app.tune_open = (!app.store.tunes.is_empty()).then_some(0);
+                // (BACKLINE_TUNE=<name>: that tune's page; BACKLINE_STUDY=<first fret>: on its STUDY tab)
+                if let Ok(n) = std::env::var("BACKLINE_TUNE") {
+                    app.tune_open = app.store.tunes.iter().position(|t| t.name.eq_ignore_ascii_case(&n)).or(app.tune_open);
+                }
+                // (BACKLINE_STUDY_RULE=mix / a string set's name: the path's strings; BACKLINE_STUDY_PLAY=1: PLAY THROUGH
+                // starts by itself)
+                if let (Some(f), Some(t)) = (std::env::var("BACKLINE_STUDY").ok().and_then(|f| f.parse().ok()), app.tune_open) {
+                    app.tune_tab = 1;
+                    app.store.tunes[t].study.lo = f;
+                    if let (Ok(r), Some(t)) = (std::env::var("BACKLINE_STUDY_RULE"), app.tune_open) {
+                        app.store.tunes[t].study.rule = r;
+                    }
+                }
             }
             Ok("reading") => app.sec = Sec::Reading,
             Ok("chords") => app.sec = Sec::Chords,

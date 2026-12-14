@@ -309,6 +309,22 @@ fn cb_shapes(ctx: &egui::Context, book: &Arc<cb::Book>, si: usize) -> Option<Arc
     None
 }
 
+/// A string set's shapes now, for a thread that can wait (STUDY's): the ones found already, or found here and kept
+/// for TYPES too.
+pub(crate) fn cb_shapes_now(book: &Arc<cb::Book>, si: usize) -> Arc<Vec<cb::Shape>> {
+    let mine = |e: &ShapesFound| e.1 == si && e.0.upgrade().is_some_and(|b| Arc::ptr_eq(&b, book));
+    if let Some(s) = SHAPES.lock().unwrap().iter().find(|e| mine(e)).and_then(|e| e.2.clone()) {
+        return s;
+    }
+    let shapes = Arc::new(book.sets[si].shapes());
+    let mut found = SHAPES.lock().unwrap();
+    match found.iter_mut().find(|e| mine(e)) {
+        Some(e) => e.2 = Some(shapes.clone()),
+        None => found.push((Arc::downgrade(book), si, Some(shapes.clone()))),
+    }
+    shapes
+}
+
 /// The roots TYPES moves a type to.
 const TYPE_ROOTS: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 

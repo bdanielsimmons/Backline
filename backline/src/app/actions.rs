@@ -490,7 +490,12 @@ impl App {
                     self.player.send(Cmd::StopOnce);
                     // a single-note line is played short and clean (over its backing, if it has one); chords ring
                     // into each other
-                    let pcm = if tag == "line" { self.line_pcm(&chords, gap) } else { band::sequence_sound(&chords, gap) };
+                    let pcm = match tag.as_str() {
+                        "line" => self.line_pcm(&chords, gap),
+                        // (a scale on its own, STUDY's: short and clean, no backing)
+                        "study scale" => band::line_sound(&chords, gap),
+                        _ => band::sequence_sound(&chords, gap),
+                    };
                     self.player.send(Cmd::Once(pcm, 0.9));
                     self.seq_last = Some(chords.clone());
                     self.seq_play = Some((Instant::now(), gap, tag, chords.len()));

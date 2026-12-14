@@ -684,7 +684,7 @@ fn step_words(d: i32) -> String {
 
 /// Every way to play the notes in order on `strings`, climbing, fretted within six frets, up to the 19th fret (open
 /// strings only in a shape down by the nut).
-fn all_grips(pcs: &[i32], strings: &[usize]) -> Vec<[Option<u8>; 6]> {
+pub(crate) fn all_grips(pcs: &[i32], strings: &[usize]) -> Vec<[Option<u8>; 6]> {
     fn go(k: usize, pcs: &[i32], strings: &[usize], cur: &mut Vec<u8>, out: &mut Vec<[Option<u8>; 6]>) {
         if k == strings.len() {
             let fretted: Vec<u8> = cur.iter().copied().filter(|f| *f > 0).collect();
@@ -2586,6 +2586,22 @@ pub const CHORD_TYPES: [ChordType; 15] = [
 ];
 
 impl ChordType {
+    /// The notes that make it this chord (the root, its stations' notes and the ones it must have), up from the root.
+    pub(crate) fn chord_tones(&self) -> Vec<i32> {
+        let mut out: Vec<i32> = std::iter::once(0).chain(self.core.iter().chain(self.need).copied()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Its scale (`type_family`'s): the root, its tones and the notes it may add, in half steps up from the root.
+    pub(crate) fn scale_steps(&self) -> Vec<i32> {
+        let mut out: Vec<i32> = std::iter::once(0).chain(self.core.iter().chain(self.need).chain(self.any).chain(self.may).copied()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Whether notes over a root (half steps up from it, each once) play this type.
     pub fn fits(&self, rel: &[i32]) -> bool {
         self.need.iter().all(|t| rel.contains(t))
@@ -3022,8 +3038,7 @@ impl Set {
                 tones.push(*x);
             }
         }
-        let mut up = tones.clone();
-        up.sort();
+        let up = ty.scale_steps();
         let mut about = format!(
             "Every {root_name}{} grip on these strings the book has or a rule makes, some with the root left to the bass: the stations, then the rest by the note in the bass.",
             ty.name
