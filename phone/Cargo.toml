@@ -108,7 +108,7 @@ name = "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.POST_NOTIFICATIONS"
 
-# (a link shared to Backline while the computer wasn't around: tried again on Wi-Fi, java/.../Retry.java)
+# (a link shared to Backline with no connection: tried again once there is one, java/.../Retry.java)
 [[package.metadata.android.uses_permission]]
 name = "android.permission.ACCESS_NETWORK_STATE"
 

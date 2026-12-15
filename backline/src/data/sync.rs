@@ -38,7 +38,9 @@
 //! on it keep up with the ones here, and first sends the loops and bookmarks made on it for those songs, renamed, or
 //! removed (`Wire::Marks`: put in the app's library, `Incoming::PhoneMarks`). It also sends links shared to Backline on
 //! the phone (`Wire::Links`: a YouTube video, an Instagram, TikTok or Facebook post; the app adds them, `Incoming::Links`).
-//! Nothing else goes the other way.
+//! Away from home those come over the relay instead (relay.rs: sealed with the phone's key; `Engine::relay` listens
+//! while syncing is on), and again over Wi-Fi once the phone's home; each shared link's number is kept here
+//! (`seen_shares`), so it's added once. Nothing else goes the other way.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -97,6 +99,12 @@ struct Saved {
     peer: Option<Peer>,
     /// the phones linked with this computer's code (they copy playlists from here)
     phones: Vec<PhoneLink>,
+    /// the relay: the last message heard there (the next listen starts after it), and the links shared on the phones
+    /// already had (their numbers, the last 500: one that comes both ways is added once)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    relay_since: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    seen_shares: Vec<u64>,
 }
 
 /// A phone linked with this computer: its id and name, its key, and when it last came for songs (seconds since 1970).
@@ -684,11 +692,98 @@ impl Engine {
             LINKED.store(s.peer.is_some(), Ordering::Relaxed);
         }
         let g = self.gen.load(Ordering::SeqCst);
-        let jobs: [fn(Arc<Engine>, u64); 3] = [Engine::listen, Engine::find, Engine::work];
+        let jobs: [fn(Arc<Engine>, u64); 4] = [Engine::listen, Engine::find, Engine::work, Engine::relay];
         for job in jobs {
             let e = self.clone();
             let _ = std::thread::Builder::new().name("sync".to_string()).spawn(move || job(e, g));
         }
+    }
+
+    /// Links shared on a linked phone while it's away from home: heard on the relay (relay.rs) while syncing is on, from
+    /// where it left off, and handed to the app (each one once: `fresh_shares`). Listening again when the line drops or
+    /// a phone is linked (a failure waits longer each time, up to 5 minutes). Not while offline, nor in a test copy that
+    /// stays on this computer unless BACKLINE_RELAY names a relay.
+    fn relay(self: Arc<Self>, g: u64) {
+        if cfg!(test) || (local_only() && std::env::var_os("BACKLINE_RELAY").is_none()) {
+            return;
+        }
+        let mut wait = 5;
+        while self.live(g) {
+            let phones: Vec<(String, [u64; 2])> = lock(&self.saved).phones.iter().map(|p| (crate::relay::topic(p.key), p.key)).collect();
+            if !phones.is_empty() && !crate::api::OFFLINE.load(Ordering::Relaxed) {
+                let since = Some(lock(&self.saved).relay_since.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "12h".to_string());
+                let topics: Vec<String> = phones.iter().map(|p| p.0.clone()).collect();
+                match self.relay_listen(g, &crate::relay::listen_url(&topics, &since), &phones) {
+                    Ok(()) => wait = 5,
+                    Err(e) => {
+                        log(&format!("relay: {}", e));
+                        wait = (wait * 2).min(300);
+                    }
+                }
+            } else {
+                wait = 30;
+            }
+            for _ in 0..wait {
+                if !self.live(g) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+
+    /// One listen: each message sealed with a phone's key handed to the app, and kept as the last heard. Ends when the
+    /// relay hangs up, syncing goes off, or the phones change.
+    fn relay_listen(&self, g: u64, url: &str, phones: &[(String, [u64; 2])]) -> Result<(), String> {
+        use std::io::BufRead;
+        // (the relay sends something every minute or so: a line quiet for two means it's gone)
+        let client = reqwest::blocking::Client::builder().user_agent("Backline").timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+        let r = client.get(url).send().map_err(|e| e.without_url().to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("the relay said {}", r.status()));
+        }
+        for line in std::io::BufReader::new(r).lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            if !self.live(g) || lock(&self.saved).phones.len() != phones.len() {
+                return Ok(());
+            }
+            let Some((id, topic, msg)) = crate::relay::event(&line) else { continue };
+            let got = phones.iter().filter(|p| p.0 == topic).find_map(|p| crate::relay::open(p.1, &msg));
+            {
+                let mut s = lock(&self.saved);
+                s.relay_since = id;
+                self.write(&s);
+            }
+            let Some((share, link)) = got else { continue };
+            let fresh = self.fresh_shares(vec![(link, share)]);
+            if !fresh.is_empty() {
+                log("relay: a link from the phone");
+                (self.sink)(Incoming::Links(fresh));
+            }
+        }
+        Ok(())
+    }
+
+    /// The links a phone shared that this computer hasn't had yet (by each one's number there; 0, from an older phone:
+    /// always), kept as had.
+    fn fresh_shares(&self, links: Vec<(String, u64)>) -> Vec<String> {
+        let mut s = lock(&self.saved);
+        let mut out = Vec::new();
+        for (link, id) in links {
+            if id != 0 {
+                if s.seen_shares.contains(&id) {
+                    continue;
+                }
+                s.seen_shares.push(id);
+            }
+            out.push(link);
+        }
+        let n = s.seen_shares.len();
+        if n > 500 {
+            s.seen_shares.drain(..n - 500);
+        }
+        self.write(&s);
+        out
     }
 
     /// Takes the other computer's calls: a round, or linking.
@@ -1424,8 +1519,11 @@ impl Engine {
                     }
                     c.send(&Wire::Took)?;
                 }
-                Wire::Links { links } => {
-                    // (a link at most a few hundred letters, and a handful at once: the app reads each one)
+                Wire::Links { links, ids } => {
+                    // (a link at most a few hundred letters, and a handful at once: the app reads each one; one that
+                    // came over the relay already: not again)
+                    let ids = ids.into_iter().chain(std::iter::repeat(0));
+                    let links = self.fresh_shares(links.into_iter().zip(ids).collect());
                     let links: Vec<String> = links.into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && l.len() <= 2000).take(50).collect();
                     if !links.is_empty() {
                         log(&format!("phone: {} to add", if links.len() == 1 { "a link".to_string() } else { format!("{} links", links.len()) }));
@@ -1994,8 +2092,13 @@ enum Wire {
     /// got here, then it comes as Get's file does (or No)
     Fetch { id: i64 },
     Wait,
-    /// links shared to Backline on a phone (each one as it was shared), answered with Took once the app has them
-    Links { links: Vec<String> },
+    /// links shared to Backline on a phone (each one as it was shared, and its number there: one that came over the
+    /// relay already isn't added again; an older phone sends none), answered with Took once the app has them
+    Links {
+        links: Vec<String>,
+        #[serde(default)]
+        ids: Vec<u64>,
+    },
     /// a phone's loops and bookmarks for songs in the playlists (`PhoneMarks`), answered with Took once they're in
     /// the playlists it gets next
     Marks { songs: Vec<PhoneMarks> },
@@ -2468,15 +2571,62 @@ mod tests {
         let mut c = phone_call(at(&a), 5, key).unwrap();
         // tidied of spaces, empty ones dropped; the call goes on after (the playlists asked for next)
         let links = vec![" https://youtu.be/yF2POz3OBlM ".to_string(), "".to_string(), "https://www.instagram.com/share/ExDxeBrLj".to_string()];
-        c.send(&Wire::Links { links }).unwrap();
+        c.send(&Wire::Links { links, ids: vec![] }).unwrap();
         assert!(matches!(c.recv().unwrap(), Wire::Took));
         c.send(&Wire::Lists).unwrap();
         assert!(matches!(c.recv().unwrap(), Wire::ListsAre { .. }));
-        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(d.join("phone_links.json")).unwrap()).unwrap();
-        assert_eq!(got, ["https://youtu.be/yF2POz3OBlM", "https://www.instagram.com/share/ExDxeBrLj"]);
+        let got = || -> Vec<String> { serde_json::from_str(&std::fs::read_to_string(d.join("phone_links.json")).unwrap()).unwrap() };
+        assert_eq!(got(), ["https://youtu.be/yF2POz3OBlM", "https://www.instagram.com/share/ExDxeBrLj"]);
+        // a link with its number: once, however it comes (the relay first, then again over Wi-Fi)
+        assert_eq!(a.fresh_shares(vec![("https://youtu.be/a".into(), 42)]), ["https://youtu.be/a"]);
+        let links = vec!["https://youtu.be/a".to_string(), "https://youtu.be/b".to_string()];
+        c.send(&Wire::Links { links, ids: vec![42, 43] }).unwrap();
+        assert!(matches!(c.recv().unwrap(), Wire::Took));
+        assert_eq!(got(), ["https://youtu.be/b"]);
         drop(c);
         // a phone that isn't linked can't send any
         assert!(phone_call(at(&a), 6, key).is_err());
+        a.gen.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn links_heard_on_the_relay_reach_the_app_once() {
+        let d = temp("relay");
+        let a = computer(&d, 54, "PC");
+        let code = lock(&a.saved).code.clone();
+        phone_link(at(&a), 9, &code).unwrap();
+        let key = lock(&a.saved).phones[0].key;
+        let topic = crate::relay::topic(key);
+        // the relay's answer: the line opened, the same shared link twice, one not sealed with this phone's key
+        let msg = |id: &str, text: &str| format!(r#"{{"id":"{}","time":1,"event":"message","topic":"{}","message":"{}"}}"#, id, topic, text);
+        let body = [
+            format!(r#"{{"id":"o","time":1,"event":"open","topic":"{}"}}"#, topic),
+            msg("m1", &crate::relay::seal(key, 1, 7, "https://youtu.be/a")),
+            msg("m2", &crate::relay::seal(key, 2, 7, "https://youtu.be/a")),
+            msg("m3", &crate::relay::seal([1, 2], 3, 8, "https://youtu.be/no")),
+        ]
+        .join("\n")
+            + "\n";
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut got = Vec::new();
+            let mut b = [0u8; 1024];
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = s.read(&mut b).unwrap();
+                got.extend_from_slice(&b[..n]);
+            }
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            s.write_all(head.as_bytes()).unwrap();
+            s.write_all(body.as_bytes()).unwrap();
+        });
+        let phones = vec![(topic, key)];
+        a.relay_listen(a.gen.load(Ordering::SeqCst), &format!("http://127.0.0.1:{}/t/json?since=12h", port), &phones).unwrap();
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(d.join("phone_links.json")).unwrap()).unwrap();
+        assert_eq!(got, ["https://youtu.be/a"]);
+        // the next listen starts after the last message heard
+        assert_eq!(lock(&a.saved).relay_since, "m3");
         a.gen.fetch_add(1, Ordering::SeqCst);
     }
 

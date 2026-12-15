@@ -11,9 +11,10 @@ import java.io.File;
 
 /**
  * Share > Backline: a YouTube video or an Instagram, TikTok or Facebook post shared from its app goes to Backline on
- * the computer this phone is linked with, which adds it (the Rust side: phone/src/pickup.rs `share`). Nothing shows but
- * a line saying how it went, and you stay where you were. A link that can't go yet waits on the phone, and Android tries
- * again on Wi-Fi (Retry). The app's own library is loaded here, as the app may not be running.
+ * the computer this phone is linked with, which adds it (the Rust side: phone/src/pickup.rs `share`): over Wi-Fi at
+ * home, over the relay away from it. Nothing shows but a line saying how it went, and you stay where you were. With no
+ * connection the link waits on the phone, and Android tries again once there is one (Retry). The app's own library is
+ * loaded here, as the app may not be running.
  */
 public class Share extends Activity {
     static {

@@ -14,8 +14,9 @@
 //! from the phone's own, so the phone's stay, and one of the computer's removed here doesn't come back.
 //!
 //! Links shared to Backline (Android's Share: a YouTube video, an Instagram, TikTok or Facebook post) go to the
-//! computer, which adds them (`share`, `Wire::Links`). Each is kept here first (outbox.json), so one shared while the
-//! computer isn't around goes the next time it is: on the next look, or Android's own try on Wi-Fi (java/.../Retry).
+//! computer, which adds them (`share`, `Wire::Links`). Each is kept here first (shared.json). Away from home they go
+//! over the relay (relay.rs, sealed with the computer's key), and again over Wi-Fi once home (the computer adds each
+//! once); with no connection at all, on the next look or Android's own try (java/.../Retry).
 //!
 //! The computer is found by trying each address on the phone's own network for Backline's port (a phone can't hear
 //! the computers' announcements: an iPhone lets only apps Apple approves hear broadcasts), the last place it was
@@ -171,7 +172,11 @@ enum Wire {
     Wait,
     Marks { songs: Vec<PhoneMarks> },
     Took,
-    Links { links: Vec<String> },
+    Links {
+        links: Vec<String>,
+        #[serde(default)]
+        ids: Vec<u64>,
+    },
 }
 
 /// What the work in the background is doing, for the screen.
@@ -304,13 +309,22 @@ impl Pickup {
     pub(crate) fn refresh(&self, mine: Vec<PhoneMarks>) {
         let comp = self.comp.clone();
         let here: Vec<List> = self.lists.iter().filter(|l| l.from == comp.name).cloned().collect();
-        let links = !waiting_links().is_empty();
+        let links = any_shared();
         if !comp.linked() || (here.is_empty() && !links) {
             return;
         }
         self.work(true, move |p| {
             say(p, &format!("Checking {} for changes...", comp.name));
-            let (mut c, _) = call(&comp, p, true)?;
+            // (not around: links shared meanwhile go over the relay)
+            let (mut c, _) = match call(&comp, p, true) {
+                Ok(c) => c,
+                Err(e) => {
+                    if links {
+                        relay_waiting(&comp);
+                    }
+                    return Err(e);
+                }
+            };
             // (links shared to Backline first; an older Backline there doesn't know them and hangs up: called again)
             if links && send_links(&mut c).is_err() {
                 c = call(&comp, p, true)?.0;
@@ -734,8 +748,19 @@ fn lists_on(c: &mut Conn) -> Result<Vec<PhoneList>, String> {
 
 // ---------------------------------------------------------------- links shared to Backline
 
-/// One at a time: the list of links waiting (outbox.json) read, sent and written back (the app's look and a share
-/// can come at once).
+/// A link shared to Backline, kept until the computer has it over Wi-Fi (shared.json): its own number (the computer
+/// adds it once, however it comes), the link, and when it went over the relay (0: not yet; sent then, it still goes
+/// over Wi-Fi once home, in case the computer missed it).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub(crate) struct SharedLink {
+    pub id: u64,
+    pub link: String,
+    pub relayed: u64,
+}
+
+/// One at a time: the shared links read, sent and written back (the app's look, a share and Android's try can come at
+/// once).
 static SENDING: Mutex<()> = Mutex::new(());
 
 /// The link in what was shared (an app often shares words around it: "Watch this! https://...").
@@ -747,44 +772,91 @@ pub(crate) fn first_link(text: &str) -> Option<String> {
     })
 }
 
-/// The links shared to Backline that haven't gone to the computer yet.
-pub(crate) fn waiting_links() -> Vec<String> {
-    load_json("outbox.json")
+/// The shared links kept (ones that went over the relay a fortnight ago or more let go: the computer has had them).
+fn shared() -> Vec<SharedLink> {
+    let mut v: Vec<SharedLink> = load_json("shared.json");
+    // (the first version's list: links alone)
+    let old: Vec<String> = load_json("outbox.json");
+    if !old.is_empty() {
+        v.extend(old.into_iter().map(|link| SharedLink { id: random().max(1), link, relayed: 0 }));
+        save_json("shared.json", &v);
+        let _ = std::fs::remove_file(api::config_dir().join("outbox.json"));
+    }
+    let now = crate::yt::now_secs();
+    v.retain(|l| l.relayed == 0 || now.saturating_sub(l.relayed) < 14 * 86_400);
+    v
 }
 
-/// A link shared, kept to go (the same one shared twice goes once).
+/// The links shared to Backline that haven't gone to the computer yet (over Wi-Fi or the relay).
+pub(crate) fn waiting_links() -> Vec<String> {
+    shared().into_iter().filter(|l| l.relayed == 0).map(|l| l.link).collect()
+}
+
+/// Whether any shared link is still to go over Wi-Fi (the relay's too).
+pub(crate) fn any_shared() -> bool {
+    !shared().is_empty()
+}
+
+/// A link shared, kept to go (the same one shared twice before it's gone goes once).
 fn keep_link(link: &str) {
     let _one = lock(&SENDING);
-    let mut v: Vec<String> = load_json("outbox.json");
-    if !v.iter().any(|l| l == link) {
-        v.push(link.to_string());
-        save_json("outbox.json", &v);
+    let mut v = shared();
+    if !v.iter().any(|l| l.link == link && l.relayed == 0) {
+        v.push(SharedLink { id: random().max(1), link: link.to_string(), relayed: 0 });
+        save_json("shared.json", &v);
     }
 }
 
-/// The links waiting, on a call made: how many the computer took (off the list then; one shared meanwhile stays).
+/// The shared links, on a call made (the relay's too: the computer drops ones it had): how many it took (off the list
+/// then; one shared meanwhile stays).
 fn send_links(c: &mut Conn) -> Result<usize, String> {
     let _one = lock(&SENDING);
-    let links: Vec<String> = load_json("outbox.json");
-    if links.is_empty() {
+    let v = shared();
+    if v.is_empty() {
         return Ok(0);
     }
-    c.send(&Wire::Links { links: links.clone() })?;
+    c.send(&Wire::Links { links: v.iter().map(|l| l.link.clone()).collect(), ids: v.iter().map(|l| l.id).collect() })?;
     match c.recv()? {
         Wire::Took => {
-            let mut now: Vec<String> = load_json("outbox.json");
-            now.retain(|l| !links.contains(l));
-            save_json("outbox.json", &now);
-            api::log(&format!("pickup: {} went to the computer", if links.len() == 1 { "a link".to_string() } else { format!("{} links", links.len()) }));
-            Ok(links.len())
+            let mut now = shared();
+            now.retain(|l| !v.iter().any(|x| x.id == l.id));
+            save_json("shared.json", &now);
+            let n = v.iter().filter(|l| l.relayed == 0).count();
+            api::log(&format!("pickup: {} went to the computer ({} sent again after the relay)", n, v.len() - n));
+            Ok(n)
         }
         Wire::No { why } => Err(why),
         _ => Err("an unexpected answer".to_string()),
     }
 }
 
-/// Something shared to Backline (Android's Share): its link kept, then the links waiting sent to the computer if it's
-/// around. What to say, and whether any are still waiting (Android tries again on Wi-Fi).
+/// The links waiting dropped on the relay for the computer (relay.rs): how many went, and how many still wait (no
+/// connection; a link too long for it waits for Wi-Fi).
+fn relay_waiting(comp: &Computer) -> (usize, usize) {
+    let _one = lock(&SENDING);
+    let mut v = shared();
+    let (mut sent, mut left) = (0, 0);
+    for l in v.iter_mut().filter(|l| l.relayed == 0) {
+        match crate::relay::publish(comp.key, random(), l.id, &l.link) {
+            Ok(()) => {
+                l.relayed = crate::yt::now_secs();
+                sent += 1;
+            }
+            Err(e) => {
+                api::log(&format!("pickup: the relay didn't take a link: {}", e));
+                left += 1;
+            }
+        }
+    }
+    if sent > 0 {
+        save_json("shared.json", &v);
+        api::log(&format!("pickup: {} went over the relay", sent));
+    }
+    (sent, left)
+}
+
+/// Something shared to Backline (Android's Share): its link kept, then sent. What to say, and whether any still wait
+/// (Android tries again once there's a connection).
 pub(crate) fn share(text: &str) -> (String, bool) {
     let Some(link) = first_link(text) else {
         return ("Nothing to send: share a link to a video or a post".to_string(), !waiting_links().is_empty());
@@ -795,8 +867,9 @@ pub(crate) fn share(text: &str) -> (String, bool) {
     r
 }
 
-/// The links waiting sent to the linked computer if it's around: where it was last, else looked for on this network
-/// when that's the network it was on (a phone out and about doesn't knock on a cafe's devices).
+/// The shared links sent to the linked computer: over Wi-Fi when it's around (where it was last, else looked for on
+/// this network when that's the network it was on: a phone out and about doesn't knock on a cafe's devices), else the
+/// ones waiting over the relay.
 pub(crate) fn send_waiting() -> (String, bool) {
     let comp: Computer = load_json("computer.json");
     if !comp.linked() {
@@ -809,12 +882,15 @@ pub(crate) fn send_waiting() -> (String, bool) {
     };
     let p = Arc::new(Mutex::new(Progress::default()));
     match call_with(&comp, &p, true, home).and_then(|(mut c, _)| send_links(&mut c)) {
-        Ok(n) => (if n > 1 { format!("Sent {} links to {}", n, comp.name) } else { format!("Sent to {}", comp.name) }, false),
-        Err(e) => {
-            api::log(&format!("pickup: links not sent: {}", e));
-            let n = waiting_links().len();
+        Ok(n) => return (if n > 1 { format!("Sent {} links to {}", n, comp.name) } else { format!("Sent to {}", comp.name) }, false),
+        Err(e) => api::log(&format!("pickup: not over Wi-Fi: {}", e)),
+    }
+    let (sent, left) = relay_waiting(&comp);
+    match (sent, left) {
+        (_, 0) => (if sent > 1 { format!("Sent {} links to {}", sent, comp.name) } else { format!("Sent to {}", comp.name) }, false),
+        (_, n) => {
             let what = if n > 1 { format!("{} links", n) } else { "the link".to_string() };
-            (format!("{} isn't around: {} goes when you're back on its Wi-Fi", comp.name, what), n > 0)
+            (format!("No connection right now: {} goes to {} once there is one", what, comp.name), true)
         }
     }
 }

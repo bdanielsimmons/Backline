@@ -372,7 +372,7 @@ fn working(what: Option<(&str, &str, i32)>) {
 // ---------------------------------------------------------------- Share > Backline
 
 /// Where the app keeps its things, for a call from Java when the app itself hasn't started (Android's Share, or its
-/// try again on Wi-Fi, can come with the app closed): as `android_main` sets them.
+/// try again, can come with the app closed): as `android_main` sets them.
 #[cfg(target_os = "android")]
 fn share_paths(env: &mut jni::JNIEnv, home: &jni::objects::JString, files: &jni::objects::JString) {
     for (var, s) in [("BACKLINE_HOME", home), ("BACKLINE_FILES", files)] {
@@ -385,7 +385,7 @@ fn share_paths(env: &mut jni::JNIEnv, home: &jni::objects::JString, files: &jni:
 }
 
 /// Share > Backline (java/.../Share.java): the shared text's link sent to the linked computer, or kept to go. What to
-/// say, with "1" in front when a link is still waiting (Android tries again on Wi-Fi), else "0".
+/// say, with "1" in front when a link is still waiting (Android tries again once there's a connection), else "0".
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_v9studio_backline_practice_Share_send<'a>(
@@ -401,8 +401,8 @@ pub extern "system" fn Java_com_v9studio_backline_practice_Share_send<'a>(
     env.new_string(format!("{}{}", waiting as u8, say)).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-/// Android's try again on Wi-Fi (java/.../Retry.java): the links waiting sent if the computer's around; true while
-/// any still wait.
+/// Android's try again once there's a connection (java/.../Retry.java): the links waiting sent (over Wi-Fi or the
+/// relay); true while any still wait.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_v9studio_backline_practice_Retry_send<'a>(

@@ -122,6 +122,8 @@ mod chosen;
 mod store;
 #[path = "data/sync.rs"]
 mod sync;
+#[path = "data/relay.rs"]
+mod relay;
 #[path = "data/theory.rs"]
 mod theory;
 #[path = "data/update.rs"]

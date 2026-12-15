@@ -35,6 +35,8 @@ mod viz;
 mod widgets;
 #[path = "../../backline/src/data/genskin.rs"]
 mod genskin;
+#[path = "../../backline/src/data/relay.rs"]
+mod relay;
 #[path = "../../backline/src/data/winamp.rs"]
 mod winamp;
 #[path = "../../backline/src/ui/winamp_draw.rs"]
