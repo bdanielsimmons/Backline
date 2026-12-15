@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Share to Backline from your phone: YouTube videos and Instagram, TikTok and Facebook posts land on your computer
 - Split line: line up several songs to split into stems, from any song's right-click menu
 - Social, under Music: Instagram and TikTok tabs; paste a post's link to keep its sound for practice, no account needed
 - Ear and Voice drills: name and sing intervals, chords and scales, hear a harmony drone, sing pitches with a live tuner
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Playlists from Apple's Music app on a Mac: LIBRARY > PLAYLISTS > FROM MUSIC
 - Backline for iPhone: the phone app's YouTube songs and practice tools, on the download page
 - Backline for Android phones: YouTube songs into the practice tools, on the download page
-- Hardware's Now Playing as a reel-to-reel tape deck
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
