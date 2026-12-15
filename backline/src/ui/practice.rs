@@ -1779,7 +1779,7 @@ impl App {
                 let job_note = match self.stem_job.as_ref().filter(|_| self.stem_busy == 2) {
                     Some(j) if !job_here && waiting > 0 => Some(format!("SPLITTING: {}   ·   {} waiting", j.0.title, waiting)),
                     Some(j) if !job_here => Some(format!("SPLITTING: {}", j.0.title)),
-                    Some(_) if waiting > 0 => Some(format!("{} WAITING AFTER IT", waiting)),
+                    Some(_) if waiting > 0 => Some(format!("{} WAITING", waiting)),
                     _ => None,
                 };
                 // the progress, Cancel, and (songs waiting) Clear Line
