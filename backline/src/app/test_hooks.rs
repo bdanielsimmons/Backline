@@ -51,6 +51,20 @@ impl App {
                 _ => crate::api::log(&format!("BACKLINE_TIDAL_SAVE: no Backline playlist {:?} of Tidal songs, or not logged in", name)),
             }
         }
+        // (BACKLINE_SOC_ADD=<link>: that Instagram, TikTok or Facebook post added under SOCIAL and hearted, as pasting
+        // it and pressing the heart do; for your own copy, started on your behalf. Once, like BACKLINE_TIDAL_SAVE)
+        if let Ok(link) = std::env::var("BACKLINE_SOC_ADD") {
+            std::env::remove_var("BACKLINE_SOC_ADD");
+            match sources::social_link(&link).or_else(|| sources::social_unknown(&link)) {
+                Some(url) => {
+                    let k = sources::social_k(&url);
+                    app.soc_in[k as usize] = link;
+                    app.soc_like = true;
+                    app.apply(Action::AddSoc(k));
+                }
+                None => crate::api::log(&format!("BACKLINE_SOC_ADD: not a post's link: {:?}", link)),
+            }
+        }
         match std::env::var("BACKLINE_OPEN").as_deref() {
             Ok("practice") => app.practice = true,
             Ok("prefs") => app.show_prefs = true,

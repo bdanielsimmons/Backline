@@ -518,6 +518,8 @@ pub fn social_link(input: &str) -> Option<String> {
     let v = query.split('&').find_map(|kv| kv.strip_prefix("v=")).filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
     match h {
         "instagram.com" if segs.windows(2).any(|w| ["reel", "reels", "p", "tv"].contains(&w[0])) => {}
+        // (Instagram's share link, instagram.com/share/<code>: it leads to the reel or post)
+        "instagram.com" if segs.first() == Some(&"share") && segs.len() >= 2 => {}
         "tiktok.com" if segs.windows(2).any(|w| ["video", "photo", "t"].contains(&w[0])) => {}
         "vm.tiktok.com" | "vt.tiktok.com" if !segs.is_empty() => {}
         // Facebook: a shared video, reel or post, a reel, a page's video or post, a watch link (one address for
@@ -536,6 +538,63 @@ pub fn social_link(input: &str) -> Option<String> {
         _ => return None,
     }
     Some(format!("https://{}/{}", host, segs.join("/")))
+}
+
+/// An Instagram, TikTok or Facebook link in a shape not known here (their share links change often), tidied, to be
+/// followed to where it leads by `social_post`; None for anything else. A profile's link (one part after the site)
+/// isn't one.
+pub fn social_unknown(input: &str) -> Option<String> {
+    if social_link(input).is_some() {
+        return None;
+    }
+    let t = input.trim().split(['?', '#']).next()?.trim();
+    let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
+    let (host, path) = rest.split_once('/')?;
+    let h = host.to_ascii_lowercase();
+    let site = ["instagram.com", "tiktok.com", "facebook.com"].iter().any(|s| h == *s || h.ends_with(&format!(".{}", s)));
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    (site && segs.len() >= 2).then(|| format!("https://{}/{}", host, segs.join("/")))
+}
+
+/// The post a SOCIAL link is: a reel's, video's or post's own link as it is; a share link (Instagram's) or one in a
+/// new shape followed to the post it leads to, asked plainly (Instagram sends a browser to its app page, a plain
+/// visit straight on to the post). An Instagram share link that can't be followed is left to yt-dlp, which
+/// follows it too.
+pub fn social_post(url: &str) -> Result<String, String> {
+    let share = site_of(url) == "Instagram" && url.contains("/share/");
+    if social_link(url).is_some() && !share {
+        return Ok(url.to_string());
+    }
+    let post = |u: &str| social_link(u).filter(|p| !p.contains("/share/"));
+    let followed = (|| {
+        let client = reqwest::blocking::Client::builder()
+            .user_agent("Backline")
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .ok()?;
+        let mut at = reqwest::Url::parse(url).ok()?;
+        for _ in 0..5 {
+            let r = client.get(at.clone()).send().ok()?;
+            if !r.status().is_redirection() {
+                return None;
+            }
+            let to = r.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+            at = at.join(to).ok()?;
+            if let Some(p) = post(at.as_str()) {
+                return Some(p);
+            }
+        }
+        None
+    })();
+    match followed {
+        Some(p) => Ok(p),
+        None if share => Ok(url.to_string()),
+        None => {
+            crate::api::log(&format!("social: {} doesn't lead to a post", url));
+            Err("That link doesn't lead to a post".to_string())
+        }
+    }
 }
 
 /// Whether a link is a TikTok, Instagram or Facebook one (a clip that shows under SOCIAL, not YouTube).
@@ -568,7 +627,9 @@ fn social_title(v: &serde_json::Value, site: &str, who: &str) -> String {
                 out.push_str("...");
                 break;
             }
-            if !out.is_empty() {
+            // (no space before a comma an emoji was in front of: "PAIN 🤕, COLD" is "PAIN, COLD")
+            let joins = w.starts_with([',', '.', '!', '?', ';', ':']);
+            if !out.is_empty() && !joins {
                 out.push(' ');
             }
             out.push_str(w);
@@ -2010,6 +2071,15 @@ mod tests {
         assert_eq!(social_link("https://www.instagram.com/reel/Chunk8-jurw/?igsh=MWQ1ZGUxMzBkMA==").as_deref(), Some("https://www.instagram.com/reel/Chunk8-jurw"));
         assert_eq!(social_link("instagram.com/p/Bs3mZiNhJl4").as_deref(), Some("https://instagram.com/p/Bs3mZiNhJl4"));
         assert_eq!(social_link("https://www.instagram.com/someone/reel/Abc123/").as_deref(), Some("https://www.instagram.com/someone/reel/Abc123"));
+        // Instagram's share link (2026-12)
+        assert_eq!(social_link("https://www.instagram.com/share/ExDxeBrLj").as_deref(), Some("https://www.instagram.com/share/ExDxeBrLj"));
+        assert_eq!(social_link("https://www.instagram.com/share/reel/BAxyz?igsh=abc").as_deref(), Some("https://www.instagram.com/share/reel/BAxyz"));
+        // a link in a shape not known yet: followed to its post, not a profile's
+        assert_eq!(super::social_unknown("https://www.instagram.com/sh/AbC123?x=1").as_deref(), Some("https://www.instagram.com/sh/AbC123"));
+        assert_eq!(super::social_unknown("https://m.facebook.com/x/y/").as_deref(), Some("https://m.facebook.com/x/y"));
+        for no in ["https://www.instagram.com/someone/", "https://www.instagram.com/reel/Abc123", "https://youtube.com/a/b", "https://notinstagram.com/a/b", "instagram.com"] {
+            assert_eq!(super::social_unknown(no), None, "{}", no);
+        }
         // a profile, YouTube, words: not a post
         for no in ["https://www.instagram.com/someone/", "https://www.tiktok.com/@someone", "https://youtu.be/dQw4w9WgXcQ", "reel guitar", ""] {
             assert_eq!(social_link(no), None, "{}", no);
@@ -2049,6 +2119,9 @@ mod tests {
         assert_eq!(social_title(&v, "TikTok", "patrox"), "Tag 1 Friend reverse this Video are the Best");
         let v = serde_json::json!({"description": "\u{201C}Gingerton\u{201D}\n\n@august loves dressing up", "title": "Video by instagram"});
         assert_eq!(social_title(&v, "Instagram", "Instagram"), "\u{201C}Gingerton\u{201D}");
+        // emoji gone, no space left before a comma
+        let v = serde_json::json!({"description": "RAIN \u{2614}\u{FE0F} PAIN \u{1F915}\u{1F912}, COLD \u{1F328}\u{FE0F}NOTHING IS STOPPING THE WORK..", "title": "Video by x"});
+        assert_eq!(social_title(&v, "Instagram", "x"), "RAIN PAIN, COLD NOTHING IS STOPPING THE WORK..");
         // nothing but tags: who posted it
         let v = serde_json::json!({"description": "#guitar #jazz \u{1F3B8}", "title": "Video by someone"});
         assert_eq!(social_title(&v, "Instagram", "someone"), "Instagram by someone");

@@ -910,6 +910,9 @@ impl App {
                             self.store.yt.insert(0, e.clone());
                             self.store_dirty = true;
                         }
+                        if std::mem::take(&mut self.soc_like) && !self.liked.contains(&e.id) {
+                            self.apply(Action::ToggleLike(e.to_track()));
+                        }
                         // (Instagram doesn't say how long a post is: measured once its sound is in - the copy saved
                         // here, as every clip's is, the post can be taken down)
                         if e.dur <= 0.0 {
@@ -923,6 +926,7 @@ impl App {
                         }
                     }
                     Err(e) => {
+                        self.soc_like = false;
                         api::log(&format!("social: {}", e));
                         self.soc_msg[i] = format!("ERROR: {}", api::plain(&e));
                     }

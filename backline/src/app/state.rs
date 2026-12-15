@@ -405,6 +405,8 @@ app_state! {
     yt_in: String,
     /// SOCIAL (0 Instagram, 1 TikTok, 2 Facebook): reading a link, what each page said, each page's link box
     soc_busy: bool,
+    /// the post being read in gets a heart once it's in (BACKLINE_SOC_ADD)
+    soc_like: bool,
     soc_msg: [String; 3],
     soc_in: [String; 3],
     /// SOCIAL's tab you were on last (0 Instagram, 1 TikTok, 2 Facebook): where the side list's Social and the SOCIAL tab

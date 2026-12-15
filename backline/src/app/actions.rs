@@ -1417,7 +1417,7 @@ impl App {
                     return;
                 }
                 // an Instagram, TikTok or Facebook link: it belongs on its own page under SOCIAL, and goes there
-                if let Some(url) = sources::social_link(&self.yt_in) {
+                if let Some(url) = sources::social_link(&self.yt_in).or_else(|| sources::social_unknown(&self.yt_in)) {
                     let k = sources::social_k(&url);
                     self.soc_in[k as usize] = std::mem::take(&mut self.yt_in);
                     self.apply(Action::Section(Sec::SOCIAL[k as usize]));
@@ -1443,7 +1443,7 @@ impl App {
                 if self.soc_busy || self.soc_in[i].trim().is_empty() {
                     return;
                 }
-                let Some(url) = sources::social_link(&self.soc_in[i]) else {
+                let Some(url) = sources::social_link(&self.soc_in[i]).or_else(|| sources::social_unknown(&self.soc_in[i])) else {
                     self.soc_msg[i] = ["PASTE AN INSTAGRAM REEL OR POST LINK", "PASTE A TIKTOK VIDEO LINK", "PASTE A FACEBOOK VIDEO OR REEL LINK"][i].to_string();
                     return;
                 };
@@ -1461,7 +1461,7 @@ impl App {
                 }
                 self.soc_busy = true;
                 self.soc_msg[i] = if k == 0 { "READING THE POST..." } else { "READING THE VIDEO..." }.to_string();
-                self.bg(move |_| Msg::SocAdded(k, sources::yt_info(&url)));
+                self.bg(move |_| Msg::SocAdded(k, sources::social_post(&url).and_then(|u| sources::yt_info(&u))));
             }
             Action::ScGo => {
                 if self.sc_busy {
