@@ -813,7 +813,7 @@ impl App {
             }
             p.rect_stroke(cover, 3.0, Stroke::new(1.0_f32, Color32::from_black_alpha(200)));
             // (the keys need their room: a narrow window shrinks the screen, then the song on it, then the screen)
-            let key_room = 5.0 * 54.0 + 40.0;
+            let key_room = 6.0 * 54.0 + 50.0;
             let scr_w = (r.width() * 0.28).clamp(200.0, 340.0).min(e.min.x - cover.max.x - 10.0 - key_room);
             let screen_on = scr_w >= 150.0;
             let scr = Rect::from_min_max(Pos2::new(cover.max.x + 10.0, r.min.y), Pos2::new(cover.max.x + 10.0 + scr_w.max(0.0), r.max.y));
@@ -844,9 +844,22 @@ impl App {
             let mid = (if screen_on { scr.max.x } else { cover.max.x } + 20.0 + e.min.x - 20.0) / 2.0;
             let kw = 48.0;
             let playing = self.cur.is_some() && !self.stopped && !self.paused;
-            let keys = [("prev", Action::Prev, "Previous", false), ("play", Action::PlayBtn, "Play", playing), ("pause", Action::PauseBtn, "Pause", self.paused), ("stop", Action::StopBtn, "Stop", false), ("skip", Action::Next, "Next", false)];
+            let mut keys: Vec<(&str, Action, String, bool)> = vec![
+                ("prev", Action::Prev, "Previous".into(), false),
+                ("play", Action::PlayBtn, "Play".into(), playing),
+                ("pause", Action::PauseBtn, "Pause".into(), self.paused),
+                ("stop", Action::StopBtn, "Stop".into(), false),
+                ("skip", Action::Next, "Next".into(), false),
+            ];
+            // (then a little apart, the heart: like the song, lit while it's in My Tracks)
+            if let Some(tr) = self.cur_track() {
+                let liked = self.liked.contains(&tr.id);
+                let tip = self.bound_tip(if liked { "Remove from My Tracks" } else { "Add to My Tracks" }, &[crate::prefs::Cmd::Like]);
+                keys.push(("heart", Action::ToggleLike(tr), tip, liked));
+            }
+            let x0 = mid - (6.0 * (kw + 6.0) + 4.0) / 2.0;
             for (n, (icon, a, tip, lit)) in keys.into_iter().enumerate() {
-                let kr = Rect::from_min_size(Pos2::new(mid - 2.5 * (kw + 6.0) + n as f32 * (kw + 6.0), r.min.y + 4.0), Vec2::new(kw, 28.0));
+                let kr = Rect::from_min_size(Pos2::new(x0 + n as f32 * (kw + 6.0) + if n == 5 { 10.0 } else { 0.0 }, r.min.y + 4.0), Vec2::new(kw, 28.0));
                 let h = ui.interact(kr, id.with(("key", n)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(tip);
                 if studio {
                     // (Studio: a key with a fine outline, filled with the ink while it's on)
@@ -862,7 +875,7 @@ impl App {
                     acts.push(a);
                 }
             }
-            let pw = (5.0 * (kw + 6.0) + 120.0).min(e.min.x - if screen_on { scr.max.x } else { cover.max.x } - 40.0);
+            let pw = (6.0 * (kw + 6.0) + 120.0).min(e.min.x - if screen_on { scr.max.x } else { cover.max.x } - 40.0);
             let prog = Rect::from_center_size(Pos2::new(mid, r.max.y - 12.0), Vec2::new(pw, 16.0));
             self.progress(ui, prog, acts, amber());
             return;

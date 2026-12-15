@@ -1872,7 +1872,58 @@ impl App {
                     centered_row(ui, "stems_busy", |ui| progress(ui, acts));
                 }
                 if let Some(t) = &job_note {
-                    dim_centered(ui, t);
+                    if waiting == 0 {
+                        dim_centered(ui, t);
+                    } else {
+                        // a click on it: the songs waiting their turn, each one with Remove
+                        use crate::font::{ptext_fit, spx, text_w, ui_scale};
+                        let shown = if crate::winamp_ui::chrome_on() { crate::winamp_ui::caps_words(t) } else { t.clone() };
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 7.0 * spx(1.5) + 8.0), Sense::hover());
+                        let tw = text_w(&shown, 1.5).min(r.width() - 40.0);
+                        let hit = Rect::from_center_size(r.center(), Vec2::new(tw + 34.0, r.height()));
+                        let h = ui.interact(hit, ui.id().with("stem_line_btn"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("The songs waiting to split");
+                        let col = if h.hovered() { pal().ink } else { pal().ink2 };
+                        let c = Pos2::new(r.center().x - 8.0, r.center().y);
+                        ptext_fit(ui.painter(), c, Align::Center, &shown, 1.5, r.width() - 40.0, col);
+                        crate::chevron(ui.painter(), Pos2::new(c.x + tw / 2.0 + 12.0, c.y), 3.5, col);
+                        let pop = ui.id().with("stem_line_pop");
+                        // (BACKLINE_MENU=stemline: a test copy shows it open)
+                        let pictured = std::env::var("BACKLINE_MENU").as_deref() == Ok("stemline") && !ui.memory(|m| m.is_popup_open(pop));
+                        if h.clicked() || pictured {
+                            ui.memory_mut(|m| m.toggle_popup(pop));
+                        }
+                        egui::popup_below_widget(ui, pop, &h, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                            let sc = ui_scale();
+                            ui.set_min_width(360.0 * sc);
+                            let line = |ui: &mut egui::Ui, text: &str, col: Color32| {
+                                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(360.0 * sc), 7.0 * spx(1.5) + 8.0), Sense::hover());
+                                ptext_fit(ui.painter(), Pos2::new(r.min.x + 8.0, r.center().y), Align::Min, text, 1.5, r.width() - 16.0, col);
+                            };
+                            let name = |t: &crate::Track, add: bool| {
+                                let who = t.artists_text();
+                                format!("{}{}{}", t.title, if who.is_empty() { String::new() } else { format!(" · {}", who) }, if add { " (guitar and piano)" } else { "" })
+                            };
+                            if let Some(j) = self.stem_job.as_ref().filter(|_| self.stem_busy == 2) {
+                                line(ui, "SPLITTING NOW", pal().ink2);
+                                line(ui, &name(&j.0, j.1), pal().ink);
+                                ui.add_space(4.0);
+                            }
+                            line(ui, &format!("WAITING ({})", waiting), pal().ink2);
+                            for (k, (t, add)) in self.stem_line.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    if retro_btn(ui, "REMOVE", false).tip("Takes it out of the split line").clicked() {
+                                        acts.push(Action::StemUnline(t.id));
+                                    }
+                                    line(ui, &format!("{}. {}", k + 1, name(t, *add)), pal().ink);
+                                });
+                            }
+                            ui.add_space(4.0);
+                            if retro_btn(ui, "CLEAR LINE", false).tip("Takes the waiting songs out of the line").clicked() {
+                                acts.push(Action::StemLineClear);
+                                ui.memory_mut(|m| m.close_popup());
+                            }
+                        });
+                    }
                 }
                 // only the old 4-part model here: the upgrade to six (it replaces that one); a song already in four, with
                 // the 6-part model here, gets guitar and piano taken out of its OTHER (its other stems stay as they are;

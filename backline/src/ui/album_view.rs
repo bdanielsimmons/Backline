@@ -412,7 +412,18 @@ impl App {
         let dev = true;
         let hit = ui.interact(Rect::from_center_size(center, Vec2::splat(a)), ui.id().with("np_cover"), Sense::click());
         let on_disk = self.cur_track().filter(|t| crate::tracks::on_disk(t.id));
+        let like = self.cur_track().map(|t| (self.liked.contains(&t.id), t));
         hit.context_menu(|ui| {
+            // like the song playing, as every song's menu can
+            if let Some((liked, t)) = like.as_ref() {
+                if menu_item(ui, if *liked { "   Remove from My Tracks" } else { "   Add to My Tracks" }) {
+                    acts.push(Action::ToggleLike(t.clone()));
+                    ui.close_menu();
+                }
+                if on_disk.is_none() {
+                    ui.separator();
+                }
+            }
             // the playing song's file, when it is on this computer
             if let Some(t) = on_disk.as_ref() {
                 if menu_item(ui, &format!("   {}", crate::tracks::show_file_label())) {
