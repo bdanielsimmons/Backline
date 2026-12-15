@@ -51,24 +51,12 @@ impl App {
                 _ => crate::api::log(&format!("BACKLINE_TIDAL_SAVE: no Backline playlist {:?} of Tidal songs, or not logged in", name)),
             }
         }
-        // (BACKLINE_SOC_ADD=<link>: that Instagram, TikTok or Facebook post added under SOCIAL and hearted, as pasting
-        // it and pressing the heart do; a YouTube video's link added under YOUTUBE, as pasting it does. For your own
-        // copy, started on your behalf. Once, like BACKLINE_TIDAL_SAVE)
-        if let Ok(link) = std::env::var("BACKLINE_SOC_ADD") {
+        // (BACKLINE_SOC_ADD=<links>: those Instagram, TikTok or Facebook posts added under SOCIAL and hearted, as
+        // pasting each and pressing the heart do; a YouTube video's link added under YOUTUBE, as pasting it does
+        // (`link_tick`). For your own copy, started on your behalf. Once, like BACKLINE_TIDAL_SAVE)
+        if let Ok(links) = std::env::var("BACKLINE_SOC_ADD") {
             std::env::remove_var("BACKLINE_SOC_ADD");
-            match sources::social_link(&link).or_else(|| sources::social_unknown(&link)) {
-                Some(url) => {
-                    let k = sources::social_k(&url);
-                    app.soc_in[k as usize] = link;
-                    app.soc_like = true;
-                    app.apply(Action::AddSoc(k));
-                }
-                None if sources::yt_video_id(&link).is_some() => {
-                    app.yt_in = link;
-                    app.apply(Action::AddYt);
-                }
-                None => crate::api::log(&format!("BACKLINE_SOC_ADD: not a post's or video's link: {:?}", link)),
-            }
+            app.link_line.extend(links.split_whitespace().map(|l| (l.to_string(), true)));
         }
         match std::env::var("BACKLINE_OPEN").as_deref() {
             Ok("practice") => app.practice = true,

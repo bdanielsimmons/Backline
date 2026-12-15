@@ -405,6 +405,9 @@ app_state! {
     yt_in: String,
     /// SOCIAL (0 Instagram, 1 TikTok, 2 Facebook): reading a link, what each page said, each page's link box
     soc_busy: bool,
+    /// links to add, one at a time (YouTube's or SOCIAL's, as pasting each does): ones shared on your phone, and
+    /// BACKLINE_SOC_ADD's (a post of those hearted once it's in)
+    link_line: std::collections::VecDeque<(String, bool)>,
     /// the post being read in gets a heart once it's in (BACKLINE_SOC_ADD)
     soc_like: bool,
     soc_msg: [String; 3],
@@ -1354,6 +1357,7 @@ impl App {
                     sync::Incoming::Files(v) => Msg::SyncFiles(v),
                     sync::Incoming::Library(v) => Msg::SyncLibrary(v),
                     sync::Incoming::PhoneMarks(v) => Msg::PhoneMarks(v),
+                    sync::Incoming::Links(v) => Msg::PhoneLinks(v),
                 });
                 ctx.request_repaint();
             }));

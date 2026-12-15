@@ -1,0 +1,64 @@
+package com.v9studio.backline.practice;
+
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
+import android.content.ComponentName;
+import android.content.Context;
+import java.io.File;
+
+/**
+ * Links shared to Backline while the computer wasn't around: Android runs this once the phone is on Wi-Fi, and again
+ * a while later (each time a little longer) until the computer has them (the Rust side: phone/src/pickup.rs
+ * `send_waiting`). The app opened at home sends them too.
+ */
+public class Retry extends JobService {
+    static final int ID = 4701;
+
+    static {
+        System.loadLibrary("backline_phone");
+    }
+
+    /** The links waiting sent if the computer's around: true while any still wait. */
+    static native boolean send(String home, String files);
+
+    /** A try on Wi-Fi (one at a time: a second share while one waits changes nothing). */
+    static void schedule(Context c) {
+        try {
+            JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null || js.getPendingJob(ID) != null) return;
+            JobInfo job = new JobInfo.Builder(ID, new ComponentName(c, Retry.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+                    .setBackoffCriteria(15 * 60 * 1000L, JobInfo.BACKOFF_POLICY_LINEAR)
+                    .build();
+            js.schedule(job);
+        } catch (Throwable t) {
+            android.util.Log.w("Backline", "retry: " + t);
+        }
+    }
+
+    @Override
+    public boolean onStartJob(final JobParameters params) {
+        final String home = getFilesDir().getPath();
+        File ext = getExternalFilesDir(null);
+        final String files = ext != null ? ext.getPath() : home;
+        new Thread(new Runnable() {
+            public void run() {
+                boolean waiting;
+                try {
+                    waiting = send(home, files);
+                } catch (Throwable e) {
+                    waiting = false;
+                }
+                jobFinished(params, waiting);
+            }
+        }, "retry").start();
+        return true;
+    }
+
+    @Override
+    public boolean onStopJob(JobParameters params) {
+        return true;
+    }
+}

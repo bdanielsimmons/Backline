@@ -108,6 +108,10 @@ name = "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.POST_NOTIFICATIONS"
 
+# (a link shared to Backline while the computer wasn't around: tried again on Wi-Fi, java/.../Retry.java)
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
+
 # (a new version of the app installed over this one: Android asks you once, Allow from this source)
 [[package.metadata.android.uses_permission]]
 name = "android.permission.REQUEST_INSTALL_PACKAGES"

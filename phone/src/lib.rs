@@ -2003,6 +2003,10 @@ impl App {
             self.pick.auto_copy = env("PHONE_PICKUP_COPY").is_some();
             self.pick.auto_pick = env("PHONE_PICK_ALL").is_some();
         }
+        // (Share > Backline, PHONE_SHARE=<what was shared>: sent as Android's Share sends it; what it says in the log)
+        if let Some(t) = env("PHONE_SHARE") {
+            std::thread::spawn(move || crate::pickup::share(&t));
+        }
         if let Some(n) = env("PHONE_LIST").and_then(|n| n.parse().ok()) {
             self.view = 3;
             self.mine_tab = 4;

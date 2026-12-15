@@ -368,3 +368,50 @@ fn working(what: Option<(&str, &str, i32)>) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = what;
 }
+
+// ---------------------------------------------------------------- Share > Backline
+
+/// Where the app keeps its things, for a call from Java when the app itself hasn't started (Android's Share, or its
+/// try again on Wi-Fi, can come with the app closed): as `android_main` sets them.
+#[cfg(target_os = "android")]
+fn share_paths(env: &mut jni::JNIEnv, home: &jni::objects::JString, files: &jni::objects::JString) {
+    for (var, s) in [("BACKLINE_HOME", home), ("BACKLINE_FILES", files)] {
+        if std::env::var_os(var).is_none() {
+            if let Ok(p) = env.get_string(s) {
+                std::env::set_var(var, String::from(p));
+            }
+        }
+    }
+}
+
+/// Share > Backline (java/.../Share.java): the shared text's link sent to the linked computer, or kept to go. What to
+/// say, with "1" in front when a link is still waiting (Android tries again on Wi-Fi), else "0".
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_v9studio_backline_practice_Share_send<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _cls: jni::objects::JClass<'a>,
+    text: jni::objects::JString<'a>,
+    home: jni::objects::JString<'a>,
+    files: jni::objects::JString<'a>,
+) -> jni::sys::jstring {
+    share_paths(&mut env, &home, &files);
+    let text: String = env.get_string(&text).map(String::from).unwrap_or_default();
+    let (say, waiting) = std::panic::catch_unwind(|| crate::pickup::share(&text)).unwrap_or_else(|_| ("Backline couldn't send it".to_string(), false));
+    env.new_string(format!("{}{}", waiting as u8, say)).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Android's try again on Wi-Fi (java/.../Retry.java): the links waiting sent if the computer's around; true while
+/// any still wait.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_v9studio_backline_practice_Retry_send<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _cls: jni::objects::JClass<'a>,
+    home: jni::objects::JString<'a>,
+    files: jni::objects::JString<'a>,
+) -> jni::sys::jboolean {
+    share_paths(&mut env, &home, &files);
+    let waiting = std::panic::catch_unwind(|| !crate::pickup::waiting_links().is_empty() && crate::pickup::send_waiting().1).unwrap_or(false);
+    waiting as jni::sys::jboolean
+}

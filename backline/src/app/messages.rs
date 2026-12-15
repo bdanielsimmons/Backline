@@ -58,6 +58,8 @@ pub(crate) enum Msg {
     SyncLibrary(Vec<(String, serde_json::Value)>),
     /// loops and bookmarks made, renamed or removed on your phone, for songs in the playlists it copied
     PhoneMarks(Vec<sync::PhoneMarks>),
+    /// links shared to Backline on your phone, to add
+    PhoneLinks(Vec<String>),
     /// your own Tidal playlists, for adding to: (id, name)
     TidalLists(Result<Vec<(String, String)>, String>),
     /// a song put in a Tidal playlist: what to say
@@ -595,6 +597,11 @@ impl App {
             Msg::SyncFiles(names) => self.sync_files(names),
             Msg::SyncLibrary(parts) => self.sync_library(parts),
             Msg::PhoneMarks(songs) => self.phone_marks_in(songs),
+            Msg::PhoneLinks(links) => {
+                let n = links.len();
+                self.link_line.extend(links.into_iter().map(|l| (l, false)));
+                self.toast(&if n == 1 { "Adding a link from your phone".to_string() } else { format!("Adding {} links from your phone", n) });
+            }
             Msg::PackIn(Ok(p)) => {
                 if p.parts.is_empty() && p.share.is_none() {
                     self.set_note("NOTHING NEW IN THAT PACK: YOU HAVE IT ALL ALREADY");

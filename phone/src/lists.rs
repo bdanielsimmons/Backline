@@ -10,6 +10,15 @@ impl App {
     /// comes back, and every few minutes while it's open), the computer's loops and bookmarks put on the songs that
     /// came, and copies nothing here uses any more taken off the phone.
     pub(crate) fn pickup_tick(&mut self) {
+        // (a test phone: a file PICKUP_CODE in the app's outside folder, linked with the computer showing that code, once)
+        if !self.pick.comp.linked() && !self.pick.busy() {
+            if let Some(f) = std::env::var_os("BACKLINE_FILES").map(|d| std::path::PathBuf::from(d).join("PICKUP_CODE")) {
+                if let Ok(code) = std::fs::read_to_string(&f) {
+                    let _ = std::fs::remove_file(&f);
+                    self.pick.link(code.trim());
+                }
+            }
+        }
         self.pick.take();
         if std::mem::take(&mut self.pick.tidy) {
             self.drop_unused_copies();
@@ -191,6 +200,14 @@ impl App {
                 _ => format!(" · up to date {} days ago", (ago + 43_200) / 86_400),
             };
             dim_line(ui, &format!("Linked with {}{}", self.pick.comp.name, when), 1.0, pal().ink2);
+            // (links shared to Backline that haven't gone yet)
+            let waiting = crate::pickup::waiting_links().len();
+            if waiting > 0 {
+                let what = if waiting == 1 { "1 shared link".to_string() } else { format!("{} shared links", waiting) };
+                dim_line(ui, &format!("{} waiting to go to {}", what, self.pick.comp.name), 1.0, pal().ink2);
+            } else if cfg!(target_os = "android") {
+                crate::mine::hint(ui, &format!("Share a YouTube video or a post to Backline from its app, and it's added on {}.", self.pick.comp.name));
+            }
             match &pr.there {
                 Some(there) if there.is_empty() => crate::mine::hint(ui, "No playlists in Backline on your computer yet."),
                 Some(there) => {

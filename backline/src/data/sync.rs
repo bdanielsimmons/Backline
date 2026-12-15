@@ -36,7 +36,9 @@
 //! Tidal or YouTube song not here yet is got here first, as the app plays it, and sent the same way (`Wire::Fetch`);
 //! only when it can't be does the phone look for it on YouTube. The phone asks again now and then, so the playlists
 //! on it keep up with the ones here, and first sends the loops and bookmarks made on it for those songs, renamed, or
-//! removed (`Wire::Marks`: put in the app's library, `Incoming::PhoneMarks`). Nothing else goes the other way.
+//! removed (`Wire::Marks`: put in the app's library, `Incoming::PhoneMarks`). It also sends links shared to Backline on
+//! the phone (`Wire::Links`: a YouTube video, an Instagram, TikTok or Facebook post; the app adds them, `Incoming::Links`).
+//! Nothing else goes the other way.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -222,6 +224,8 @@ pub(crate) enum Incoming {
     Files(Vec<String>),
     Library(Vec<(String, Value)>),
     PhoneMarks(Vec<PhoneMarks>),
+    /// links shared to Backline on a phone, to add (a YouTube video, a post)
+    Links(Vec<String>),
 }
 
 pub(crate) type Sink = Box<dyn Fn(Incoming) + Send + Sync>;
@@ -1420,6 +1424,15 @@ impl Engine {
                     }
                     c.send(&Wire::Took)?;
                 }
+                Wire::Links { links } => {
+                    // (a link at most a few hundred letters, and a handful at once: the app reads each one)
+                    let links: Vec<String> = links.into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && l.len() <= 2000).take(50).collect();
+                    if !links.is_empty() {
+                        log(&format!("phone: {} to add", if links.len() == 1 { "a link".to_string() } else { format!("{} links", links.len()) }));
+                        (self.sink)(Incoming::Links(links));
+                    }
+                    c.send(&Wire::Took)?;
+                }
                 _ => return Err("an unexpected message".to_string()),
             }
         }
@@ -1981,6 +1994,8 @@ enum Wire {
     /// got here, then it comes as Get's file does (or No)
     Fetch { id: i64 },
     Wait,
+    /// links shared to Backline on a phone (each one as it was shared), answered with Took once the app has them
+    Links { links: Vec<String> },
     /// a phone's loops and bookmarks for songs in the playlists (`PhoneMarks`), answered with Took once they're in
     /// the playlists it gets next
     Marks { songs: Vec<PhoneMarks> },
@@ -2218,6 +2233,10 @@ mod tests {
             if let Incoming::PhoneMarks(songs) = &inc {
                 std::fs::write(d.join("phone_marks.json"), serde_json::to_string(songs).unwrap()).unwrap();
             }
+            // (links shared on a phone: the same)
+            if let Incoming::Links(links) = &inc {
+                std::fs::write(d.join("phone_links.json"), serde_json::to_string(links).unwrap()).unwrap();
+            }
             if let Incoming::Library(parts) = inc {
                 let p = d.join("library.json");
                 let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_default()).unwrap_or(json!({}));
@@ -2437,6 +2456,27 @@ mod tests {
         let got: Vec<PhoneMarks> = serde_json::from_str(&std::fs::read_to_string(d.join("phone_marks.json")).unwrap()).unwrap();
         assert_eq!(got, [mine]);
         drop(c);
+        a.gen.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn links_shared_on_a_phone_reach_the_app() {
+        let d = temp("phone_links");
+        let a = computer(&d, 53, "PC");
+        let code = lock(&a.saved).code.clone();
+        let key = phone_link(at(&a), 5, &code).unwrap();
+        let mut c = phone_call(at(&a), 5, key).unwrap();
+        // tidied of spaces, empty ones dropped; the call goes on after (the playlists asked for next)
+        let links = vec![" https://youtu.be/yF2POz3OBlM ".to_string(), "".to_string(), "https://www.instagram.com/share/ExDxeBrLj".to_string()];
+        c.send(&Wire::Links { links }).unwrap();
+        assert!(matches!(c.recv().unwrap(), Wire::Took));
+        c.send(&Wire::Lists).unwrap();
+        assert!(matches!(c.recv().unwrap(), Wire::ListsAre { .. }));
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(d.join("phone_links.json")).unwrap()).unwrap();
+        assert_eq!(got, ["https://youtu.be/yF2POz3OBlM", "https://www.instagram.com/share/ExDxeBrLj"]);
+        drop(c);
+        // a phone that isn't linked can't send any
+        assert!(phone_call(at(&a), 6, key).is_err());
         a.gen.fetch_add(1, Ordering::SeqCst);
     }
 

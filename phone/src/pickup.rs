@@ -13,6 +13,10 @@
 //! is renamed or deleted here. The loops and bookmarks saved on a song there come with it (`put_marks`): kept apart
 //! from the phone's own, so the phone's stay, and one of the computer's removed here doesn't come back.
 //!
+//! Links shared to Backline (Android's Share: a YouTube video, an Instagram, TikTok or Facebook post) go to the
+//! computer, which adds them (`share`, `Wire::Links`). Each is kept here first (outbox.json), so one shared while the
+//! computer isn't around goes the next time it is: on the next look, or Android's own try on Wi-Fi (java/.../Retry).
+//!
 //! The computer is found by trying each address on the phone's own network for Backline's port (a phone can't hear
 //! the computers' announcements: an iPhone lets only apps Apple approves hear broadcasts), the last place it was
 //! first. An iPhone asks once to let Backline find devices on the network.
@@ -167,6 +171,7 @@ enum Wire {
     Wait,
     Marks { songs: Vec<PhoneMarks> },
     Took,
+    Links { links: Vec<String> },
 }
 
 /// What the work in the background is doing, for the screen.
@@ -299,12 +304,20 @@ impl Pickup {
     pub(crate) fn refresh(&self, mine: Vec<PhoneMarks>) {
         let comp = self.comp.clone();
         let here: Vec<List> = self.lists.iter().filter(|l| l.from == comp.name).cloned().collect();
-        if !comp.linked() || here.is_empty() {
+        let links = !waiting_links().is_empty();
+        if !comp.linked() || (here.is_empty() && !links) {
             return;
         }
         self.work(true, move |p| {
             say(p, &format!("Checking {} for changes...", comp.name));
             let (mut c, _) = call(&comp, p, true)?;
+            // (links shared to Backline first; an older Backline there doesn't know them and hangs up: called again)
+            if links && send_links(&mut c).is_err() {
+                c = call(&comp, p, true)?.0;
+            }
+            if here.is_empty() {
+                return Ok(());
+            }
             if !mine.is_empty() {
                 // (an older Backline there doesn't know them and hangs up: called again for the playlists)
                 let took = c.send(&Wire::Marks { songs: mine }).is_ok() && matches!(c.recv(), Ok(Wire::Took));
@@ -540,8 +553,11 @@ fn own_ip() -> Option<Ipv4Addr> {
 /// Every address on the phone's network with Backline's port open (and this device itself, for the PC copy), the
 /// last place the computer was first.
 fn open_ports(last: &str) -> Vec<SocketAddr> {
-    // (a test copy, PHONE_PICKUP_ADDR: that address alone, nothing else on the network tried)
-    if let Some(a) = std::env::var("PHONE_PICKUP_ADDR").ok().and_then(|a| a.parse::<SocketAddr>().ok()) {
+    // (a test copy, PHONE_PICKUP_ADDR or a file PICKUP_ADDR in the app's outside folder: that address alone, nothing
+    // else on the network tried)
+    let file = std::env::var_os("BACKLINE_FILES").map(|d| std::path::PathBuf::from(d).join("PICKUP_ADDR"));
+    let test = file.and_then(|f| std::fs::read_to_string(f).ok()).or_else(|| std::env::var("PHONE_PICKUP_ADDR").ok());
+    if let Some(a) = test.and_then(|a| a.trim().parse::<SocketAddr>().ok()) {
         return TcpStream::connect_timeout(&a, Duration::from_millis(600)).map(|_| vec![a]).unwrap_or_default();
     }
     let mut cands: Vec<SocketAddr> = last.parse().into_iter().collect();
@@ -646,10 +662,16 @@ fn link_with(comp: &Computer, code: &str, p: &Arc<Mutex<Progress>>) -> Result<Co
 /// A call to the linked computer, proven (it holds the key): where it was last, else wherever it is now (`quiet`: one
 /// look over the network, no waiting for it).
 fn call(comp: &Computer, p: &Arc<Mutex<Progress>>, quiet: bool) -> Result<(Conn, Computer), String> {
+    call_with(comp, p, quiet, true)
+}
+
+/// The same, where it was last only, unless `scan`.
+fn call_with(comp: &Computer, p: &Arc<Mutex<Progress>>, quiet: bool, scan: bool) -> Result<(Conn, Computer), String> {
     let mut tried = Vec::new();
     for round in 0..2 {
         let addrs: Vec<SocketAddr> = match round {
             0 => comp.addr.parse().into_iter().collect(),
+            _ if !scan => Vec::new(),
             _ if quiet => open_ports(""),
             _ => find("", p),
         };
@@ -707,6 +729,93 @@ fn lists_on(c: &mut Conn) -> Result<Vec<PhoneList>, String> {
         Wire::ListsAre { lists, .. } => Ok(lists),
         Wire::No { why } => Err(why),
         _ => Err("an unexpected answer".to_string()),
+    }
+}
+
+// ---------------------------------------------------------------- links shared to Backline
+
+/// One at a time: the list of links waiting (outbox.json) read, sent and written back (the app's look and a share
+/// can come at once).
+static SENDING: Mutex<()> = Mutex::new(());
+
+/// The link in what was shared (an app often shares words around it: "Watch this! https://...").
+pub(crate) fn first_link(text: &str) -> Option<String> {
+    text.split_whitespace().find_map(|w| {
+        let i = w.find("https://").or_else(|| w.find("http://"))?;
+        let l = w[i..].trim_end_matches(|c: char| ")]>\"',.!?\u{201D}\u{2019}".contains(c));
+        (l.len() > 12).then(|| l.to_string())
+    })
+}
+
+/// The links shared to Backline that haven't gone to the computer yet.
+pub(crate) fn waiting_links() -> Vec<String> {
+    load_json("outbox.json")
+}
+
+/// A link shared, kept to go (the same one shared twice goes once).
+fn keep_link(link: &str) {
+    let _one = lock(&SENDING);
+    let mut v: Vec<String> = load_json("outbox.json");
+    if !v.iter().any(|l| l == link) {
+        v.push(link.to_string());
+        save_json("outbox.json", &v);
+    }
+}
+
+/// The links waiting, on a call made: how many the computer took (off the list then; one shared meanwhile stays).
+fn send_links(c: &mut Conn) -> Result<usize, String> {
+    let _one = lock(&SENDING);
+    let links: Vec<String> = load_json("outbox.json");
+    if links.is_empty() {
+        return Ok(0);
+    }
+    c.send(&Wire::Links { links: links.clone() })?;
+    match c.recv()? {
+        Wire::Took => {
+            let mut now: Vec<String> = load_json("outbox.json");
+            now.retain(|l| !links.contains(l));
+            save_json("outbox.json", &now);
+            api::log(&format!("pickup: {} went to the computer", if links.len() == 1 { "a link".to_string() } else { format!("{} links", links.len()) }));
+            Ok(links.len())
+        }
+        Wire::No { why } => Err(why),
+        _ => Err("an unexpected answer".to_string()),
+    }
+}
+
+/// Something shared to Backline (Android's Share): its link kept, then the links waiting sent to the computer if it's
+/// around. What to say, and whether any are still waiting (Android tries again on Wi-Fi).
+pub(crate) fn share(text: &str) -> (String, bool) {
+    let Some(link) = first_link(text) else {
+        return ("Nothing to send: share a link to a video or a post".to_string(), !waiting_links().is_empty());
+    };
+    keep_link(&link);
+    let r = send_waiting();
+    api::log(&format!("share: {} (waiting: {})", r.0, r.1));
+    r
+}
+
+/// The links waiting sent to the linked computer if it's around: where it was last, else looked for on this network
+/// when that's the network it was on (a phone out and about doesn't knock on a cafe's devices).
+pub(crate) fn send_waiting() -> (String, bool) {
+    let comp: Computer = load_json("computer.json");
+    if !comp.linked() {
+        // (nothing for Android to try again: it goes with the first look once linked)
+        return ("Link Backline with your computer first (My Tracks > Lists). Your link goes once it is.".to_string(), false);
+    }
+    let home = match (comp.addr.parse::<SocketAddr>(), own_ip()) {
+        (Ok(SocketAddr::V4(a)), Some(me)) => a.ip().octets()[..3] == me.octets()[..3],
+        _ => false,
+    };
+    let p = Arc::new(Mutex::new(Progress::default()));
+    match call_with(&comp, &p, true, home).and_then(|(mut c, _)| send_links(&mut c)) {
+        Ok(n) => (if n > 1 { format!("Sent {} links to {}", n, comp.name) } else { format!("Sent to {}", comp.name) }, false),
+        Err(e) => {
+            api::log(&format!("pickup: links not sent: {}", e));
+            let n = waiting_links().len();
+            let what = if n > 1 { format!("{} links", n) } else { "the link".to_string() };
+            (format!("{} isn't around: {} goes when you're back on its Wi-Fi", comp.name, what), n > 0)
+        }
     }
 }
 

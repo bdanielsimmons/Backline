@@ -335,6 +335,7 @@ impl eframe::App for App {
         }
         self.update_bands(ctx.input(|i| i.unstable_dt));
         self.sleep_tick();
+        self.link_tick();
         self.tick_practice();
         let mut title = match self.cur_track() {
             Some(t) if !self.stopped => {
