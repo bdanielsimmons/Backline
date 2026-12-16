@@ -456,7 +456,7 @@ impl App {
             device_state: 0,
             device_err: String::new(),
             device_asked_at: 0.0,
-            mine_tab: st.mine_tab.min(3),
+            mine_tab: if st.mine_tab == 5 { 5 } else { st.mine_tab.min(3) },
             mine_filter: String::new(),
             play_list: Vec::new(),
             folder: st.folder.clone(),
@@ -926,10 +926,16 @@ impl App {
         self.load(s, true);
     }
 
-    /// What's typed (or pasted): a link is that video, anything else a search.
+    /// What's typed (or pasted): a link is that video (or Instagram, TikTok or Facebook post), anything else a
+    /// search.
     pub(crate) fn go(&mut self) {
         let q = self.query.trim().to_string();
         if q.is_empty() {
+            return;
+        }
+        if let Some(link) = yt::post_link(&q) {
+            self.add_link(link);
+            self.query.clear();
             return;
         }
         if let Some(vid) = video_id(&q) {
@@ -942,12 +948,18 @@ impl App {
         self.spawn(move || Msg::Found(q.clone(), yt_search(&q)));
     }
 
+    /// A YouTube video by its id, or a post by its link (`yt::post_link`), added and played.
     pub(crate) fn add_link(&mut self, vid: String) {
-        if let Some(s) = self.songs.iter().find(|s| s.vid == vid).cloned() {
+        if let Some(s) = self.songs.iter().find(|s| s.vid == vid || (!s.link.is_empty() && s.link == vid)).cloned() {
             self.add_and_play(s);
             return;
         }
         self.adding = true;
+        if vid.starts_with("http") {
+            self.set_note(&format!("Looking up the {} post...", yt::post_site(&vid)));
+            self.spawn(move || Msg::Added(crate::ytdlp::post(&vid)));
+            return;
+        }
         self.set_note("Looking up the video...");
         self.spawn(move || Msg::Added(yt_details(&vid)));
     }
@@ -977,7 +989,7 @@ impl App {
                             self.note.clear();
                             self.add_and_play(s);
                         }
-                        Err(e) => self.set_note(&format!("Couldn't open that video: {}", e)),
+                        Err(e) => self.set_note(&format!("Couldn't open that link: {}", e)),
                     }
                 }
                 Msg::Audio(g, r) => {
@@ -1382,16 +1394,16 @@ impl App {
         }
     }
 
-    /// A YouTube link on the clipboard (copied with Share > Copy link): offered on the Songs screen as you come back
-    /// to the app.
+    /// A YouTube link (or an Instagram, TikTok or Facebook post's) on the clipboard (copied with Share > Copy link):
+    /// offered on the Songs screen as you come back to the app.
     fn check_clipboard(&mut self) {
         let Some(text) = yt::clipboard_quiet() else { return };
-        let Some(vid) = video_id(&text) else { return };
+        let Some(vid) = yt::post_link(&text).or_else(|| video_id(&text)) else { return };
         if vid == self.clip_seen {
             return;
         }
         self.clip_seen = vid.clone();
-        if self.cur.as_ref().is_some_and(|c| c.vid == vid) {
+        if self.cur.as_ref().is_some_and(|c| c.vid == vid || c.link == vid) {
             return;
         }
         self.clip_offer = Some(vid);

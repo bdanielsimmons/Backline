@@ -161,7 +161,7 @@ pub(crate) fn scan() -> Result<Vec<Song>, String> {
                 let dur = env.call_method(&cur, "getLong", "(I)J", &[JValue::Int(3)]).ok()?.j().ok()?;
                 let path = get_s(env, 4);
                 let artist = if artist == "<unknown>" { String::new() } else { artist };
-                out.push(Song { vid: format!("file:{}", id), title, channel: artist, secs: dur as f32 / 1000.0, path });
+                out.push(Song { vid: format!("file:{}", id), title, channel: artist, secs: dur as f32 / 1000.0, path, ..Default::default() });
             }
             let _ = env.call_method(&cur, "close", "()V", &[]);
             Some(out)
@@ -184,7 +184,7 @@ pub(crate) fn scan() -> Result<Vec<Song>, String> {
                 } else if p.extension().is_some_and(|x| ["mp3", "m4a", "flac", "wav", "ogg"].contains(&x.to_string_lossy().to_lowercase().as_str())) {
                     let name = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
                     let (who, what) = name.split_once(" - ").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((String::new(), name.clone()));
-                    out.push(Song { vid: format!("file:{}", crate::yt::hash_str(&p.to_string_lossy())), title: what, channel: who, secs: 0.0, path: p.to_string_lossy().to_string() });
+                    out.push(Song { vid: format!("file:{}", crate::yt::hash_str(&p.to_string_lossy())), title: what, channel: who, secs: 0.0, path: p.to_string_lossy().to_string(), ..Default::default() });
                 }
             }
         }

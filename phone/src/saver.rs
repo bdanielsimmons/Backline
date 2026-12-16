@@ -98,7 +98,7 @@ pub(crate) fn kick(line: &Arc<Mutex<Line>>, pct: &Arc<AtomicU32>, tx: &Sender<Ms
             let (_, name) = parts(&s);
             // the download, and meanwhile the notification kept up: the song, how far, how many after it
             let r = std::thread::scope(|sc| {
-                let job = sc.spawn(|| yt_audio(&s.vid, true, &pct).map(|_| ()));
+                let job = sc.spawn(|| yt_audio(&s, true, &pct).map(|_| ()));
                 let mut shown = (u32::MAX, usize::MAX);
                 while !job.is_finished() {
                     let p = pct.load(Ordering::Relaxed);

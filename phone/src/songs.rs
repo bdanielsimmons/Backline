@@ -42,8 +42,8 @@ impl App {
             }
             if retro_btn_w(ui, "PASTE", 70.0, false).clicked() {
                 match clipboard() {
-                    Some(t) if video_id(&t).is_some() => {
-                        self.clip_seen = video_id(&t).unwrap_or_default();
+                    Some(t) if video_id(&t).is_some() || crate::yt::post_link(&t).is_some() => {
+                        self.clip_seen = crate::yt::post_link(&t).or_else(|| video_id(&t)).unwrap_or_default();
                         self.clip_offer = None;
                         self.query = t;
                         self.go();
@@ -57,7 +57,8 @@ impl App {
         if let Some(vid) = self.clip_offer.clone() {
             ui.add_space(2.0);
             centered_row(ui, "clip", |ui| {
-                label(ui, "ADD THE YOUTUBE LINK YOU COPIED?", 0.0);
+                let what = if vid.starts_with("http") { format!("ADD THE {} POST YOU COPIED?", crate::yt::post_site(&vid).to_uppercase()) } else { "ADD THE YOUTUBE LINK YOU COPIED?".to_string() };
+                label(ui, &what, 0.0);
                 if retro_btn_w(ui, "ADD IT", 70.0, true).clicked() {
                     self.clip_offer = None;
                     self.add_link(vid.clone());

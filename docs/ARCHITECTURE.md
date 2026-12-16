@@ -174,7 +174,7 @@ the phone finds a song's beat with it once it's in, `Msg::Beats`, for the count-
 build there too. Its screens: NOW PLAYING as a tab of its own (`deck.rs` `now_playing`: the cover big, the song, its labels (SAVED when the song is on the phone), LCD time, seek, bars, big keys previous / -5 s / play-pause `toggle_play` / +5 s / next) and as a slim strip over the other screens (`mini_player`: cover, song, time, play-pause, next; a tap opens the tab); SHUF / REP with lights as the desktop's deck, `toggle_shuffle`, `cycle_repeat`,
 `song_beside`, `shuffled`, `song_ended` (a song's end plays the next in its list); the metronome's start key and METRO
 key, which opens `metronome.rs` in Practice in place of the tools: the desktop's `update_metro`, pendulum, beat bars,
-meter, sound, drills and lock to the song), then MY TRACKS (`mine.rs`: Liked, Saved, Loops and Files; Loops in `loops.rs`,
+meter, sound, drills and lock to the song), then MY TRACKS (`mine.rs`: Liked, Lists, Social, Saved, Loops and Files; Social = your Instagram, TikTok and Facebook posts: a post's link typed, pasted or copied (`yt::post_link`) is looked up by `ytdlp::post` (vid `soc_<id>`, `Song.link`, its picture kept in thumbs/ as it's added) and its sound fetched by `ytdlp::audio` from the link (the clip whole when there's no sound alone); Loops in `loops.rs`,
 the desktop's Loops page narrow: songs with loops or bookmarks under Recent / month headings, one song's map and rows,
 a tap plays the loop through `play_spot` / `pending_loop`; Files from Android's MediaStore in `device.rs`, folder by
 folder from each track's path (`folder_of`, `folders_ui`, UP; a filter searches every folder), read again each time

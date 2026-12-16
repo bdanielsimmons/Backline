@@ -273,9 +273,54 @@ pub(crate) fn search(q: &str) -> Result<Vec<Song>, String> {
         .collect())
 }
 
-/// A video's audio into `out` (AAC in an m4a, which the player reads): `pct` told how far along it is (0-100).
-pub(crate) fn audio(vid: &str, out: &Path, pct: &dyn Fn(u32)) -> Result<(), String> {
-    let url = format!("https://www.youtube.com/watch?v={}", vid);
+/// An Instagram, TikTok or Facebook post (`yt::post_link`) as a song: its caption's first line (else its title),
+/// who posted it, its length; its picture kept for the lists (its address doesn't last).
+pub(crate) fn post(link: &str) -> Result<Song, String> {
+    let out = run(&["-j", "--no-playlist", "--skip-download", "--no-warnings", link], |_| {})?;
+    let v: serde_json::Value = serde_json::from_str(out.lines().last().unwrap_or("")).map_err(|_| "yt-dlp's answer couldn't be read".to_string())?;
+    let s = |k: &str| v[k].as_str().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let id: String = s("id").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    if id.is_empty() {
+        return Err("that link isn't a post".to_string());
+    }
+    // (yt-dlp's own address for it: trackers off, a share link followed)
+    let page = s("webpage_url").and_then(|u| crate::yt::post_link(&u)).unwrap_or_else(|| link.to_string());
+    let caption = s("description").and_then(|d| d.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string));
+    // (emoji off: the app's letters don't have them; flats and sharps stay)
+    let plain = |t: &str| -> String {
+        let t: String = t.chars().filter(|c| !matches!(*c as u32, 0x2190..=0x266C | 0x2670..=0x2BFF | 0xFE00..=0xFE0F | 0x200D | 0x1F000..)).collect();
+        let t = tidy(&t);
+        let t = [" ,", " .", " !", " ?", " :", " ;"].iter().fold(t, |t, p| t.replace(p, &p[1..]));
+        t.trim_matches(|c: char| c == ',' || c == '-' || c == '|' || c.is_whitespace()).to_string()
+    };
+    let caption = caption.map(|c| plain(&c)).filter(|c| !c.is_empty());
+    let mut title = caption.or_else(|| s("title").map(|t| plain(&t)).filter(|t| !t.is_empty())).unwrap_or_else(|| format!("{} post", crate::yt::post_site(&page)));
+    if title.chars().count() > 90 {
+        let cut: String = title.chars().take(90).collect();
+        title = format!("{}...", cut.rsplit_once(' ').map(|x| x.0).unwrap_or(&cut).trim_end_matches(|c: char| !c.is_alphanumeric()));
+    }
+    let who = s("channel").or_else(|| s("uploader")).or_else(|| s("uploader_id")).unwrap_or_else(|| crate::yt::post_site(&page).to_string());
+    let vid = format!("soc_{}", id);
+    if let Some(t) = s("thumbnail") {
+        let dir = crate::api::config_dir().join("thumbs");
+        let got = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(20)).build().ok().and_then(|c| c.get(&t).send().ok()).and_then(|r| r.error_for_status().ok()).and_then(|r| r.bytes().ok());
+        if let Some(b) = got {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join(format!("{}.jpg", vid)), &b);
+        }
+    }
+    Ok(Song { vid, title, channel: who, secs: v["duration"].as_f64().unwrap_or(0.0) as f32, link: page, ..Default::default() })
+}
+
+/// A video's audio into `out` (AAC in an m4a, which the player reads), from its address (a YouTube video, or a
+/// post: one of those has no sound alone, so the clip whole, its sound read from it): `pct` told how far along it
+/// is (0-100).
+pub(crate) fn audio(url: &str, out: &Path, pct: &dyn Fn(u32)) -> Result<(), String> {
+    let formats = if url.contains("youtube.com") {
+        "140/139/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]"
+    } else {
+        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/best[ext=mp4][acodec!=none]/best[acodec^=mp4a]"
+    };
     let part = out.with_extension("download");
     let _ = std::fs::remove_file(&part);
     if let Some(d) = out.parent() {
@@ -283,7 +328,7 @@ pub(crate) fn audio(vid: &str, out: &Path, pct: &dyn Fn(u32)) -> Result<(), Stri
     }
     tidy_cache();
     let part_s = part.to_string_lossy().to_string();
-    let args = ["-f", "140/139/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]", "--no-playlist", "--no-part", "--no-mtime", "--newline", "--no-warnings", "-o", &part_s, &url];
+    let args = ["-f", formats, "--no-playlist", "--no-part", "--no-mtime", "--newline", "--no-warnings", "-o", &part_s, url];
     let got = run(&args, |l| {
         // [download]  45.3% of    7.96MiB at ...
         if let Some(p) = l.strip_prefix("[download]").and_then(|r| r.split_whitespace().next()).and_then(|t| t.strip_suffix('%')).and_then(|t| t.parse::<f32>().ok()) {

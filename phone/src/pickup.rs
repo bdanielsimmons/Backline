@@ -1024,8 +1024,8 @@ fn copy_lists(mut comp: Computer, lists: Vec<PhoneList>, quiet: bool, p: &Arc<Mu
 /// YouTube for it (none: not found).
 fn phone_song(comp: &Computer, s: &PhoneSong, found: &BTreeMap<String, Option<Song>>) -> Option<Song> {
     match (s.kind.as_str(), have(comp, s)) {
-        (_, Some(here)) => Some(Song { vid: format!("file:{}", hash_str(&here)), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: here }),
-        ("yt", _) if s.src.len() == 11 => Some(Song { vid: s.src.clone(), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: String::new() }),
+        (_, Some(here)) => Some(Song { vid: format!("file:{}", hash_str(&here)), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, path: here, ..Default::default() }),
+        ("yt", _) if s.src.len() == 11 => Some(Song { vid: s.src.clone(), title: s.title.clone(), channel: s.artist.clone(), secs: s.dur, ..Default::default() }),
         _ => found.get(&query(s)).cloned().flatten(),
     }
 }

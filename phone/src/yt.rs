@@ -16,6 +16,9 @@ pub(crate) struct Song {
     pub secs: f32,
     /// a track on the phone: its file (YouTube songs: none)
     pub path: String,
+    /// an Instagram, TikTok or Facebook post: its link (its vid is soc_<its id>; YouTube songs: none)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
 }
 
 /// A saved loop (`pc`: one saved on your computer, kept as it has it: pickup.rs `put_marks`).
@@ -102,6 +105,55 @@ pub(crate) fn video_id(link: &str) -> Option<String> {
         .then(|| l.to_string())
 }
 
+/// An Instagram, TikTok or Facebook post's link in what was typed or copied (words around it are fine), tidied:
+/// share trackers off (nothing after ? or #, but a Facebook watch link's video). None for anything else (a profile
+/// isn't one: a post needs a part after the account).
+pub(crate) fn post_link(text: &str) -> Option<String> {
+    text.split_whitespace().find_map(|w| {
+        let i = w.find("https://").or_else(|| w.find("http://"))?;
+        let w = w[i..].trim_end_matches(|c: char| ")]>\"',.!?".contains(c));
+        let (t, query) = match w.split_once('?') {
+            Some((a, q)) => (a, q.split('#').next().unwrap_or("")),
+            None => (w.split('#').next().unwrap_or(w), ""),
+        };
+        let rest = t.split_once("://").map(|x| x.1).unwrap_or(t);
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let h = host.to_ascii_lowercase();
+        let h = h.trim_start_matches("www.").trim_start_matches("m.");
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let ok = match h {
+            "instagram.com" => segs.len() >= 2,
+            "tiktok.com" => segs.windows(2).any(|w| ["video", "photo", "t"].contains(&w[0])),
+            "vm.tiktok.com" | "vt.tiktok.com" | "fb.watch" => !segs.is_empty(),
+            "facebook.com" | "web.facebook.com" => {
+                if segs.first() == Some(&"watch") {
+                    let v = query.split('&').find_map(|kv| kv.strip_prefix("v="))?;
+                    return Some(format!("https://www.facebook.com/watch/?v={}", v));
+                }
+                segs.len() >= 2
+            }
+            _ => false,
+        };
+        ok.then(|| format!("https://{}/{}", host, segs.join("/")))
+    })
+}
+
+/// A post's site, as people say it.
+pub(crate) fn post_site(link: &str) -> &'static str {
+    if link.contains("tiktok.com") {
+        "TikTok"
+    } else if link.contains("facebook.com") || link.contains("fb.watch") {
+        "Facebook"
+    } else {
+        "Instagram"
+    }
+}
+
+/// Whether a song is an Instagram, TikTok or Facebook post.
+pub(crate) fn is_post(vid: &str) -> bool {
+    vid.starts_with("soc_")
+}
+
 fn client() -> Result<rustypipe::client::RustyPipe, String> {
     let dir = api::config_dir().join("yt_client");
     let _ = std::fs::create_dir_all(&dir);
@@ -153,7 +205,7 @@ pub(crate) fn song_audio(s: &Song, keep: bool, pct: &std::sync::atomic::AtomicU3
     if crate::device::is_file(&s.vid) {
         return crate::device::read(s);
     }
-    yt_audio(&s.vid, keep, pct)
+    yt_audio(s, keep, pct)
 }
 
 /// Whether a song's audio is saved on the phone.
@@ -225,9 +277,12 @@ impl Drop for Turn {
 }
 
 /// A video's audio (AAC in an m4a, which the player reads): the saved copy, else fetched by yt-dlp (the old direct
-/// way when yt-dlp can't). `keep`: saved for next time (SAVING on); else gone once it's read. `pct` follows the
-/// download.
-pub(crate) fn yt_audio(vid: &str, keep: bool, pct: &std::sync::atomic::AtomicU32) -> Result<Vec<u8>, String> {
+/// way when yt-dlp can't; a post's from its link). `keep`: saved for next time (SAVING on); else gone once it's
+/// read. `pct` follows the download.
+pub(crate) fn yt_audio(s: &Song, keep: bool, pct: &std::sync::atomic::AtomicU32) -> Result<Vec<u8>, String> {
+    let vid = s.vid.as_str();
+    let post = is_post(vid) && !s.link.is_empty();
+    let url = if post { s.link.clone() } else { format!("https://www.youtube.com/watch?v={}", vid) };
     let file = audio_file(vid);
     if let Ok(b) = std::fs::read(&file) {
         if !b.is_empty() {
@@ -247,15 +302,17 @@ pub(crate) fn yt_audio(vid: &str, keep: bool, pct: &std::sync::atomic::AtomicU32
         turn.pct.store(p, Ordering::Relaxed);
     };
     // (goes on when the phone shows another app)
-    let _busy = crate::bridge::busy("Getting a song from YouTube");
-    let got = match crate::ytdlp::audio(vid, &file, &tell) {
+    let _busy = crate::bridge::busy(&if post { format!("Getting a clip from {}", post_site(&url)) } else { "Getting a song from YouTube".to_string() });
+    let got = match crate::ytdlp::audio(&url, &file, &tell) {
         Ok(()) => std::fs::read(&file).map_err(|e| e.to_string()),
         Err(e) => {
             crate::api::log(&format!("yt-dlp couldn't get {}: {}", vid, e));
             // (yt-dlp out of date is the usual reason: brought up to date, then once more)
-            let again = crate::ytdlp::update_due() && crate::ytdlp::update().is_ok() && crate::ytdlp::audio(vid, &file, &tell).is_ok();
+            let again = crate::ytdlp::update_due() && crate::ytdlp::update().is_ok() && crate::ytdlp::audio(&url, &file, &tell).is_ok();
             if again {
                 std::fs::read(&file).map_err(|e| e.to_string())
+            } else if post {
+                Err(e)
             } else {
                 direct_audio(vid).map_err(|_| e)
             }
@@ -410,6 +467,8 @@ pub(crate) fn yt_thumb(vid: &str) -> Option<eframe::egui::ColorImage> {
     let file = dir.join(format!("{}.jpg", vid));
     let bytes = match std::fs::read(&file) {
         Ok(b) => b,
+        // (a post's picture is kept as it's added: its address doesn't last)
+        Err(_) if is_post(vid) => return None,
         Err(_) => {
             let url = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", vid);
             let b = reqwest::blocking::Client::builder()
@@ -522,6 +581,18 @@ mod tests {
         assert_eq!(video_id("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=x").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(video_id("https://youtube.com/shorts/dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(video_id("dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
+    }
+
+    #[test]
+    fn a_post_link_is_found_and_tidied() {
+        assert_eq!(post_link("look https://www.instagram.com/share/ExDxeBrLj?igsh=abc").as_deref(), Some("https://www.instagram.com/share/ExDxeBrLj"));
+        assert_eq!(post_link("https://www.instagram.com/reel/Dg7dNxOxP0V/?utm_source=ig").as_deref(), Some("https://www.instagram.com/reel/Dg7dNxOxP0V"));
+        assert_eq!(post_link("https://www.tiktok.com/@kayjaykc/video/7633439943364234527?is_from_webapp=1").as_deref(), Some("https://www.tiktok.com/@kayjaykc/video/7633439943364234527"));
+        assert_eq!(post_link("https://vm.tiktok.com/ZMabc123/").as_deref(), Some("https://vm.tiktok.com/ZMabc123"));
+        assert_eq!(post_link("https://www.facebook.com/watch/?v=123&ref=x").as_deref(), Some("https://www.facebook.com/watch/?v=123"));
+        assert_eq!(post_link("https://www.instagram.com/someone/"), None);
+        assert_eq!(post_link("https://youtu.be/dQw4w9WgXcQ"), None);
+        assert!(is_post("soc_123") && !is_post("dQw4w9WgXcQ"));
         assert_eq!(video_id("wayne shorter juju"), None);
         assert_eq!(video_id("Coltranesss"), None);
         assert_eq!(tidy("Wayne S\u{332}h\u{332}orter  \u{2013} Juju"), "Wayne Shorter \u{2013} Juju");

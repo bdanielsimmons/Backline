@@ -1,5 +1,5 @@
 //! MY TRACKS, as the desktop keeps yours: LIKED (the songs you've hearted, YouTube songs and the phone's own tracks),
-//! LISTS (your playlists from your computer: lists.rs),
+//! LISTS (your playlists from your computer: lists.rs), SOCIAL (the Instagram, TikTok and Facebook posts you've added),
 //! SAVED (your YouTube songs kept on the phone, playing with no connection), LOOPS (every song you've saved loops or
 //! bookmarks on: loops.rs) and FILES (the music files on the phone, folder by folder, from Android's own list). A
 //! filter for long lists; tap a song to practise it.
@@ -7,7 +7,7 @@
 use crate::*;
 
 /// The lists in the order shown, and each one's number (kept in Settings).
-const LISTS: [(&str, u8); 5] = [("Liked", 0), ("Lists", 4), ("Saved", 1), ("Loops", 3), ("Files", 2)];
+const LISTS: [(&str, u8); 6] = [("Liked", 0), ("Lists", 4), ("Social", 5), ("Saved", 1), ("Loops", 3), ("Files", 2)];
 
 impl App {
     pub(crate) fn mine_ui(&mut self, ui: &mut egui::Ui) {
@@ -37,6 +37,7 @@ impl App {
         let list: Vec<Song> = match self.mine_tab {
             0 => self.liked.clone(),
             1 => self.songs.iter().filter(|s| saved(&s.vid)).cloned().collect(),
+            5 => self.songs.iter().filter(|s| crate::yt::is_post(&s.vid)).cloned().collect(),
             _ => {
                 if !self.phone_music(ui) {
                     return;
@@ -63,6 +64,7 @@ impl App {
         let what = match self.mine_tab {
             0 => "liked",
             1 => "saved on this phone",
+            5 => "from Instagram, TikTok and Facebook",
             _ => "on this phone",
         };
         dim_line(ui, &format!("{} {} {}", shown.len(), if shown.len() == 1 { "song" } else { "songs" }, what), 1.0, pal().ink2);
@@ -71,6 +73,7 @@ impl App {
                 ui,
                 match self.mine_tab {
                     0 if f.is_empty() => "Tap the heart on a song to keep it here.",
+                    5 if f.is_empty() => "Copy a post's link in Instagram, TikTok or Facebook (Share > Copy link), then paste it on Songs.",
                     1 if f.is_empty() && !self.keep => "Press SAVE on a song to keep it on this phone (Saving is off in Settings).",
                     1 if f.is_empty() => "Songs you add are saved here as they come in, or press SAVE on one.",
                     // (an iPhone shows an app only its own folder)
