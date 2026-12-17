@@ -349,6 +349,8 @@ pub struct Tune {
 pub struct StudySave {
     /// the window's first fret (0: not moved yet, 7)
     pub lo: u8,
+    /// how many frets the window is: 6, or 4 (0, the default: a comping range, one finger a fret)
+    pub wide: u8,
     /// the path's strings: "" any, "mix", or a string set's name ("2 3 4 5")
     pub rule: String,
     /// PLAY THROUGH's tempo (0: the tune's)

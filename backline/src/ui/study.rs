@@ -77,8 +77,8 @@ fn study_of(ctx: &egui::Context, book: &Arc<crate::chord_book::Book>, chart_text
     None
 }
 
-/// How wide the window is (frets).
-const WIDE: u8 = 6;
+/// How wide the window can be (frets): 4, a comping range (one finger a fret, the default), or 6.
+const WIDES: [u8; 2] = [4, 6];
 /// The highest fret the window starts on.
 const LAST: u8 = 12;
 const AMBER: Color32 = Color32::from_rgb(200, 140, 30);
@@ -272,7 +272,8 @@ impl App {
         let scale_pick: Vec<String> = sv.chords.iter().map(|x| x.scale.clone()).collect();
         let bpm = if sv.bpm > 0 { sv.bpm } else { tune_bpm };
         let lo = (if sv.lo == 0 { 7 } else { sv.lo }).clamp(1, LAST);
-        let hi = lo + WIDE - 1;
+        let wide = if sv.wide == 6 { 6 } else { 4 };
+        let hi = lo + wide - 1;
         let sets: Vec<String> = book.sets.iter().filter(|s| s.strings.len() == 4).map(|s| s.name.clone()).collect();
         let (rule, rule_k) = match sv.rule.as_str() {
             "" => (Rule::Any, 0),
@@ -368,6 +369,16 @@ impl App {
             lcd_box(ui, &format!("{lo}-{hi}"), 64.0, pal().ink);
             if retro_btn_w(ui, ">", 28.0, false).tip("Move up a fret").clicked() {
                 sv.lo = (lo + 1).min(LAST);
+            }
+            for w in WIDES {
+                let tip = if w == 4 {
+                    "A comping range: 4 frets, one finger a fret. Comp the whole tune without leaving it, then move it"
+                } else {
+                    "6 frets: more grips to pick from"
+                };
+                if retro_btn_w(ui, &format!("{w} FRETS"), 64.0, wide == w).tip(tip).clicked() {
+                    sv.wide = w;
+                }
             }
             ui.add_space(6.0);
             if let Some(f) = whole_neck(ui, lo, hi, grip_at(self.study_sel)) {
@@ -664,7 +675,7 @@ fn whole_neck(ui: &mut egui::Ui, lo: u8, hi: u8, grip: Option<&Grip>) -> Option<
     p.rect_stroke(bx, 0.0, Stroke::new(2.0_f32, pal().red));
     if resp.clicked() || resp.dragged() {
         let at = resp.interact_pointer_pos()?;
-        let f = ((at.x - r.min.x) / cw).floor() as i32 - (WIDE as i32 / 2) + 1;
+        let f = ((at.x - r.min.x) / cw).floor() as i32 - ((hi - lo + 1) as i32 / 2) + 1;
         return Some(f.clamp(1, LAST as i32) as u8);
     }
     None

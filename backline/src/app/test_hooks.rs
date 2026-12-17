@@ -511,6 +511,10 @@ Second line: comp lighter here.", m.1.note);
                 if let (Some(f), Some(t)) = (std::env::var("BACKLINE_STUDY").ok().and_then(|f| f.parse().ok()), app.tune_open) {
                     app.tune_tab = 1;
                     app.store.tunes[t].study.lo = f;
+                    // (BACKLINE_STUDY_WIDE=6: the 6-fret window)
+                    if let Some(w) = std::env::var("BACKLINE_STUDY_WIDE").ok().and_then(|w| w.parse().ok()) {
+                        app.store.tunes[t].study.wide = w;
+                    }
                     if let (Ok(r), Some(t)) = (std::env::var("BACKLINE_STUDY_RULE"), app.tune_open) {
                         app.store.tunes[t].study.rule = r;
                     }
