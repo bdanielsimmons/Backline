@@ -1127,40 +1127,7 @@ impl App {
             }
         });
         ui.add_space(6.0);
-
-        // ---- the speed
-        centered_row(ui, "speed_row", |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            label(ui, "SPEED", 0.0);
-            // - / + for 1% at a time (click the number to type any, 25 to 250), and the usual speeds in a drop-down
-            // from the chevron at the strip's end
-            crate::strip(ui, |ui| {
-                self.num_step(
-                    ui,
-                    acts,
-                    F_SPEED,
-                    64.0,
-                    Knob::Speed,
-                    format!("{}%", self.speed),
-                    "Speed · Or type one, 25 to 250%",
-                );
-                let sp = retro_btn_w(ui, "", 30.0, false).tip("Speed presets");
-                crate::chevron(ui.painter(), sp.rect.center(), 3.5, crate::key_text(false));
-                let menu = ui.id().with("speed_menu");
-                if sp.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(menu));
-                }
-                egui::popup::popup_below_widget(ui, menu, &sp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                    ui.set_min_width(110.0);
-                    for pct in [25u32, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95, 100, 110, 125, 150] {
-                        let mark = if self.speed == pct { "> " } else { "   " };
-                        if menu_item(ui, &format!("{}{}%", mark, pct)) {
-                            acts.push(Action::Speed(pct));
-                        }
-                    }
-                });
-            });
-        });
+        self.speed_row(ui, acts);
         ui.add_space(14.0);
 
         // ---- saved loops for this track: which one is looping now (or that it isn't saved yet)
@@ -1195,6 +1162,43 @@ impl App {
         self.saved_loops(ui, acts, tid);
 
         ui.add_space(6.0);
+    }
+
+    /// The speed: - / + a percent at a time (click the number to type any, 25 to 250), the usual speeds on the
+    /// chevron. On every tab of the panel, so it's never a trip back to LOOP.
+    pub(crate) fn speed_row(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
+        centered_row(ui, "speed_row", |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            label(ui, "SPEED", 0.0);
+            // - / + for 1% at a time (click the number to type any, 25 to 250), and the usual speeds in a drop-down
+            // from the chevron at the strip's end
+            crate::strip(ui, |ui| {
+                self.num_step(
+                    ui,
+                    acts,
+                    F_SPEED,
+                    64.0,
+                    Knob::Speed,
+                    format!("{}%", self.speed),
+                    "Speed · Or type one, 25 to 250%",
+                );
+                let sp = retro_btn_w(ui, "", 30.0, false).tip("Speed presets");
+                crate::chevron(ui.painter(), sp.rect.center(), 3.5, crate::key_text(false));
+                let menu = ui.id().with("speed_menu");
+                if sp.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(menu));
+                }
+                egui::popup::popup_below_widget(ui, menu, &sp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    ui.set_min_width(110.0);
+                    for pct in [25u32, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95, 100, 110, 125, 150] {
+                        let mark = if self.speed == pct { "> " } else { "   " };
+                        if menu_item(ui, &format!("{}{}%", mark, pct)) {
+                            acts.push(Action::Speed(pct));
+                        }
+                    }
+                });
+            });
+        });
     }
 
     /// The practice panel's saved loops of this song, by group: click one to loop it; right-click to rename it, add a
@@ -1506,6 +1510,18 @@ impl App {
     /// The practice panel's other tabs: TRAINER (0), PITCH (1), STEMS (2), BOOKMARKS (3).
     pub(crate) fn more_tools(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         let tid = self.cur_track().map(|t| t.id);
+        // what the tab is for, in a line; then the speed, the same on every tab
+        let about = match self.mtab {
+            0 => Some("Speeds the loop up as you get it, or takes it through all 12 keys"),
+            1 => Some("Change the song's key, or tune an out-of-tune record to your instrument"),
+            2 => Some("Split the song into parts: mute one to play it yourself, or solo it to hear it"),
+            _ => None,
+        };
+        if let Some(a) = about {
+            dim_centered(ui, a);
+        }
+        self.speed_row(ui, acts);
+        ui.add_space(8.0);
         if self.mtab == 3 {
             self.bookmarks_tab(ui, acts);
             return;
@@ -1574,6 +1590,7 @@ impl App {
                         acts.push(Action::TrainerKeys(true));
                     }
                 });
+                let keys = self.trainer_keys;
                 centered_row(ui, "trainer_3", |ui| {
                     label(ui, "EVERY", 60.0);
                     self.num_step(
@@ -1583,20 +1600,30 @@ impl App {
                         44.0,
                         Knob::Loops,
                         self.trainer_n.to_string(),
-                        "Passes per step",
+                        "Passes before the next step",
                     );
                     label(ui, "LOOPS", 56.0);
-                    self.num_step(
-                        ui,
-                        acts,
-                        F_TR_STEP,
-                        52.0,
-                        Knob::Step,
-                        format!("+{}%", self.trainer_step),
-                        "Speed increase per step",
-                    );
+                    // (through the keys the speed stays put: nothing to step)
+                    if !keys {
+                        self.num_step(
+                            ui,
+                            acts,
+                            F_TR_STEP,
+                            52.0,
+                            Knob::Step,
+                            format!("+{}%", self.trainer_step),
+                            "Speed increase per step",
+                        );
+                    }
                 });
-                dim_centered(ui, "STARTS AT THE SPEED SET ABOVE AND STOPS AT 100%");
+                dim_centered(
+                    ui,
+                    if keys {
+                        "UP A 4TH EACH TIME, AT THE SPEED ABOVE, TILL ALL 12 KEYS ARE DONE"
+                    } else {
+                        "STARTS AT THE SPEED ABOVE AND STOPS AT 100%"
+                    },
+                );
                 ui.add_space(8.0);
                 centered_row(ui, "trainer_4", |ui| {
                     if retro_btn_w(ui, if self.lib_hidden { "SHOW LIBRARY" } else { "HIDE LIBRARY" }, 130.0, self.lib_hidden)
@@ -1608,54 +1635,64 @@ impl App {
                 });
             }
             1 => {
+                // the pitch in two parts: the key (whole half steps) and the fine tuning (cents, -50 to +50)
+                let key = (self.semis as f32 / 100.0).round() as i32;
+                let fine = self.semis - key * 100;
+                let rec_a = tid.and_then(crate::meta::get).and_then(|i| i.a4).unwrap_or(440.0);
                 centered_row(ui, "pitch_0", |ui| {
-                                        label(ui, "PITCH", 56.0);
-                                        if retro_btn_w(ui, "-", 28.0, false)
-                                            .tip("Down a semitone")
-                                            .clicked()
-                                        {
-                                            acts.push(Action::Transpose(-100));
-                                        }
-                                        if retro_btn_w(ui, "-10c", 44.0, false)
-                                            .tip("Down 10 cents")
-                                            .clicked()
-                                        {
-                                            acts.push(Action::Transpose(-10));
-                                        }
-                                        // the pitch, to read or to type: semitones (+0.25, -2) or cents (30c, -15c); Enter sets it
-                                        if self.ed.id != crate::tools::F_PITCH {
-                                            self.pitch_text = format!("{:+.2}", self.semis as f32 / 100.0);
-                                        }
-                                        let (pr, _) = ui.allocate_exact_size(Vec2::new(78.0, bh()), Sense::hover());
-                                        let o = field(ui, &mut self.ed, crate::tools::F_PITCH, &mut self.pitch_text, pr, "+0.00", false);
-                                        if o.enter {
-                                            let s = self.pitch_text.trim().to_lowercase().replace(' ', "");
-                                            // semitones, cents ("30c"), or the A to hear the record at ("445hz")
-                                            let rec_a = tid.and_then(crate::meta::get).and_then(|i| i.a4).unwrap_or(440.0);
-                                            let cents = if s.ends_with("hz") {
-                                                crate::meta::parse_hz(&s).map(|hz| crate::meta::cents_between(rec_a, hz))
-                                            } else {
-                                                match s.strip_suffix('c') {
-                                                    Some(c) => c.parse::<f32>().ok(),
-                                                    None => s.parse::<f32>().ok().map(|x| x * 100.0),
-                                                }
-                                            };
-                                            if let Some(c) = cents {
-                                                let want = (c.round() as i32).clamp(-1200, 1200);
-                                                acts.push(Action::Transpose(want - self.semis));
-                                            }
-                                            self.ed.id = 0;
-                                        }
-                                        if retro_btn_w(ui, "+10c", 44.0, false)
-                                            .tip("Up 10 cents")
-                                            .clicked()
-                                        {
-                                            acts.push(Action::Transpose(10));
-                                        }
-                                        if retro_btn_w(ui, "+", 28.0, false).tip("Up a semitone").clicked() {
-                                            acts.push(Action::Transpose(100));
-                                        }
-                                    });
+                    label(ui, "KEY", 56.0);
+                    if retro_btn_w(ui, "-", 28.0, false).tip("Down a half step · Same speed").clicked() {
+                        acts.push(Action::Transpose(-100));
+                    }
+                    // half steps, to read or to type (+2, -3); Enter sets it
+                    if self.ed.id != crate::tools::F_PITCH {
+                        self.pitch_text = if key == 0 { "0".to_string() } else { format!("{:+}", key) };
+                    }
+                    let (pr, _) = ui.allocate_exact_size(Vec2::new(54.0, bh()), Sense::hover());
+                    let o = field(ui, &mut self.ed, crate::tools::F_PITCH, &mut self.pitch_text, pr, "0", false);
+                    if o.enter {
+                        let s = self.pitch_text.trim().replace(' ', "");
+                        if let Ok(x) = s.parse::<f32>() {
+                            let want = ((x * 100.0).round() as i32 + fine).clamp(-1200, 1200);
+                            acts.push(Action::Transpose(want - self.semis));
+                        }
+                        self.ed.id = 0;
+                    }
+                    if retro_btn_w(ui, "+", 28.0, false).tip("Up a half step · Same speed").clicked() {
+                        acts.push(Action::Transpose(100));
+                    }
+                    label(ui, "HALF STEPS", 0.0);
+                });
+                centered_row(ui, "pitch_f", |ui| {
+                    label(ui, "FINE", 56.0);
+                    if retro_btn_w(ui, "-10", 40.0, false).tip("Down 10 cents").clicked() {
+                        acts.push(Action::Transpose(-10));
+                    }
+                    // cents, to read or to type (15, -20), or the A to hear the record at (445hz)
+                    if self.ed.id != crate::tools::F_PITCH_FINE {
+                        self.pitch_fine_text = if fine == 0 { "0".to_string() } else { format!("{:+}", fine) };
+                    }
+                    let (pr, _) = ui.allocate_exact_size(Vec2::new(54.0, bh()), Sense::hover());
+                    let o = field(ui, &mut self.ed, crate::tools::F_PITCH_FINE, &mut self.pitch_fine_text, pr, "0", false);
+                    if o.enter {
+                        let s = self.pitch_fine_text.trim().to_lowercase().replace(' ', "");
+                        let want = if s.ends_with("hz") {
+                            crate::meta::parse_hz(&s).map(|hz| crate::meta::cents_between(rec_a, hz).round() as i32)
+                        } else {
+                            s.trim_end_matches('c').parse::<f32>().ok().map(|c| key * 100 + c.round() as i32)
+                        };
+                        if let Some(w) = want {
+                            acts.push(Action::Transpose(w.clamp(-1200, 1200) - self.semis));
+                        }
+                        self.ed.id = 0;
+                    }
+                    if retro_btn_w(ui, "+10", 40.0, false).tip("Up 10 cents").clicked() {
+                        acts.push(Action::Transpose(10));
+                    }
+                    label(ui, "CENTS", 0.0);
+                });
+                ui.add_space(6.0);
+                dim_centered(ui, "RECORD OUT OF TUNE WITH YOU? PRESS FIND, THEN MATCH");
                 // the tuning: the A the record is at (found, or typed), the A you play at, and the shift between
                 let cur_id = self.cur_track().map(|t| t.id);
                 let rec_a = cur_id.and_then(crate::meta::get).and_then(|i| i.a4);
@@ -1739,23 +1776,26 @@ impl App {
                         hz(a),
                         hz(a * 2f32.powf(self.semis as f32 / 1200.0))
                     ),
-                    None => format!("Now {:+}c. Type 445hz in Pitch to hear the record at A = 445 Hz", self.semis),
+                    None => format!("Now {:+}c. Type 445hz in Fine to hear the record at A = 445 Hz", self.semis),
                 };
                 dim_centered(ui, &line);
                 ui.add_space(4.0);
                 // back to the record's pitch, the ear mode and saving it
                 centered_row(ui, "pitch_1", |ui| {
-                                        if self.semis != 0 && retro_btn_w(ui, "0", 28.0, false).tip("Reset pitch").clicked() {
-                                            acts.push(Action::Transpose(-self.semis));
-                                        }
-                                        ui.add_space(8.0);
-                                        if retro_btn_w(ui, CHAN_NAMES[self.chan as usize % 6], 100.0, self.chan != 0)
-                                            .tip("Ear mode · Click to cycle (No center removes vocals)")
-                                            .clicked()
-                                        {
-                                            acts.push(Action::Chan);
-                                        }
-                                    });
+                    if self.semis != 0 {
+                        if retro_btn(ui, "AS RECORDED", false).tip("Back to the record's own pitch").clicked() {
+                            acts.push(Action::Transpose(-self.semis));
+                        }
+                        ui.add_space(8.0);
+                    }
+                    label(ui, "HEAR", 48.0);
+                    if retro_btn_w(ui, CHAN_NAMES[self.chan as usize % 6], 100.0, self.chan != 0)
+                        .tip("Which side of the mix you hear · Click for the next (No center takes out what's in the middle, often the vocal)")
+                        .clicked()
+                    {
+                        acts.push(Action::Chan);
+                    }
+                });
             }
             _ => {
                 let mut stem_note: Option<String> = None;

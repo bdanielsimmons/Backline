@@ -624,6 +624,8 @@ app_state! {
     semis: i32,
     /// the pitch as typed in its box
     pitch_text: String,
+    /// PITCH: the fine tuning as typed (cents, or an A like 445hz)
+    pitch_fine_text: String,
     /// the A you play at (Hz: 440, 442, 432...), and what's typed for it and for the record's A
     my_a: f32 = 440.0,
     my_a_text: String,

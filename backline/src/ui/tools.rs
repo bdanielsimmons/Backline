@@ -53,6 +53,7 @@ pub fn is_number_field(id: u32) -> bool {
             | F_PR_BPM
             | F_COUNT_IN
             | F_PITCH
+            | F_PITCH_FINE
             | F_LONG_EVERY
             | F_LONG_MINS
     )
@@ -144,6 +145,8 @@ pub const F_LAB_NAME: u32 = 109;
 pub const F_LAB_CUSTOM: u32 = 110;
 /// the count-off before each pass of the loop (beats, or bars typed)
 pub const F_COUNT_IN: u32 = 111;
+/// PITCH: the fine tuning, in cents (the key is F_PITCH, in half steps)
+pub const F_PITCH_FINE: u32 = 112;
 
 impl App {
     /// A box you can type into. Shows `shown`; returns the typed text when you press Enter or click away.
