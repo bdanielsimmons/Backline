@@ -2,6 +2,8 @@
 //! heard in), the triads' voicings (by pitch, or on three neighbouring strings), the exercises played with a pair,
 //! and one line through a run of changes, a pair for each chord.
 //!
+//! In a position the voicings come from the notes it has (`in_pool`), so every exercise stays inside its frets.
+//!
 //! A triad pair is two triads with six different notes between them: played one after the other they make a
 //! six-note scale whose sound is the two triads, not runs of steps. Pitches are MIDI numbers; pitch classes and
 //! roots are 0-11, a chord's notes counted from its own root.
@@ -182,6 +184,14 @@ pub(crate) fn on_strings(t: Triad, low: usize, tuning: &[i32; 6], top: u8, secon
     out
 }
 
+/// A triad's close voicings with every note among `pool` (the notes a position has), lowest first.
+pub(crate) fn in_pool(t: Triad, pool: &[i32], second: bool) -> Vec<Voicing> {
+    let (Some(lo), Some(hi)) = (pool.iter().min(), pool.iter().max()) else {
+        return Vec::new();
+    };
+    by_pitch(t, *lo, *hi, second).into_iter().filter(|v| v.notes.iter().all(|m| pool.contains(m))).collect()
+}
+
 /// The pair's voicings taken in turn, the first triad then the second, each one starting above the last, from the
 /// lowest up: at most `max` of them.
 pub(crate) fn alternate(va: &[Voicing], vb: &[Voicing], max: usize) -> Vec<Voicing> {
@@ -203,18 +213,23 @@ pub(crate) fn alternate(va: &[Voicing], vb: &[Voicing], max: usize) -> Vec<Voici
 }
 
 /// The exercises: (id, name, what it does, whether it works on a string set).
-pub(crate) const EXERCISES: [(u8, &str, &str, bool); 6] = [
+pub(crate) const EXERCISES: [(u8, &str, &str, bool); 7] = [
     (0, "ALTERNATE", "One triad, then the other, up the inversions and back.", true),
     (1, "ZIGZAG", "The first triad up, the second down, all the way.", true),
     (2, "DOWN FIRST", "As ALTERNATE, from the top: down first, then back up.", true),
     (3, "NOTE BY NOTE", "One note of each triad in turn: seconds and thirds.", true),
+    (6, "MIXED ORDER", "Each triad's notes in a new order every time.", true),
     (4, "SPREAD", "Each triad open: root, 5th, the 3rd an octave up.", false),
-    (5, "AS A SCALE", "All six notes as a scale, two octaves up and back.", false),
+    (5, "AS A SCALE", "All six notes as a scale, up and back.", false),
 ];
 
+/// The six orders of a triad's three notes, low to high (0) and back, for MIXED ORDER.
+const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
 /// An exercise with a pair, as pitches and (on a string set) where each is played. `va`/`vb`: the two triads'
-/// voicings, lowest first; `pcs`: the six notes, for AS A SCALE; `lo`: where the scale starts.
-pub(crate) fn exercise(ex: u8, va: &[Voicing], vb: &[Voicing], pcs: &[i32], lo: i32) -> Vec<(i32, Option<Spot>)> {
+/// voicings, lowest first; `pcs`: the six notes, for AS A SCALE; `lo`: where the scale starts; `pool`: in a
+/// position, the notes it has (the scale is all of the six there, and a spread triad has to fit in it).
+pub(crate) fn exercise(ex: u8, va: &[Voicing], vb: &[Voicing], pcs: &[i32], lo: i32, pool: Option<&[i32]>) -> Vec<(i32, Option<Spot>)> {
     let run = alternate(va, vb, 8);
     let up = |v: &Voicing| -> Vec<(i32, Option<Spot>)> { (0..3).map(|k| (v.notes[k], v.spots.map(|s| s[k]))).collect() };
     let down = |v: &Voicing| -> Vec<(i32, Option<Spot>)> { up(v).into_iter().rev().collect() };
@@ -255,7 +270,8 @@ pub(crate) fn exercise(ex: u8, va: &[Voicing], vb: &[Voicing], pcs: &[i32], lo: 
         4 => {
             // close voicing a b c: a, c, then b an octave up
             let spread = |v: &Voicing| [v.notes[0], v.notes[2], v.notes[1] + 12];
-            let run: Vec<&Voicing> = run.iter().take(6).collect();
+            let fits = |v: &&Voicing| pool.is_none_or(|p| spread(v).iter().all(|m| p.contains(m)));
+            let run: Vec<&Voicing> = run.iter().filter(fits).take(6).collect();
             for v in &run {
                 out.extend(spread(v).iter().map(|m| (*m, None)));
             }
@@ -264,9 +280,33 @@ pub(crate) fn exercise(ex: u8, va: &[Voicing], vb: &[Voicing], pcs: &[i32], lo: 
             }
         }
         5 => {
-            let up: Vec<i32> = (lo..lo + 25).filter(|m| pcs.contains(&m.rem_euclid(12))).take(13).collect();
+            let up: Vec<i32> = match pool {
+                // in a position: every one of the six it has
+                Some(p) => {
+                    let mut v: Vec<i32> = p.iter().copied().filter(|m| pcs.contains(&m.rem_euclid(12))).collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                }
+                None => (lo..lo + 25).filter(|m| pcs.contains(&m.rem_euclid(12))).take(13).collect(),
+            };
             out.extend(up.iter().map(|m| (*m, None)));
             out.extend(up.iter().rev().skip(1).map(|m| (*m, None)));
+        }
+        6 => {
+            // up the run, each voicing in the next order; back down, each in its own order turned round (so the
+            // line ends on the note it began with)
+            let notes = |v: &Voicing, o: [usize; 3]| -> Vec<(i32, Option<Spot>)> {
+                o.iter().map(|k| (v.notes[*k], v.spots.map(|s| s[*k]))).collect()
+            };
+            for (i, v) in run.iter().enumerate() {
+                out.extend(notes(v, ORDERS[i % 6]));
+            }
+            for (i, v) in run.iter().enumerate().rev().skip(1) {
+                let mut o = ORDERS[i % 6];
+                o.reverse();
+                out.extend(notes(v, o));
+            }
         }
         _ => {
             for v in &run {
@@ -399,10 +439,41 @@ mod tests {
         assert!(run.windows(2).all(|w| w[0].notes[0] < w[1].notes[0]));
         // every exercise gives a line, there and back
         for (ex, ..) in EXERCISES {
-            let line = exercise(ex, &a, &b, &[0, 2, 4, 6, 7, 9], 52);
+            let line = exercise(ex, &a, &b, &[0, 2, 4, 6, 7, 9], 52, None);
             assert!(line.len() >= 12, "{ex}");
             assert_eq!(line.first().map(|n| n.0), line.last().map(|n| n.0), "{ex}");
         }
+        // MIXED ORDER: the pair's notes, each voicing's three in an order of their own
+        let mixed = exercise(6, &a, &b, &[0, 2, 4, 6, 7, 9], 52, None);
+        let plain = exercise(0, &a, &b, &[0, 2, 4, 6, 7, 9], 52, None);
+        assert_eq!(mixed.len(), plain.len());
+        assert_ne!(mixed, plain);
+    }
+
+    #[test]
+    fn in_a_position_everything_stays_in_its_frets() {
+        // the notes of frets 2 to 6 on every string
+        let mut pool: Vec<i32> = (0..6).flat_map(|s| (2..=6).map(move |f| STD[s] + f)).collect();
+        pool.sort();
+        pool.dedup();
+        // C + D (over Cmaj7)
+        let a = in_pool(Triad::new(0, 0), &pool, false);
+        let b = in_pool(Triad::new(2, 0), &pool, true);
+        assert!(a.len() >= 4 && b.len() >= 4, "{} {}", a.len(), b.len());
+        for (ex, ..) in EXERCISES {
+            let line = exercise(ex, &a, &b, &[0, 2, 4, 6, 7, 9], 52, Some(&pool));
+            assert!(line.len() >= 12, "{ex}");
+            assert!(line.iter().all(|n| pool.contains(&n.0)), "{ex}");
+            assert_eq!(line.first().map(|n| n.0), line.last().map(|n| n.0), "{ex}");
+        }
+        // a line through ii-V-I keeps to the position too
+        let mk = |rel: &[i32], root: i32| {
+            let (a, b) = best_pair(rel);
+            (in_pool(a.moved(root), &pool, false), in_pool(b.moved(root), &pool, true), 8)
+        };
+        let line = through(&[mk(&[0, 3, 7, 10], 2), mk(&[0, 4, 7, 10], 7), mk(&[0, 4, 7, 11], 0)]);
+        assert_eq!(line.len(), 24);
+        assert!(line.iter().all(|n| pool.contains(&n.0)));
     }
 
     #[test]

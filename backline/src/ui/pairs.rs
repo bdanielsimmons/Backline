@@ -1,10 +1,11 @@
 //! TRIAD PAIRS (under LINES > OVER CHORDS): two triads with six different notes between them, played in turn.
 //! Over a chord - the pairs that fit it, best first, or any two you pick - or through changes (the open tune, or a
-//! set progression in any key), a pair for each chord, with the band. On the whole neck or on one string set, the
-//! exercises written out in notation and tab. The working out is in tp_core.rs.
+//! set progression in any key), a pair for each chord, with the band. In a position (the five SCALE FINGERINGS has,
+//! numbered the same way, or every one in turn up the neck), on one string set, or anywhere, the exercises written
+//! out in notation and tab. The working out is in tp_core.rs.
 
 use super::*;
-use crate::improv::{chord_rel, look_piano, neck_view, NeckDot, Spot};
+use crate::improv::{caged, chord_rel, look_piano, neck_view, root_place, NeckDot, Spot};
 use crate::lines;
 use crate::si_core::SI_SCALES;
 use crate::theory;
@@ -47,9 +48,19 @@ const PROGS: [Prog; 6] = [
     ("COLTRANE CYCLE", &[&[(0, "maj7"), (3, "7")], &[(8, "maj7"), (11, "7")], &[(4, "maj7"), (7, "7")], &[(0, "maj7")]]),
 ];
 
-/// The string sets: name, the lowest of the three (0 = low E); 0 is anywhere.
-const STRINGS: [(&str, usize); 5] =
-    [("ANYWHERE", 0), ("1ST 2ND 3RD", 3), ("2ND 3RD 4TH", 2), ("3RD 4TH 5TH", 1), ("4TH 5TH 6TH", 0)];
+/// Where on the neck the lines go.
+const WHERE: [&str; 3] = ["IN A POSITION", "ON THREE STRINGS", "ANYWHERE"];
+
+/// The string sets: name, the lowest of the three (0 = low E).
+const STRINGS: [(&str, usize); 4] = [("1ST 2ND 3RD", 3), ("2ND 3RD 4TH", 2), ("3RD 4TH 5TH", 1), ("4TH 5TH 6TH", 0)];
+
+/// A position's notes, low to high, and where each is played in it.
+fn pool_of(pos: &[Spot]) -> (Vec<i32>, HashMap<i32, Spot>) {
+    let look: HashMap<i32, Spot> = pos.iter().map(|s| (theory::STANDARD[s.0] + s.1 as i32, *s)).collect();
+    let mut pool: Vec<i32> = look.keys().copied().collect();
+    pool.sort();
+    (pool, look)
+}
 
 /// A triad's name, spelt in its own key: D, EM, F#+, BDIM.
 fn triad_name(t: Triad) -> String {
@@ -62,13 +73,79 @@ fn scale_short(i: usize) -> &'static str {
 }
 
 impl App {
-    /// The voicings of a triad where the page plays them: anywhere (by pitch), or on the string set picked.
-    fn tp_voicings(&self, t: Triad, second: bool) -> Vec<Voicing> {
-        let s = (self.tp_strings as usize).min(STRINGS.len() - 1);
-        if s == 0 {
-            tp_core::by_pitch(t, LO, HI, second)
+    /// The voicings of a triad where the page plays them: in the position (`pool`, its notes), on the string set
+    /// picked, or anywhere (by pitch).
+    fn tp_voicings(&self, t: Triad, second: bool, pool: &[i32]) -> Vec<Voicing> {
+        match self.tp_where {
+            0 => tp_core::in_pool(t, pool, second),
+            1 => tp_core::on_strings(t, STRINGS[(self.tp_strings as usize).min(STRINGS.len() - 1)].1, &theory::STANDARD, TOP, second),
+            _ => tp_core::by_pitch(t, LO, HI, second),
+        }
+    }
+
+    /// IN A POSITION: the five positions around `root` (five frets each, where SCALE FINGERINGS has its positions,
+    /// numbered the way you number those) and the one to play in - with every one in turn, up the neck, after them
+    /// when `all`. Returns each position's spots (every fret of its five, a note on one string only) in their
+    /// numbered order, and the pick (their count: every one in turn).
+    fn tp_positions(&mut self, ui: &mut egui::Ui, root: i32, all: bool) -> (Vec<Vec<Spot>>, usize) {
+        let chromatic: Vec<i32> = (0..12).collect();
+        let by_neck = caged(root, &chromatic);
+        let np = by_neck.len();
+        let about: Vec<String> = by_neck.iter().map(|p| root_place(p, root)).collect();
+        // position 1: the one SCALE FINGERINGS has as 1, else the root on the 5th string under the 2nd finger
+        let def = ["ROOT ON 5TH STRING, 2ND", "ROOT ON 5TH"]
+            .iter()
+            .find_map(|u| about.iter().position(|a| a.starts_with(u)))
+            .unwrap_or(0);
+        let first = about.iter().position(|a| !self.pf_num.is_empty() && *a == self.pf_num).unwrap_or(def);
+        let numbered: Vec<Vec<Spot>> = (0..np).map(|k| by_neck[(first + k) % np].clone()).collect();
+        let mut shown: Vec<String> = numbered
+            .iter()
+            .enumerate()
+            .map(|(k, p)| {
+                let lo = p.iter().map(|s| s.1).min().unwrap_or(0);
+                format!("{}  \u{00B7}  FRETS {}-{}", k + 1, lo, lo + 4)
+            })
+            .collect();
+        if all {
+            shown.push("EVERY ONE IN TURN".to_string());
+        }
+        let n = shown.len();
+        let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+        let mut pick = (self.tp_pos as usize).min(n - 1);
+        ui.horizontal(|ui| {
+            crate::views::form_label(ui, "POSITION");
+            if retro_btn_w(ui, "<", 34.0, false).tip("Previous position").clicked() {
+                pick = (pick + n - 1) % n;
+            }
+            let widest = shown.iter().map(|s| crate::font::text_w(s, 2.0)).fold(0.0, f32::max) + 56.0;
+            if let Some(i) = crate::dropdown_fixed(ui, "tp_pos", &shown, pick, widest.min(ui.available_width() - 60.0).max(200.0)) {
+                pick = i;
+            }
+            if retro_btn_w(ui, ">", 34.0, false).tip("Next position").clicked() {
+                pick = (pick + 1) % n;
+            }
+        });
+        self.tp_pos = pick as u8;
+        // where the chord's root is in it (as SCALE FINGERINGS names its positions)
+        let note = if pick < np {
+            format!("{}, AS IN SCALE FINGERINGS", about[(first + pick) % np])
         } else {
-            tp_core::on_strings(t, STRINGS[s].1, &theory::STANDARD, TOP, second)
+            "ALL FIVE, FROM THE LOWEST UP THE NECK".to_string()
+        };
+        crate::views::dim_line(ui, &note, 1.0, pal().ink2);
+        (numbered, pick)
+    }
+
+    /// Whether a spot on the neck is lit: in the position (`window`; none: every one), on the string set, anywhere.
+    fn tp_lit_at(&self, window: Option<Vec<Spot>>) -> Box<dyn Fn(Spot) -> bool> {
+        match (self.tp_where, window) {
+            (0, Some(w)) => Box::new(move |sp: Spot| w.contains(&sp)),
+            (1, _) => {
+                let low = STRINGS[(self.tp_strings as usize).min(STRINGS.len() - 1)].1;
+                Box::new(move |sp: Spot| (low..low + 3).contains(&sp.0))
+            }
+            _ => Box::new(|_| true),
         }
     }
 
@@ -80,15 +157,20 @@ impl App {
         {
             self.tp_mode = i as u8;
         }
-        if let Some(i) = crate::choice_line(
-            ui,
-            "tp_strings",
-            "STRINGS",
-            &STRINGS.map(|s| s.0),
-            (self.tp_strings as usize).min(STRINGS.len() - 1),
-            200.0,
-        ) {
-            self.tp_strings = i as u8;
+        if let Some(i) = crate::choice_line(ui, "tp_where", "WHERE", &WHERE, (self.tp_where as usize).min(2), 220.0) {
+            self.tp_where = i as u8;
+        }
+        if self.tp_where == 1 {
+            if let Some(i) = crate::choice_line(
+                ui,
+                "tp_strings",
+                "STRINGS",
+                &STRINGS.map(|s| s.0),
+                (self.tp_strings as usize).min(STRINGS.len() - 1),
+                200.0,
+            ) {
+                self.tp_strings = i as u8;
+            }
         }
         if self.tp_mode == 1 {
             self.tp_changes(ui, acts);
@@ -192,8 +274,11 @@ impl App {
             crate::views::dim_line(ui, line, 1.0, pal().ink2);
         }
 
+        // the position (or every one in turn)
+        let (positions, pick) = if self.tp_where == 0 { self.tp_positions(ui, root, true) } else { (Vec::new(), 0) };
+
         // the exercise
-        let set = self.tp_strings > 0;
+        let set = self.tp_where == 1;
         let offered: Vec<&(u8, &str, &str, bool)> = tp_core::EXERCISES.iter().filter(|e| e.3 || !set).collect();
         if !offered.iter().any(|e| e.0 == self.tp_ex) {
             self.tp_ex = offered[0].0;
@@ -205,17 +290,44 @@ impl App {
         }
         let ex = offered.iter().find(|e| e.0 == self.tp_ex).map_or("", |e| e.2);
         crate::views::dim_line(ui, &crate::font::as_label(ex), 1.0, pal().ink2);
-        let (va, vb) = (self.tp_voicings(a, false), self.tp_voicings(b, true));
         let pcs: Vec<i32> = a.pcs().iter().chain(b.pcs().iter()).copied().collect();
-        let line = tp_core::exercise(self.tp_ex, &va, &vb, &pcs, LO);
+        // the line, and (in a position) which position each note is in
+        let mut line: Vec<(i32, Option<Spot>)> = Vec::new();
+        let mut owner: Vec<usize> = Vec::new();
+        if self.tp_where == 0 {
+            let np = positions.len();
+            let mut ks: Vec<usize> = if pick >= np { (0..np).collect() } else { vec![pick] };
+            // every one in turn: from the lowest up the neck
+            ks.sort_by_key(|k| positions[*k].iter().map(|s| s.1).min().unwrap_or(0));
+            for k in ks {
+                let (pool, look) = pool_of(&positions[k]);
+                let (va, vb) = (tp_core::in_pool(a, &pool, false), tp_core::in_pool(b, &pool, true));
+                let seg = tp_core::exercise(self.tp_ex, &va, &vb, &pcs, LO, Some(&pool));
+                owner.extend(std::iter::repeat_n(k, seg.len()));
+                line.extend(seg.into_iter().map(|(m, _)| (m, look.get(&m).copied())));
+            }
+        } else {
+            let (va, vb) = (self.tp_voicings(a, false, &[]), self.tp_voicings(b, true, &[]));
+            line = tp_core::exercise(self.tp_ex, &va, &vb, &pcs, LO, None);
+        }
         if line.is_empty() {
-            crate::views::dim_line(ui, "THESE TWO DON'T FIT ON THESE STRINGS. TRY ANOTHER SET.", 1.0, pal().ink2);
+            let why = if set { "THESE TWO DON'T FIT ON THESE STRINGS. TRY ANOTHER SET." } else { "THIS DOESN'T FIT IN THIS POSITION. TRY ANOTHER." };
+            crate::views::dim_line(ui, why, 1.0, pal().ink2);
             return;
         }
         let notes: Vec<i32> = line.iter().map(|n| n.0).collect();
-        let tab: Vec<Option<Spot>> = if set { line.iter().map(|n| n.1).collect() } else { lines::finger_line(&notes, &theory::STANDARD) };
-        let lit = self.seq_now("line").and_then(|i| tab.get(i).copied().flatten());
-        self.tp_neck(ui, a, b, root, &chord_abs, lit);
+        let tab: Vec<Option<Spot>> =
+            if self.tp_where < 2 { line.iter().map(|n| n.1).collect() } else { lines::finger_line(&notes, &theory::STANDARD) };
+        let playing = self.seq_now("line");
+        let lit = playing.and_then(|i| tab.get(i).copied().flatten());
+        // the position lit: the one picked, or the one sounding (every one in turn; all of them till it plays)
+        let window: Option<Vec<Spot>> = if pick < positions.len() {
+            Some(positions[pick].clone())
+        } else {
+            playing.and_then(|i| owner.get(i)).map(|k| positions[*k].clone())
+        };
+        let on = self.tp_lit_at(window);
+        self.tp_neck(ui, a, b, root, &chord_abs, lit, &*on);
         let keys: Vec<i32> = match self.seq_now("line").and_then(|i| notes.get(i)) {
             Some(m) => vec![*m],
             None => pcs.iter().map(|p| 60 + (p - root).rem_euclid(12) + root.rem_euclid(12)).collect(),
@@ -226,17 +338,26 @@ impl App {
         ui.add_space(6.0);
         let voiced: Vec<i32> = chord.iter().take(4).map(|x| 48 + root + x).collect();
         self.ln_backing = Some((self.ln_over, voiced));
-        let key = format!("tp:{}:{}:{}:{}:{}:{}", root, suffix, triad_name(a), triad_name(b), self.tp_ex, self.tp_strings);
+        let key = format!(
+            "tp:{}:{}:{}:{}:{}:{}:{}:{}",
+            root,
+            suffix,
+            triad_name(a),
+            triad_name(b),
+            self.tp_ex,
+            self.tp_where,
+            self.tp_strings,
+            pick
+        );
         self.line_player(ui, acts, &notes, &key);
         let lit_i = self.seq_now("line");
         crate::lines_ui::line_score(ui, acts, &notes, self.ln_sub as usize, lines::key_sharps(root), lit_i, Some(tab));
     }
 
     /// The neck: the two triads in their colours, each note named over the chord; the chord's other notes ringed;
-    /// off the string set picked, dimmed.
-    fn tp_neck(&self, ui: &mut egui::Ui, a: Triad, b: Triad, root: i32, chord_abs: &[i32], lit: Option<Spot>) {
-        let s_i = (self.tp_strings as usize).min(STRINGS.len() - 1);
-        let on_set = |s: usize| s_i == 0 || (STRINGS[s_i].1..STRINGS[s_i].1 + 3).contains(&s);
+    /// outside the position or the string set (`on`), dimmed.
+    #[allow(clippy::too_many_arguments)]
+    fn tp_neck(&self, ui: &mut egui::Ui, a: Triad, b: Triad, root: i32, chord_abs: &[i32], lit: Option<Spot>, on: &dyn Fn(Spot) -> bool) {
         let mut dots: Vec<NeckDot> = Vec::new();
         for s in 0..6 {
             for f in 0..=TOP {
@@ -252,7 +373,7 @@ impl App {
                     }
                     continue;
                 };
-                let strength = if on_set(s) { 1.0 } else { 0.22 };
+                let strength = if on((s, f)) { 1.0 } else { 0.22 };
                 dots.push(NeckDot { spot: (s, f), text, col, strength, ring: false, root: pc == root.rem_euclid(12) });
             }
         }
@@ -260,9 +381,11 @@ impl App {
         crate::views::dim_line(ui, &format!("BLUE: {}     ORANGE: {}", triad_name(a), triad_name(b)), 1.0, pal().ink2);
     }
 
-    /// The changes to run through: the title, each chord in turn with its beats, and the chart the band plays (its
-    /// text and its bars in play order). The open tune's, or a set progression in the key picked.
-    fn tp_progression(&mut self, ui: &mut egui::Ui) -> (String, Vec<(String, f32)>, String, Vec<usize>) {
+    /// The changes to run through: the title, each chord in turn with its beats, the chart the band plays (its
+    /// text and its bars in play order), and the key (none for the open tune). The open tune's, or a set
+    /// progression in the key picked.
+    #[allow(clippy::type_complexity)]
+    fn tp_progression(&mut self, ui: &mut egui::Ui) -> (String, Vec<(String, f32)>, String, Vec<usize>, Option<i32>) {
         let tune: Option<(String, String)> = self.chart_text().map(|text| {
             let name = self.chart_tune().map(|i| self.store.tunes[i].name.clone()).unwrap_or_else(|| "THIS SONG".to_string());
             (name, text)
@@ -302,7 +425,7 @@ impl App {
                         chords.push((c.clone(), beats / n));
                     }
                 }
-                return (name, chords, text, order);
+                return (name, chords, text, order, None);
             }
         }
         let p = PROGS[(prog - 1).min(PROGS.len() - 1)];
@@ -320,17 +443,24 @@ impl App {
             p.1.iter().map(|bar| format!("| {} ", bar.iter().map(|(r, s)| name(*r, s)).collect::<Vec<_>>().join(" "))).collect::<String>()
         );
         let order: Vec<usize> = (0..p.1.len()).collect();
-        (p.0.to_string(), chords, text, order)
+        (p.0.to_string(), chords, text, order, Some(key))
     }
 
     /// Through the changes: a pair for each chord (the best that fits it), one line going on from chord to chord,
     /// played with the band.
     fn tp_changes(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        let (title, chords, text, order) = self.tp_progression(ui);
+        let (title, chords, text, order, key) = self.tp_progression(ui);
         if chords.is_empty() {
             crate::views::dim_line(ui, "THESE CHANGES HAVE NO CHORDS.", 1.0, pal().ink2);
             return;
         }
+        // the position the whole line stays in, counted from the key (the open tune's: its last chord's root)
+        let home = key.or_else(|| chords.iter().rev().find_map(|(c, _)| theory::chord_notes(c)).map(|n| n.root)).unwrap_or(0);
+        let (positions, pick) = if self.tp_where == 0 { self.tp_positions(ui, home, false) } else { (Vec::new(), 0) };
+        let (pool, look) = match positions.get(pick) {
+            Some(p) => pool_of(p),
+            None => (Vec::new(), HashMap::new()),
+        };
         // each chord: its root and notes, and its pair (worked out once a chord name)
         let mut memo: HashMap<String, Option<(i32, Vec<i32>, Triad, Triad)>> = HashMap::new();
         let mut info: Vec<Option<(i32, Vec<i32>, Triad, Triad)>> = Vec::new();
@@ -353,15 +483,18 @@ impl App {
             .map(|((_, beats), c)| {
                 let len = (beats * sub).round().max(1.0) as usize;
                 match c {
-                    Some((_, _, a, b)) => (self.tp_voicings(*a, false), self.tp_voicings(*b, true), len),
+                    Some((_, _, a, b)) => (self.tp_voicings(*a, false, &pool), self.tp_voicings(*b, true, &pool), len),
                     None => (Vec::new(), Vec::new(), len),
                 }
             })
             .collect();
         let line = tp_core::through(&parts);
-        let set = self.tp_strings > 0;
         let notes: Vec<i32> = line.iter().map(|n| n.0).collect();
-        let tab: Vec<Option<Spot>> = if set { line.iter().map(|n| n.1).collect() } else { lines::finger_line(&notes, &theory::STANDARD) };
+        let tab: Vec<Option<Spot>> = match self.tp_where {
+            0 => notes.iter().map(|m| look.get(m).copied()).collect(),
+            1 => line.iter().map(|n| n.1).collect(),
+            _ => lines::finger_line(&notes, &theory::STANDARD),
+        };
 
         // the pairs, each chord once
         section_header(ui, &format!("PAIRS THROUGH {}", title.to_uppercase()));
@@ -392,11 +525,12 @@ impl App {
             at += p.2;
         }
         let lit = self.seq_now("line").and_then(|i| tab.get(i).copied().flatten());
+        let on = self.tp_lit_at(positions.get(pick).cloned());
         match &info[now] {
             Some((root, rel, a, b)) => {
                 let chord_abs: Vec<i32> = rel.iter().map(|x| (root + x).rem_euclid(12)).collect();
                 crate::views::dim_line(ui, &format!("NOW: {}  ({} + {})", chords[now].0, triad_name(*a), triad_name(*b)), 1.0, pal().ink);
-                self.tp_neck(ui, *a, *b, *root, &chord_abs, lit);
+                self.tp_neck(ui, *a, *b, *root, &chord_abs, lit, &*on);
             }
             None => crate::views::dim_line(ui, &format!("NOW: {}", chords[now].0), 1.0, pal().ink),
         }
@@ -413,7 +547,7 @@ impl App {
         }
         self.ln_backing = Some((self.ln_over, voiced[0].0.clone()));
         self.ln_prog = Some((text, order, voiced));
-        let key = format!("tpc:{}:{}:{}", title, self.tp_key, self.tp_strings);
+        let key = format!("tpc:{}:{}:{}:{}:{}", title, self.tp_key, self.tp_where, self.tp_strings, pick);
         self.line_player(ui, acts, &notes, &key);
         let lit_i = self.seq_now("line");
         let sharps = info.iter().flatten().next().is_some_and(|c| lines::key_sharps(c.0));

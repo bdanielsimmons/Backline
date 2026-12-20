@@ -954,13 +954,16 @@ app_state! {
     si_kind: u8,
     si_kroot: u8 = 7,
     /// TRIAD PAIRS: over a chord or through changes; a suggested pair or any two triads; the suggestion picked;
-    /// the two triads picked (root, kind); the strings (0 anywhere, then the sets from the top down); the exercise;
-    /// the changes (0 the open tune when there is one, then the set ones) and their key
+    /// the two triads picked (root, kind); where (0 in a position, 1 on a string set, 2 anywhere); the position
+    /// (numbered as SCALE FINGERINGS numbers them; their count = every one in turn); the string set (from the top
+    /// down); the exercise; the changes (0 the open tune when there is one, then the set ones) and their key
     tp_mode: u8,
     tp_any: bool,
     tp_pick: u8,
     tp_a: (i32, u8) = (2, 0),
     tp_b: (i32, u8) = (4, 1),
+    tp_where: u8,
+    tp_pos: u8,
     tp_strings: u8,
     tp_ex: u8,
     tp_prog: u8,

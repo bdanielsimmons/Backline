@@ -443,11 +443,15 @@ Second line: comp lighter here.", m.1.note);
                 app.sec = Sec::Lines;
                 app.ln_tab = 3;
             }
-            // BACKLINE_TP_MODE=1: through the changes
+            // BACKLINE_TP_MODE=1: through the changes; BACKLINE_TP_WHERE / _POS / _EX: where, the position, the exercise
             Ok("triadpairs") => {
                 app.sec = Sec::Lines;
                 app.ln_tab = 6;
-                app.tp_mode = std::env::var("BACKLINE_TP_MODE").ok().and_then(|s| s.parse::<u8>().ok()).unwrap_or(0).min(1);
+                let n = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<u8>().ok());
+                app.tp_mode = n("BACKLINE_TP_MODE").unwrap_or(0).min(1);
+                app.tp_where = n("BACKLINE_TP_WHERE").unwrap_or(0).min(2);
+                app.tp_pos = n("BACKLINE_TP_POS").unwrap_or(0);
+                app.tp_ex = n("BACKLINE_TP_EX").unwrap_or(0);
             }
             Ok("fingerings") => {
                 app.sec = Sec::Lines;
