@@ -84,8 +84,15 @@ pub(crate) fn line_score_marked(
     }
     let mark = |i: usize| marks.get(i).copied().flatten();
     let mut clicked = None;
+    // written for the instrument picked: its clef and key, the line moved by octaves into its range; the tab only
+    // for the guitar
+    let inst = crate::instrument::cur();
+    let shift = crate::instrument::fit(inst, notes);
+    let sharps = crate::instrument::written_sharps(inst, notes, sharps);
+    let base = inst.clef.bottom();
+    let has_tab = inst.fretted;
     // the book's fingering when there is one, else one worked out
-    let fing = tab.unwrap_or_else(|| lines::finger_line(notes, &theory::STANDARD));
+    let fing = if has_tab { tab.unwrap_or_else(|| lines::finger_line(notes, &theory::STANDARD)) } else { Vec::new() };
     let g = 7.0_f32; // the gap between staff lines
     let slot = 26.0_f32;
     let left = 44.0_f32;
@@ -104,14 +111,14 @@ pub(crate) fn line_score_marked(
         per -= per % beam;
     }
     let (above, staff_h, below, tg) = (36.0, 4.0 * g, 34.0, 9.0_f32);
-    let row_h = above + staff_h + below + 5.0 * tg + 30.0;
+    let row_h = above + staff_h + below + if has_tab { 5.0 * tg + 30.0 } else { 16.0 };
     let paper = pal().panel_lt;
     for (row, chunk) in notes.chunks(per).enumerate() {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
         let p = ui.painter();
         p.rect_filled(rect.shrink2(Vec2::new(0.0, 2.0)), 3.0, paper);
         let top = rect.min.y + above;
-        let bottom = top + staff_h; // the bottom line: E above middle C, as written
+        let bottom = top + staff_h; // the bottom line (E above middle C in the treble clef, as written)
         let x0 = rect.min.x + left;
         let x1 = x0 + chunk.len() as f32 * slot + 8.0;
         let line = Stroke::new(1.0_f32, pal().ink2);
@@ -120,24 +127,32 @@ pub(crate) fn line_score_marked(
             p.line_segment([Pos2::new(rect.min.x + 6.0, y), Pos2::new(x1, y)], line);
         }
         p.line_segment([Pos2::new(x1, top), Pos2::new(x1, bottom)], line);
-        pixmap(p, Pos2::new(rect.min.x + 12.0, top - 1.7 * g), 7.4 * g / CLEF.len() as f32, &CLEF, pal().ink);
+        clef_at(p, rect.min.x + 12.0, top, g, inst.clef);
+        // (a horn's part says so, over its first row)
+        if row == 0 && inst.transposes() {
+            let what = format!("{} {}", inst.key, inst.name);
+            ptext(p, Pos2::new(rect.min.x + 8.0, rect.min.y + 11.0), Align::Min, &what, 1.0, pal().ink2);
+        }
         // the tab: high E on top
         let tab_top = bottom + below;
         let tab_y = |s: usize| tab_top + (5 - s) as f32 * tg;
-        for s in 0..6 {
-            p.line_segment([Pos2::new(rect.min.x + 6.0, tab_y(s)), Pos2::new(x1, tab_y(s))], line);
+        if has_tab {
+            for s in 0..6 {
+                p.line_segment([Pos2::new(rect.min.x + 6.0, tab_y(s)), Pos2::new(x1, tab_y(s))], line);
+            }
+            for (k, ch) in ["T", "A", "B"].iter().enumerate() {
+                ptext(p, Pos2::new(rect.min.x + 18.0, tab_top + 9.0 + k as f32 * 13.0), Align::Center, ch, 1.5, pal().ink2);
+            }
         }
-        for (k, ch) in ["T", "A", "B"].iter().enumerate() {
-            ptext(p, Pos2::new(rect.min.x + 18.0, tab_top + 9.0 + k as f32 * 13.0), Align::Center, ch, 1.5, pal().ink2);
-        }
+        // where the note names go: under the tab, or under the staff
+        let names_y = if has_tab { tab_y(0) + 16.0 } else { bottom + below + 2.0 };
         // where each note sits
         let heads: Vec<(f32, f32, i32)> = chunk
             .iter()
             .enumerate()
             .map(|(k, m)| {
-                let (letter, _, oct) = lines::spell(m + 12, sharps);
-                let step = oct * 7 + letter;
-                (x0 + (k as f32 + 0.5) * slot, bottom - (step - 30) as f32 * g / 2.0, step)
+                let (step, _) = written_step(m + shift, sharps);
+                (x0 + (k as f32 + 0.5) * slot, bottom - (step - base) as f32 * g / 2.0, step)
             })
             .collect();
         for (k, m) in chunk.iter().enumerate() {
@@ -160,20 +175,20 @@ pub(crate) fn line_score_marked(
                 );
             }
             // ledger lines below and above the staff
-            let mut s = 28;
+            let mut s = base - 2;
             while s >= step {
-                let ly = bottom - (s - 30) as f32 * g / 2.0;
+                let ly = bottom - (s - base) as f32 * g / 2.0;
                 p.line_segment([Pos2::new(x - 8.0, ly), Pos2::new(x + 8.0, ly)], line);
                 s -= 2;
             }
-            let mut s = 40;
+            let mut s = base + 10;
             while s <= step {
-                let ly = bottom - (s - 30) as f32 * g / 2.0;
+                let ly = bottom - (s - base) as f32 * g / 2.0;
                 p.line_segment([Pos2::new(x - 8.0, ly), Pos2::new(x + 8.0, ly)], line);
                 s += 2;
             }
             p.circle_filled(Pos2::new(x, y), g * 0.55, col);
-            let (_, acc, _) = lines::spell(m + 12, sharps);
+            let (_, acc) = written_step(m + shift, sharps);
             if acc != 0 {
                 accidental(p, Pos2::new(x - g * 1.8, y), acc, g, col);
             }
@@ -184,18 +199,9 @@ pub(crate) fn line_score_marked(
                 p.rect_filled(Rect::from_center_size(Pos2::new(x, tab_y(s)), Vec2::new(tw, tg)), 0.0, paper);
                 ptext(p, Pos2::new(x, tab_y(s)), Align::Center, &txt, 1.5, col);
             }
-            let (letter, acc, _) = lines::spell(*m, sharps);
-            let name = format!(
-                "{}{}",
-                ["C", "D", "E", "F", "G", "A", "B"][letter as usize],
-                match acc {
-                    1 => "#",
-                    -1 => "b",
-                    _ => "",
-                }
-            );
+            let name = written_name(*m, sharps, "b");
             let name_col = if on { pal().red } else { mark(i).unwrap_or(pal().dim) };
-            ptext(p, Pos2::new(x, tab_y(0) + 16.0), Align::Center, &name, 1.0, name_col);
+            ptext(p, Pos2::new(x, names_y), Align::Center, &name, 1.0, name_col);
         }
         // stems and beams, a beat group at a time
         let mut k = 0;
@@ -204,7 +210,7 @@ pub(crate) fn line_score_marked(
             let end = (k + beam - (i % beam)).min(chunk.len());
             let grp = &heads[k..end];
             let mean = grp.iter().map(|h| h.2).sum::<i32>() as f32 / grp.len() as f32;
-            let up = mean < 34.0;
+            let up = mean < (base + 4) as f32;
             let tip = if up {
                 grp.iter().map(|h| h.1).fold(f32::INFINITY, f32::min) - 3.5 * g
             } else {
@@ -248,7 +254,7 @@ pub(crate) fn line_score_marked(
             if let Some(pos) = resp.interact_pointer_pos() {
                 let k = ((pos.x - x0) / slot).floor();
                 if k >= 0.0 && (k as usize) < chunk.len() {
-                    acts.push(Action::PlayNotes(vec![chunk[k as usize]]));
+                    acts.push(Action::PlayNotes(vec![chunk[k as usize] + shift]));
                     clicked = Some(row * per + k as usize);
                 }
             }
@@ -258,12 +264,17 @@ pub(crate) fn line_score_marked(
     clicked
 }
 
-/// LINES' pages in three groups (each page keeps its own number).
-pub(crate) const LINE_GROUPS: [(&str, &[(u8, &str)]); 3] = [
-    ("PATTERNS", &[(0, "SLONIMSKY'S DIARY"), (5, "ATONAL")]),
-    ("SCALES", &[(1, "SCALE FINGERINGS"), (4, "ARPEGGIOS"), (2, "PENTATONICS & MORE")]),
-    ("OVER CHORDS", &[(3, "SUPERIMPOSE"), (6, "TRIAD PAIRS")]),
-];
+/// LINES' pages in three groups (each page keeps its own number). Page 1 is SCALE FINGERINGS on the guitar, the
+/// scales in your range on anything else.
+pub(crate) fn line_groups() -> [(&'static str, &'static [(u8, &'static str)]); 3] {
+    const GUITAR: &[(u8, &str)] = &[(1, "SCALE FINGERINGS"), (4, "ARPEGGIOS"), (2, "PENTATONICS & MORE")];
+    const OTHER: &[(u8, &str)] = &[(1, "SCALES & PATTERNS"), (4, "ARPEGGIOS"), (2, "PENTATONICS & MORE")];
+    [
+        ("PATTERNS", &[(0, "SLONIMSKY'S DIARY"), (5, "ATONAL")]),
+        ("SCALES", if crate::instrument::cur().fretted { GUITAR } else { OTHER }),
+        ("OVER CHORDS", &[(3, "SUPERIMPOSE"), (6, "TRIAD PAIRS")]),
+    ]
+}
 
 impl App {
     /// Keep a playing sequence moving: redraw while it plays, count each time through a line (in the diary), go
@@ -300,16 +311,17 @@ impl App {
         // (the page's path over the page does the work of these two rows when it shows)
         if !self.path_on {
             ui.add_space(6.0);
-            let group = LINE_GROUPS.iter().position(|g| g.1.iter().any(|p| p.0 == self.ln_tab)).unwrap_or(0);
-            let (names, tips) = crate::views::group_tabs(&LINE_GROUPS);
+            let groups = line_groups();
+            let group = groups.iter().position(|g| g.1.iter().any(|p| p.0 == self.ln_tab)).unwrap_or(0);
+            let (names, tips) = crate::views::group_tabs(&groups);
             if let Some(g) = tab_row_tips(ui, &names, group, &tips) {
                 if g != group {
-                    self.ln_tab = LINE_GROUPS[g].1[0].0;
+                    self.ln_tab = groups[g].1[0].0;
                 }
             }
             // (a group of one page needs no buttons under it)
             ui.horizontal_wrapped(|ui| {
-                for (t, name) in LINE_GROUPS[group].1.iter().filter(|_| LINE_GROUPS[group].1.len() > 1) {
+                for (t, name) in groups[group].1.iter().filter(|_| groups[group].1.len() > 1) {
                     if retro_btn(ui, name, *t == self.ln_tab).clicked() {
                         self.ln_tab = *t;
                     }
@@ -343,6 +355,8 @@ impl App {
         let before = self.ln_bpm;
         let before_sub = self.ln_sub;
         let gap = 60.0 / self.ln_bpm.max(20) as f32 / self.ln_sub.max(1) as f32;
+        // (in the octave it's written in for the instrument picked)
+        let shift = crate::instrument::fit(crate::instrument::cur(), notes);
         // two centred rows: play, loop and the tempo; then the feel, what it is played over, and favourite
         crate::views::centered_row(ui, "ln_play", |ui| {
             self.seq_button(
@@ -351,7 +365,7 @@ impl App {
                 "PLAY",
                 "Play line · Click a note to hear it",
                 "line",
-                || notes.iter().map(|m| vec![*m]).collect(),
+                || notes.iter().map(|m| vec![*m + shift]).collect(),
                 gap,
             );
             if retro_btn(ui, "LOOP", self.ln_loop).tip("Repeat until stopped").clicked() {
@@ -831,7 +845,7 @@ impl App {
         };
         self.prac_chart = Some((title, lines::progression_chart(prog, key, minor, sev, all)));
         self.chart_sel = None;
-        self.chart_tr = 0;
+        self.chart_tr = crate::instrument::cur().chart();
         self.prog_ask = None;
         acts.push(Action::OpenChart);
     }

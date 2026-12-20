@@ -96,10 +96,12 @@ impl App {
             let chip = match tonic {
                 Some(t) => format!("KEY {}", names[(t + self.chart_tr).rem_euclid(12) as usize]),
                 None if self.chart_tr == 0 => "CONCERT".to_string(),
+                // (your horn's part)
+                None if self.chart_tr == crate::instrument::cur().chart() => format!("{} PART", crate::instrument::cur().key),
                 None => format!("+{}", self.chart_tr),
             };
             // (as wide as its widest key, so changing key moves nothing beside it)
-            let faces = ["CONCERT", "KEY Db", "KEY Eb", "KEY Gb", "KEY Ab", "KEY Bb", "+10", "+11"];
+            let faces = ["CONCERT", "KEY Db", "KEY Eb", "KEY Gb", "KEY Ab", "KEY Bb", "+10", "+11", "Bb PART", "Eb PART"];
             let kr = retro_btn_fit(ui, &chip, &faces, self.chart_tr != 0).tip("Key · Click for any key or horn part");
             let mut keys: Vec<(String, i32)> =
                 vec![("CONCERT (C)".into(), 0), ("Bb HORNS".into(), 2), ("Eb HORNS".into(), 9), ("F HORN".into(), 7)];

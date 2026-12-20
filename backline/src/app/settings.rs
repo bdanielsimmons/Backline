@@ -357,6 +357,11 @@ impl App {
         }
         app.eq_pre = st["eq_pre"].as_f64().map_or(0.0, |v| (v as f32).clamp(-12.0, 12.0));
         // the hour your practice day ends (a late night stays on the day you started)
+        // the instrument you play (a name, so a new one in the list doesn't move yours)
+        if let Some(n) = st["instrument"].as_str() {
+            crate::instrument::set(crate::instrument::ALL.iter().position(|i| i.name == n).unwrap_or(0));
+        }
+        app.chart_tr = crate::instrument::cur().chart();
         if let Some(h) = st["day_ends"].as_u64() {
             crate::store::DAY_ENDS.store(h.min(6) as u8, std::sync::atomic::Ordering::Relaxed);
         }
@@ -514,6 +519,7 @@ impl App {
             "eq": self.eq_gains.to_vec(),
             "eq_pre": self.eq_pre,
             "day_ends": crate::store::DAY_ENDS.load(std::sync::atomic::Ordering::Relaxed),
+            "instrument": crate::instrument::cur().name,
             "offline": self.offline,
             "sc_browser": sources::SC_BROWSER.load(Ordering::Relaxed),
             "prac_h2": self.prac_h,

@@ -525,6 +525,12 @@ Second line: comp lighter here.", m.1.note);
                 }
             }
             Ok("reading") => app.sec = Sec::Reading,
+            // READING > MADE-UP LINES (BACKLINE_RD_KEY: which key, as listed)
+            Ok("madeup") => {
+                app.sec = Sec::Reading;
+                app.rd_mode = 1;
+                app.rd_key = std::env::var("BACKLINE_RD_KEY").ok().and_then(|k| k.parse().ok()).unwrap_or(0);
+            }
             Ok("chords") => app.sec = Sec::Chords,
             // NOTES ON THE NECK, under CHORDS > SHAPES
             Ok("neck") => {

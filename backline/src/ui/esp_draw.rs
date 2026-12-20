@@ -106,8 +106,7 @@ pub(crate) struct StaffNote {
     pub col: Color32,
 }
 
-/// A bass clef in dots.
-const BASS_CLEF: [&str; 9] = [".###....", "#...#..#", "#....#..", ".....#.#", "....#...", "...#....", "..#.....", ".#......", "#......."];
+use crate::staff::BASS_CLEF;
 
 /// The grand staff (treble over bass, middle C between): a column of notes for each chord or note, a label under
 /// each column. The staff grows to fit notes far above or below it.

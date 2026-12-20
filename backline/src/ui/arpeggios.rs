@@ -163,7 +163,16 @@ pub(crate) fn tune_line(changes: &[String], kind: usize) -> Vec<(String, i32, Ve
 impl App {
     /// ARPEGGIOS: a chord's notes inside its scale, in the scale's positions, seen and played; and through a tune.
     pub(crate) fn arpeggios(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        para(ui, "A chord's own notes inside the scale around it, in the same positions as SCALES. Grip the chord, play the arpeggio every way round, then run it through a tune.", pal().ink2);
+        let guitar = crate::instrument::cur().fretted;
+        para(
+            ui,
+            if guitar {
+                "A chord's own notes inside the scale around it, in the same positions as SCALES. Grip the chord, play the arpeggio every way round, then run it through a tune."
+            } else {
+                "A chord's own notes, two octaves in your range. Play the arpeggio every way round, then run it through a tune."
+            },
+            pal().ink2,
+        );
         if let Some(i) =
             crate::choice_line(ui, "ar_src", "FROM", &["THE CHORDS OF A SCALE", "ANY CHORD"], self.ar_src as usize, 300.0)
         {
@@ -212,6 +221,14 @@ impl App {
             };
             (a, Vec::new())
         };
+
+        // not a guitar: no positions, two octaves in your range
+        if !guitar {
+            self.arp_in_range(ui, acts, &arp, &family, sharps, root_key);
+            ui.add_space(10.0);
+            self.arpeggio_tune(ui, acts);
+            return;
+        }
 
         // ---- the positions: the scale's five, numbered as SCALES numbers them (1 = the root on the 5th string)
         let positions: Vec<Vec<Spot>> = caged(arp.scale_root, &arp.scale);
@@ -407,6 +424,99 @@ impl App {
 
         ui.add_space(10.0);
         self.arpeggio_tune(ui, acts);
+    }
+
+    /// ARPEGGIOS on anything but the guitar: the chord's notes over two octaves from its lowest root in your range,
+    /// played the same ways (every chord of the scale in turn: an octave of each, from its root).
+    fn arp_in_range(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, arp: &Arp, family: &[Arp], sharps: bool, root_key: i32) {
+        let inst = crate::instrument::cur();
+        // (every position in turn is the guitar's only)
+        let offered: Vec<usize> = (0..AR_EXERCISES.len() - 1).filter(|e| self.ar_src == 0 || !(6..=7).contains(e)).collect();
+        if !offered.contains(&(self.ar_ex as usize)) {
+            self.ar_ex = 0;
+        }
+        let names: Vec<&str> = offered.iter().map(|e| AR_EXERCISES[*e].0).collect();
+        let cur = offered.iter().position(|e| *e == self.ar_ex as usize).unwrap_or(0);
+        if let Some(i) = crate::choice_line(ui, "ar_ex", "PLAY", &names, cur, 300.0) {
+            self.ar_ex = offered[i] as u8;
+        }
+        let ex = self.ar_ex as usize;
+        let about = match ex {
+            0 => "Up two octaves and back down.",
+            6 => "Each chord of the scale in turn, an octave from its root. The first goes up, the next down, and so on.",
+            _ => AR_EXERCISES[ex].1,
+        };
+        crate::views::dim_line(ui, &crate::font::as_label(about), 1.0, pal().ink2);
+        // two octaves from the lowest root in your range
+        let low = inst.lo + (arp.root - inst.lo).rem_euclid(12);
+        let in_range = |a: &Arp, degs: &[i32]| -> Vec<i32> {
+            (low..=low + 24).filter(|m| degs.contains(&(m - a.root).rem_euclid(12))).collect()
+        };
+        let up_down = |u: Vec<i32>| -> Vec<i32> {
+            let mut v = u.clone();
+            v.extend(u.iter().rev().skip(1));
+            v
+        };
+        let from_deg = |u: Vec<i32>, a: &Arp, deg: i32| -> Vec<i32> {
+            let start = u.iter().position(|m| (m - a.root).rem_euclid(12) == deg).unwrap_or(0);
+            up_down(u[start..].to_vec())
+        };
+        let mut owner: Vec<usize> = Vec::new();
+        let notes: Vec<i32> = match ex {
+            1 => {
+                let mut v = up_down(in_range(arp, &arp.tones));
+                v.reverse();
+                v
+            }
+            2..=4 => from_deg(in_range(arp, &arp.tones), arp, arp.tones[ex - 1]),
+            5 => {
+                let degs = [arp.tones[1], arp.tones[2], arp.tones[3], arp.ninth];
+                from_deg(in_range(arp, &degs), arp, arp.tones[1])
+            }
+            6 | 7 => {
+                let mut all = Vec::new();
+                for (d, a) in family.iter().enumerate() {
+                    let r = low + (a.root - low).rem_euclid(12);
+                    let mut u: Vec<i32> = a.tones.iter().map(|t| r + t).chain(std::iter::once(r + 12)).collect();
+                    if (d % 2 == 1) != (ex == 7) {
+                        u.reverse();
+                    }
+                    owner.extend(std::iter::repeat_n(d, u.len()));
+                    all.extend(u);
+                }
+                all
+            }
+            _ => up_down(in_range(arp, &arp.tones)),
+        };
+        let playing = self.seq_now("line");
+        let now_arp: &Arp = match (ex, playing.and_then(|i| owner.get(i))) {
+            (6 | 7, Some(d)) => &family[*d],
+            _ => arp,
+        };
+        // the chord on the staff, and on the piano (or the note sounding)
+        crate::views::dim_line(ui, &crate::chart::pretty_chord(&now_arp.name), 1.5, pal().ink);
+        let (area, _) = ui.allocate_exact_size(Vec2::new(220.0, 124.0), Sense::hover());
+        let rt = now_arp.root;
+        let staffed: Vec<(i32, Option<(usize, u8)>)> = now_arp.tones.iter().map(|x| (60 + rt + x, None)).collect();
+        let pcs: Vec<i32> = now_arp.tones.iter().map(|x| (rt + x).rem_euclid(12)).collect();
+        crate::lines_ui::chord_staff(ui, area, &staffed, sharps, &|m| {
+            let (d, col) = crate::fretboard::degree_in(m.rem_euclid(12), rt, &pcs);
+            (d.to_string(), col)
+        });
+        let keys: Vec<i32> = match playing.and_then(|i| notes.get(i)) {
+            Some(m) => vec![*m],
+            None => now_arp.tones.iter().map(|x| 48 + now_arp.root + x).collect(),
+        };
+        crate::improv::look_piano(ui, "ar_piano", &keys, Some(now_arp.root));
+        ui.add_space(6.0);
+        self.ln_backing = Some(if ex == 6 || ex == 7 {
+            (self.ln_over.min(1), vec![48 + arp.scale_root])
+        } else {
+            (self.ln_over, arp.tones.iter().map(|x| 48 + arp.root + x).collect())
+        });
+        let key = format!("arx:{}:{}:{}:{}:{}:{}:{}", self.ar_src, root_key, self.ar_scale, self.ar_deg, self.ar_q, ex, inst.name);
+        self.line_player(ui, acts, &notes, &key);
+        crate::lines_ui::line_score(ui, acts, &notes, self.ln_sub as usize, sharps, playing, None);
     }
 
     /// ARPEGGIOS THROUGH A TUNE: the guide tones, the arpeggios, or 3-5-7-9 up and down - one chord after another,

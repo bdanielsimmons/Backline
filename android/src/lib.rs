@@ -54,6 +54,8 @@ mod triad_core;
 mod si_core;
 #[path = "../../backline/src/ui/staff.rs"]
 mod staff;
+#[path = "../../backline/src/data/instrument.rs"]
+mod instrument;
 mod menu;
 use menu::{Playlist, QTrack};
 mod library;

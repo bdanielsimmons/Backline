@@ -280,7 +280,7 @@ fn go_list(plan: bool, book: bool) -> (Vec<&'static str>, Vec<(usize, &'static s
             vec![
                 ("SLONIMSKY'S DIARY", Lines(0)),
                 ("ATONAL", Lines(5)),
-                ("SCALE FINGERINGS", Lines(1)),
+                (if crate::instrument::cur().fretted { "SCALE FINGERINGS" } else { "SCALES & PATTERNS" }, Lines(1)),
                 ("ARPEGGIOS", Lines(4)),
                 ("PENTATONICS & MORE", Lines(2)),
                 ("SUPERIMPOSE", Lines(3)),
@@ -291,7 +291,9 @@ fn go_list(plan: bool, book: bool) -> (Vec<&'static str>, Vec<(usize, &'static s
     ];
     if let Some(chords) = groups.iter_mut().find(|g| g.0 == "CHORDS") {
         let at = chords.1.iter().position(|p| p.0 == "SCALE HARMONY").unwrap_or(chords.1.len());
-        chords.1.splice(at..at, book.iter().copied().chain(std::iter::once(("NOTES ON THE NECK", Chords(11, ANY)))));
+        // (the neck's notes: the guitar's only)
+        let neck = crate::instrument::cur().fretted.then_some(("NOTES ON THE NECK", Chords(11, ANY)));
+        chords.1.splice(at..at, book.iter().copied().chain(neck));
     }
     let (mut items, mut heads, mut gos) = (Vec::new(), Vec::new(), Vec::new());
     for (head, pages) in groups {
@@ -424,7 +426,7 @@ impl App {
         // CHORDS and LINES: their pages in groups, and which is open
         let groups: Option<(Vec<(&str, &[(u8, &str)])>, u8)> = match self.sec {
             Sec::Chords => Some((crate::chords::chord_groups(self.cb_book.is_some()).to_vec(), self.chords_tab)),
-            Sec::Lines => Some((crate::lines_ui::LINE_GROUPS.to_vec(), self.ln_tab)),
+            Sec::Lines => Some((crate::lines_ui::line_groups().to_vec(), self.ln_tab)),
             _ => None,
         };
         let set = |me: &mut Self, t: u8| {

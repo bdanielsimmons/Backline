@@ -127,6 +127,8 @@ pub(crate) struct Reading {
     pub sig: i32,
     /// the position it is read in (for the tab): where the first finger sits, 0 the 1st position
     pub pos: u8,
+    /// the clef it's written in (the book: treble; a made-up line: the instrument's)
+    pub clef: crate::instrument::Clef,
 }
 
 impl Reading {
@@ -157,11 +159,6 @@ pub(crate) struct Lesson {
 }
 
 // ------------------------------------------------------------------ writing notes down
-
-fn head_of(m: i32, sharps: bool) -> Head {
-    let (letter, acc, oct) = crate::lines::spell(m + 12, sharps);
-    Head { midi: m, step: oct * 7 + letter, acc }
-}
 
 /// A written pitch like C4, F#4, Bb3, En5 (as it sits on the treble staff): its head.
 fn parse_pitch(s: &str) -> Option<Head> {
@@ -317,7 +314,7 @@ pub(crate) fn parse_book(text: &str) -> (Vec<Lesson>, Vec<String>) {
             let mut out = Vec::new();
             for (pn, music) in parts {
                 match parse_music(&music) {
-                    Ok(bars) => out.push((pn, Reading { bars, beats, den, sig, pos })),
+                    Ok(bars) => out.push((pn, Reading { bars, beats, den, sig, pos, clef: crate::instrument::Clef::Treble })),
                     Err(e) => errs.push(format!("{}: {}", name, e)),
                 }
             }
@@ -511,8 +508,24 @@ fn cells(level: usize) -> Vec<(Vec<(u16, bool)>, u32)> {
     c
 }
 
+/// The notes of a (written) key a reading line uses on anything but the guitar, as they sound: the staff and a
+/// ledger line either side (in the instrument's clef), inside its range.
+fn range_notes(key: usize, inst: &crate::instrument::Instrument) -> Vec<i32> {
+    use crate::instrument::Clef;
+    let scale = [0, 2, 4, 5, 7, 9, 11];
+    let tonic = KEYS[key].1;
+    let (lo, hi) = match inst.clef {
+        Clef::Treble => (60, 81),
+        Clef::Bass => (40, 60),
+        Clef::Alto => (50, 71),
+    };
+    let (lo, hi) = (lo.max(inst.lo + inst.up), hi.min(inst.hi + inst.up));
+    (lo..=hi).filter(|m| scale.contains(&(m - tonic).rem_euclid(12))).map(|m| m - inst.up).collect()
+}
+
 /// A fresh line: the rhythm a bar at a time from the level's cells, then the pitches - mostly steps through the
-/// key, a leap now and then, starting and ending on the key note.
+/// key, a leap now and then, starting and ending on the key note. On the guitar in a position; on anything else
+/// around the staff, in its clef and key (the key is the one it reads in: a Bb trumpet's C major sounds in Bb).
 pub(crate) fn make_line(seed: u64, key: usize, pos: u8, level: usize, bars: usize, beats: u16) -> Reading {
     let mut rng = Rng(seed | 1);
     let bar_len = beats * BEAT;
@@ -544,9 +557,20 @@ pub(crate) fn make_line(seed: u64, key: usize, pos: u8, level: usize, bars: usiz
         }
         rhythm.push(bar);
     }
-    let avail = position_notes(key, pos);
-    let tonic = KEYS[key].1;
+    let inst = crate::instrument::cur();
+    let (avail, clef) = if inst.fretted {
+        (position_notes(key, pos), crate::instrument::Clef::Treble)
+    } else {
+        (range_notes(key, inst), inst.clef)
+    };
+    // (the guitar is written an octave up; a horn by its own interval)
+    let up = if inst.fretted { 12 } else { inst.up };
+    let tonic = (KEYS[key].1 - up + 12).rem_euclid(12);
     let sharps = KEYS[key].2 > 0;
+    let head = |m: i32| {
+        let (letter, acc, oct) = crate::lines::spell(m + up, sharps);
+        Head { midi: m, step: oct * 7 + letter, acc }
+    };
     let tonics: Vec<usize> = (0..avail.len()).filter(|i| (avail[*i] - tonic).rem_euclid(12) == 0).collect();
     let mid = avail.len() / 2;
     let mut i = tonics.iter().copied().min_by_key(|t| (*t as i32 - mid as i32).abs()).unwrap_or(mid);
@@ -574,7 +598,7 @@ pub(crate) fn make_line(seed: u64, key: usize, pos: u8, level: usize, bars: usiz
                 }
             }
             notes.push(RNote {
-                heads: avail.get(i).map(|m| vec![head_of(*m, sharps)]).unwrap_or_default(),
+                heads: avail.get(i).map(|m| vec![head(*m)]).unwrap_or_default(),
                 dur,
                 tie: false,
                 marks: Marks::default(),
@@ -583,7 +607,7 @@ pub(crate) fn make_line(seed: u64, key: usize, pos: u8, level: usize, bars: usiz
         }
         out_bars.push(Bar { notes, ..Default::default() });
     }
-    Reading { bars: out_bars, beats, den: 4, sig: KEYS[key].2, pos }
+    Reading { bars: out_bars, beats, den: 4, sig: KEYS[key].2, pos, clef }
 }
 
 // ------------------------------------------------------------------ playing
@@ -794,7 +818,9 @@ fn draw_score_at(ui: &mut egui::Ui, parts: &[(&Reading, Option<usize>, &str)], t
             let lit = *lit;
             let top = staff_top(pi);
             let bottom = top + staff_h;
-            let y_of = |step: i32| bottom - (step - 30) as f32 * g / 2.0;
+            // (the bottom line's step: 30, E above middle C, in the treble clef)
+            let base = r.clef.bottom();
+            let y_of = |step: i32| bottom - (step - base) as f32 * g / 2.0;
             let mut first_note = Vec::new();
             let mut n = 0;
             for b in &r.bars {
@@ -808,17 +834,11 @@ fn draw_score_at(ui: &mut egui::Ui, parts: &[(&Reading, Option<usize>, &str)], t
                 let y = top + k as f32 * g;
                 p.line_segment([Pos2::new(rect.min.x + 6.0, y), Pos2::new(x_end, y)], line);
             }
-            pixmap(
-                p,
-                Pos2::new(rect.min.x + 10.0, top - 1.7 * g),
-                7.4 * g / crate::lines_ui::CLEF.len() as f32,
-                &crate::lines_ui::CLEF,
-                ink,
-            );
+            crate::staff::clef_at(p, rect.min.x + 10.0, top, g, r.clef);
             const SHARP_STEPS: [i32; 7] = [38, 35, 39, 36, 33, 37, 34];
             const FLAT_STEPS: [i32; 7] = [34, 37, 33, 36, 32, 35, 31];
             for k in 0..(sig.unsigned_abs() as usize).min(7) {
-                let st = if sig > 0 { SHARP_STEPS[k] } else { FLAT_STEPS[k] };
+                let st = if sig > 0 { SHARP_STEPS[k] } else { FLAT_STEPS[k] } - 30 + base + r.clef.sig_shift();
                 crate::lines_ui::accidental(p, Pos2::new(rect.min.x + 40.0 + k as f32 * 9.0, y_of(st)), sig.signum(), g, ink);
             }
             if ri == 0 {
@@ -892,7 +912,7 @@ fn draw_score_at(ui: &mut egui::Ui, parts: &[(&Reading, Option<usize>, &str)], t
                 };
                 let mut tips: Vec<Option<(f32, bool)>> = vec![None; b.notes.len()];
                 for gr in groups.iter().filter(|g| g.len() > 1) {
-                    let up = gr.iter().map(|k| mean_step(*k)).sum::<f32>() / gr.len() as f32 <= 34.0;
+                    let up = gr.iter().map(|k| mean_step(*k)).sum::<f32>() / gr.len() as f32 <= (base + 4) as f32;
                     let ys: Vec<f32> = gr.iter().flat_map(|k| b.notes[*k].heads.iter().map(|h| y_of(h.step))).collect();
                     let tip = if up {
                         ys.iter().cloned().fold(f32::INFINITY, f32::min) - 3.4 * g
@@ -927,11 +947,11 @@ fn draw_score_at(ui: &mut egui::Ui, parts: &[(&Reading, Option<usize>, &str)], t
                         continue;
                     }
                     let rad = g * 0.58;
-                    let up = tips[k].map(|t| t.1).unwrap_or(mean_step(k) <= 34.0);
+                    let up = tips[k].map(|t| t.1).unwrap_or(mean_step(k) <= (base + 4) as f32);
                     // ledger lines
-                    let lo = n.heads.iter().map(|h| h.step).min().unwrap_or(30);
-                    let hi = n.heads.iter().map(|h| h.step).max().unwrap_or(30);
-                    let mut s = 28;
+                    let lo = n.heads.iter().map(|h| h.step).min().unwrap_or(base);
+                    let hi = n.heads.iter().map(|h| h.step).max().unwrap_or(base);
+                    let mut s = base - 2;
                     while s >= lo {
                         p.line_segment(
                             [
@@ -942,7 +962,7 @@ fn draw_score_at(ui: &mut egui::Ui, parts: &[(&Reading, Option<usize>, &str)], t
                         );
                         s -= 2;
                     }
-                    let mut s = 40;
+                    let mut s = base + 10;
                     while s <= hi {
                         p.line_segment(
                             [
@@ -1501,7 +1521,10 @@ impl App {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if retro_btn(ui, "SHOW TAB", self.rd_tab).tip(if self.rd_tab { "Hide tab" } else { "Show tab in this position" }).clicked()
+            // (the tab and the position: the guitar's only, on a made-up line)
+            let guitar = self.rd_mode == 0 || crate::instrument::cur().fretted;
+            if guitar
+                && retro_btn(ui, "SHOW TAB", self.rd_tab).tip(if self.rd_tab { "Hide tab" } else { "Show tab in this position" }).clicked()
             {
                 self.rd_tab = !self.rd_tab;
             }
@@ -1529,11 +1552,15 @@ impl App {
                 self.rd_zoom = (self.rd_zoom + 0.25).min(3.0);
             }
             ui.add_space(10.0);
-            if retro_btn(ui, "THE POSITION", self.rd_map).tip(if self.rd_map { "Hide the key's notes" } else { "Show the key's notes in this position" }).clicked() {
+            if guitar
+                && retro_btn(ui, "THE POSITION", self.rd_map)
+                    .tip(if self.rd_map { "Hide the key's notes" } else { "Show the key's notes in this position" })
+                    .clicked()
+            {
                 self.rd_map = !self.rd_map;
             }
         });
-        if self.rd_map {
+        if self.rd_map && (self.rd_mode == 0 || crate::instrument::cur().fretted) {
             ui.add_space(4.0);
             position_map(ui, tonic_of(mine.sig), mine.pos, mine.sig > 0);
         }
@@ -1768,7 +1795,16 @@ impl App {
 
     /// MADE-UP LINES: fresh lines in a key, position and rhythm level.
     fn rd_made_up(&mut self, ui: &mut egui::Ui) {
-        para(ui, "Fresh lines in one key and position, read without looking at the neck. NEW LINE makes another.", pal().ink2);
+        let guitar = crate::instrument::cur().fretted;
+        para(
+            ui,
+            if guitar {
+                "Fresh lines in one key and position, read without looking at the neck. NEW LINE makes another."
+            } else {
+                "Fresh lines in one key, written for your instrument. NEW LINE makes another."
+            },
+            pal().ink2,
+        );
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             let keys: Vec<&str> = KEYS.iter().map(|k| k.0).collect();
@@ -1777,9 +1813,11 @@ impl App {
                 changed = true;
             }
             let pos: Vec<&str> = POSITIONS.iter().map(|p| p.0).collect();
-            if let Some(i) = dropdown(ui, "rd_pos", "", &pos, self.rd_pos, 170.0) {
-                self.rd_pos = i;
-                changed = true;
+            if guitar {
+                if let Some(i) = dropdown(ui, "rd_pos", "", &pos, self.rd_pos, 170.0) {
+                    self.rd_pos = i;
+                    changed = true;
+                }
             }
             if let Some(i) = dropdown(ui, "rd_lvl", "RHYTHMS", &LEVELS, self.rd_level, 280.0) {
                 self.rd_level = i;
@@ -1809,10 +1847,14 @@ impl App {
             ui.add_space(10.0);
             crate::views::label(ui, &format!("LINES READ TODAY: {}", read), 150.0);
         });
+        // (a line made for another instrument: a new one)
+        if self.rd_for != crate::instrument::cur().name {
+            self.rd_new_line();
+        }
         let Some(line) = self.rd_line.clone() else { return };
         self.rd_controls(ui, &line, None);
         ui.horizontal_wrapped(|ui| {
-            if retro_btn(ui, "FINGERING", self.rd_fingering)
+            if guitar && retro_btn(ui, "FINGERING", self.rd_fingering)
                 .tip(if self.rd_fingering { "Hide fingers and circled strings" } else { "Show fingers (0 = open) and circled strings" })
                 .clicked()
             {
@@ -1820,10 +1862,10 @@ impl App {
             }
         });
         // only the fingering is marked on a made-up line
-        SHOW_MARKS.with(|s| s.set(self.rd_fingering));
-        let shown = if self.rd_fingering { with_fingering(&line) } else { line };
+        SHOW_MARKS.with(|s| s.set(self.rd_fingering && guitar));
+        let shown = if self.rd_fingering && guitar { with_fingering(&line) } else { line };
         let lit = self.rd_lit(ui);
-        draw_reading(ui, &shown, lit, self.rd_tab, self.rd_names, self.rd_zoom);
+        draw_reading(ui, &shown, lit, self.rd_tab && guitar, self.rd_names, self.rd_zoom);
         crate::views::dim_line(ui, "PLAY ALONG TO THE END TO COUNT A LINE", 1.0, pal().dim);
     }
 
@@ -1831,6 +1873,7 @@ impl App {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7);
         let beats = if self.rd_time == 1 { 3 } else { 4 };
         self.rd_line = Some(make_line(seed, self.rd_key, POSITIONS[self.rd_pos].1, self.rd_level, BARS[self.rd_bars], beats));
+        self.rd_for = crate::instrument::cur().name;
         self.rd_play = None;
     }
 

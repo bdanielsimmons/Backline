@@ -1246,7 +1246,7 @@ impl App {
                         Ok((chart, _, _)) => {
                             self.prac_chart = Some((name.to_uppercase(), chart));
                             self.chart_sel = None;
-                            self.chart_tr = 0;
+                            self.chart_tr = crate::instrument::cur().chart();
                             self.open_chart();
                             self.chart_sugg.clear();
                         }

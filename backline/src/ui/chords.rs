@@ -8,13 +8,20 @@ use crate::theory;
 use crate::views::field;
 
 /// CHORDS' pages in three groups (each page keeps its own number); THE CHORD BOOK only when its file is in Backline's
-/// folder (`book`).
+/// folder (`book`), NOTES ON THE NECK only for the guitar.
 pub(crate) fn chord_groups(book: bool) -> [(&'static str, &'static [(u8, &'static str)]); 3] {
     const SHAPES: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS"), (11, "NOTES ON THE NECK")];
     const SHAPES_BOOK: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS"), (10, "CHORD BOOK"), (11, "NOTES ON THE NECK")];
+    let neck = crate::instrument::cur().fretted;
+    let shapes = match (book, neck) {
+        (true, true) => SHAPES_BOOK,
+        (true, false) => &SHAPES_BOOK[..4],
+        (false, true) => SHAPES,
+        (false, false) => &SHAPES[..3],
+    };
     [
         ("FIND & NAME", &[(0, "FIND A CHORD"), (1, "CHORD ANALYZER")]),
-        ("SHAPES", if book { SHAPES_BOOK } else { SHAPES }),
+        ("SHAPES", shapes),
         ("HARMONY", &[(6, "SCALE HARMONY"), (8, "PROGRESSIONS"), (5, "PASSING CHORDS"), (7, "COMPING MOVES"), (9, "PROGRESSION LAB")]),
     ]
 }
@@ -29,6 +36,9 @@ impl App {
         let groups = chord_groups(self.cb_book.is_some());
         if self.chords_tab == 10 && self.cb_book.is_none() {
             self.chords_tab = 4;
+        }
+        if self.chords_tab == 11 && !crate::instrument::cur().fretted {
+            self.chords_tab = 2;
         }
         // (the page's path over the page does the work of these two rows when it shows)
         if !self.path_on {
@@ -174,23 +184,27 @@ impl App {
             let notes: Vec<String> = c.named.iter().map(|(n, i)| format!("{} ({})", n, i)).collect();
             title_line(ui, &notes.join("   "), 2.0, pal().ink2);
             ui.add_space(8.0);
-            section_header(ui, "ON THE NECK");
-            let w = ui.available_width();
-            let (nr, _) = ui.allocate_exact_size(Vec2::new(w, 132.0 * self.neck_zoom), Sense::hover());
-            let nr = nr.shrink2(Vec2::new(4.0, 6.0));
-            let seventh = c.pcs.iter().any(|p| matches!((p - c.root).rem_euclid(12), 10 | 11));
-            SEVENTH.with(|s| s.set(seventh.then_some(c.root.rem_euclid(12))));
-            neck(
-                ui,
-                Rect::from_min_max(nr.min, Pos2::new(nr.max.x, nr.max.y - 12.0)),
-                &[None; 6],
-                15,
-                false,
-                "find_neck",
-                Some(c.root),
-                &c.pcs,
-                true,
-            );
+            // (the neck and the grips: the guitar's only)
+            let guitar = crate::instrument::cur().fretted;
+            if guitar {
+                section_header(ui, "ON THE NECK");
+                let w = ui.available_width();
+                let (nr, _) = ui.allocate_exact_size(Vec2::new(w, 132.0 * self.neck_zoom), Sense::hover());
+                let nr = nr.shrink2(Vec2::new(4.0, 6.0));
+                let seventh = c.pcs.iter().any(|p| matches!((p - c.root).rem_euclid(12), 10 | 11));
+                SEVENTH.with(|s| s.set(seventh.then_some(c.root.rem_euclid(12))));
+                neck(
+                    ui,
+                    Rect::from_min_max(nr.min, Pos2::new(nr.max.x, nr.max.y - 12.0)),
+                    &[None; 6],
+                    15,
+                    false,
+                    "find_neck",
+                    Some(c.root),
+                    &c.pcs,
+                    true,
+                );
+            }
             // the chord on a piano, to look at (not to click)
             section_header(ui, "ON THE PIANO AND THE STAFF");
             let voiced = piano_voicing(&c);
@@ -213,75 +227,77 @@ impl App {
                 });
             });
             ui.add_space(6.0);
-            section_header(ui, "GUITAR");
             let q = self.chord_q.trim().to_string();
-            let sec = theory::grip_sections(&c, &theory::STANDARD);
-            if sec.must.is_empty()
-                && sec.open.is_empty()
-                && sec.moveable.is_empty()
-                && !self.store.custom_grips.contains_key(&grip_key(&q))
-            {
-                para(ui, "No playable shape for this chord.", pal().ink2);
-            }
-            // as a chord book lays them out: the grips to know first, open position, then every movable shape
-            let key = grip_key(&q);
-            let mut first = true;
-            for (title, list) in [("Must know", &sec.must), ("Open position", &sec.open)] {
-                if list.is_empty() && !(first && self.store.custom_grips.contains_key(&key)) {
-                    continue;
+            if guitar {
+                section_header(ui, "GUITAR");
+                let sec = theory::grip_sections(&c, &theory::STANDARD);
+                if sec.must.is_empty()
+                    && sec.open.is_empty()
+                    && sec.moveable.is_empty()
+                    && !self.store.custom_grips.contains_key(&grip_key(&q))
+                {
+                    para(ui, "No playable shape for this chord.", pal().ink2);
                 }
-                crate::views::dim_line(ui, title, 1.0, pal().ink2);
-                self.chord_grips(ui, acts, &key, &c, list, false, first);
-                first = false;
-            }
-            // the movable grips by the string the root is on, as Oolimo sorts them
-            let by_string = sec.moveable_by_string();
-            if !by_string.is_empty() || (first && self.store.custom_grips.contains_key(&key)) {
-                crate::views::dim_line(ui, "Movable", 1.0, pal().ink2);
-                if by_string.is_empty() {
-                    self.chord_grips(ui, acts, &key, &c, &[], false, first);
-                }
-                for (rs, list) in &by_string {
-                    let name = ["6th", "5th", "4th", "3rd", "2nd", "1st"][(*rs).min(5)];
-                    crate::views::dim_line(ui, &format!("Root on the {} string", name), 1.0, pal().dim);
+                // as a chord book lays them out: the grips to know first, open position, then every movable shape
+                let key = grip_key(&q);
+                let mut first = true;
+                for (title, list) in [("Must know", &sec.must), ("Open position", &sec.open)] {
+                    if list.is_empty() && !(first && self.store.custom_grips.contains_key(&key)) {
+                        continue;
+                    }
+                    crate::views::dim_line(ui, title, 1.0, pal().ink2);
                     self.chord_grips(ui, acts, &key, &c, list, false, first);
                     first = false;
                 }
-            }
-            // the chord as an open shape of a lower one, with a capo
-            let capo = capo_cache(&q, &c);
-            if !capo.is_empty() {
-                crate::views::dim_line(ui, "With a capo", 1.0, pal().ink2);
-                let (root, pcs) = (c.root, c.pcs.clone());
-                ui.horizontal_wrapped(|ui| {
-                    for s in capo.iter() {
-                        let (r, resp) = ui.allocate_exact_size(Vec2::new(120.0, 176.0), Sense::click());
-                        let caption = format!("{} shape, capo {}", s.shape, s.capo);
-                        crate::fretboard::chord_box_capo(ui.painter(), r, s.capo, &s.frets, &caption, &|m| {
-                            let (d, col) = degree_in(m, root, &pcs);
-                            (d.to_string(), col)
-                        });
-                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip("Play shape");
-                        if resp.clicked() {
-                            let notes: Vec<i32> = s
-                                .frets
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(i, f)| f.map(|f| theory::STANDARD[i] + s.capo as i32 + f as i32))
-                                .collect();
-                            acts.push(Action::PlayNotes(notes));
-                        }
-                        ui.add_space(10.0);
+                // the movable grips by the string the root is on, as Oolimo sorts them
+                let by_string = sec.moveable_by_string();
+                if !by_string.is_empty() || (first && self.store.custom_grips.contains_key(&key)) {
+                    crate::views::dim_line(ui, "Movable", 1.0, pal().ink2);
+                    if by_string.is_empty() {
+                        self.chord_grips(ui, acts, &key, &c, &[], false, first);
                     }
-                });
-            }
-            // the voicing groups: every inversion of the chord's four notes, string set by string set
-            self.voicing_browser(ui, acts, &c);
-            if retro_btn(ui, "+ ADD MY OWN GRIP", false).tip("Add a grip in Chord Analyzer").clicked()
-            {
-                self.grip_for = Some((grip_key(&q), q.clone()));
-                self.an_frets = [None; 6];
-                self.chords_tab = 1;
+                    for (rs, list) in &by_string {
+                        let name = ["6th", "5th", "4th", "3rd", "2nd", "1st"][(*rs).min(5)];
+                        crate::views::dim_line(ui, &format!("Root on the {} string", name), 1.0, pal().dim);
+                        self.chord_grips(ui, acts, &key, &c, list, false, first);
+                        first = false;
+                    }
+                }
+                // the chord as an open shape of a lower one, with a capo
+                let capo = capo_cache(&q, &c);
+                if !capo.is_empty() {
+                    crate::views::dim_line(ui, "With a capo", 1.0, pal().ink2);
+                    let (root, pcs) = (c.root, c.pcs.clone());
+                    ui.horizontal_wrapped(|ui| {
+                        for s in capo.iter() {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::new(120.0, 176.0), Sense::click());
+                            let caption = format!("{} shape, capo {}", s.shape, s.capo);
+                            crate::fretboard::chord_box_capo(ui.painter(), r, s.capo, &s.frets, &caption, &|m| {
+                                let (d, col) = degree_in(m, root, &pcs);
+                                (d.to_string(), col)
+                            });
+                            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip("Play shape");
+                            if resp.clicked() {
+                                let notes: Vec<i32> = s
+                                    .frets
+                                    .iter()
+                                    .enumerate()
+                                    .filter_map(|(i, f)| f.map(|f| theory::STANDARD[i] + s.capo as i32 + f as i32))
+                                    .collect();
+                                acts.push(Action::PlayNotes(notes));
+                            }
+                            ui.add_space(10.0);
+                        }
+                    });
+                }
+                // the voicing groups: every inversion of the chord's four notes, string set by string set
+                self.voicing_browser(ui, acts, &c);
+                if retro_btn(ui, "+ ADD MY OWN GRIP", false).tip("Add a grip in Chord Analyzer").clicked()
+                {
+                    self.grip_for = Some((grip_key(&q), q.clone()));
+                    self.an_frets = [None; 6];
+                    self.chords_tab = 1;
+                }
             }
             ui.add_space(6.0);
             section_header(ui, "SCALES THAT FIT");

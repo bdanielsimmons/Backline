@@ -864,6 +864,8 @@ app_state! {
     rd_names: bool,
     rd_map: bool,
     rd_line: Option<crate::reading::Reading>,
+    /// the instrument the made-up line was made for
+    rd_for: &'static str,
     rd_play: Option<(Instant, Vec<(f32, usize)>, bool, f32)>,
     /// reading time: when you last started or finished a line (pauses up to two minutes between lines count), and
     /// the part of a second not yet written to the diary

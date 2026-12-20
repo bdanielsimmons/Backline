@@ -100,6 +100,8 @@ mod music_app;
 mod genskin;
 #[path = "data/lines.rs"]
 mod lines;
+#[path = "data/instrument.rs"]
+mod instrument;
 #[path = "data/lyrics_known.rs"]
 mod lyrics_known;
 #[path = "data/meta.rs"]

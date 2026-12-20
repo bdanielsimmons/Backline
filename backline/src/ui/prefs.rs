@@ -296,6 +296,15 @@ impl App {
                             acts.push(Action::ToggleSimple);
                         }
 
+                        section_header(ui, "INSTRUMENT");
+                        para(ui, "Music is written in its key, clef and range. The guitar's neck and tab show only for guitar.", pal().ink2);
+                        let names: Vec<&str> = crate::instrument::ALL.iter().map(|i| i.name).collect();
+                        if let Some(i) = crate::choice_line(ui, "instrument", "YOU PLAY", &names, crate::instrument::index(), 220.0) {
+                            crate::instrument::set(i);
+                            self.chart_tr = crate::instrument::cur().chart();
+                            self.dirty = true;
+                        }
+
                         section_header(ui, "STORAGE");
                         if self.cache_at.elapsed() > std::time::Duration::from_secs(1) {
                             self.cache_stats = crate::cache::stats();

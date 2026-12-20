@@ -248,7 +248,16 @@ impl App {
     /// PENTATONICS & MORE: the positions of a small scale in any key - pentatonics, hexatonics (triad pairs among
     /// them), the diminished scales - with labels, the spices, and exercises to play over the scale's chord.
     pub(crate) fn pentatonics(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        para(ui, "Small scales on the neck, in any key. One position at a time with its roots and fingers, then how the positions connect.", pal().ink2);
+        let guitar = crate::instrument::cur().fretted;
+        para(
+            ui,
+            if guitar {
+                "Small scales on the neck, in any key. One position at a time with its roots and fingers, then how the positions connect."
+            } else {
+                "Small scales in any key, written for your instrument. Play them straight, in intervals or in groups."
+            },
+            pal().ink2,
+        );
         let sharps = lines::key_sharps(self.pn_root);
         if let Some(pc) = Self::note_row(ui, "KEY", self.pn_root, sharps) {
             self.pn_root = pc;
@@ -290,6 +299,18 @@ impl App {
         let sc_i = (self.pn_scale as usize).min(scales.len() - 1);
         let sc = &scales[sc_i];
         crate::views::dim_line(ui, &sc.about, 1.0, pal().ink2);
+        // not a guitar: no boxes or positions, the scale in your range over its chord
+        if !guitar {
+            if let Some((a, b)) = sc.triads {
+                let names = |t: [i32; 3]| t.iter().map(|x| theory::note_name(root + x, sharps)).collect::<Vec<_>>().join(" ");
+                crate::views::dim_line(ui, &format!("{}  +  {}", names(a), names(b)), 1.0, pal().ink2);
+            }
+            let chord: Vec<i32> = sc.chord.iter().map(|x| 48 + root.rem_euclid(12) + x).collect();
+            self.ln_backing = Some((self.ln_over, chord));
+            let steps = sc.steps.clone();
+            self.scale_in_range(ui, acts, root, &steps, sharps);
+            return;
+        }
         if let Some(i) = crate::choice_line(
             ui,
             "pn_nps",
@@ -1060,7 +1081,16 @@ impl App {
     /// SCALE FINGERINGS: any scale's positions across the neck - five CAGED positions, or 2, 3 or 4 notes a string -
     /// one at a time or all at once, played, or shifted through one after another.
     pub(crate) fn fingerings(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        para(ui, "Every position of a scale, in any key, one at a time or the whole neck. Play one position, every position in turn, or intervals and groups.", pal().ink2);
+        let guitar = crate::instrument::cur().fretted;
+        para(
+            ui,
+            if guitar {
+                "Every position of a scale, in any key, one at a time or the whole neck. Play one position, every position in turn, or intervals and groups."
+            } else {
+                "A scale in any key, written for your instrument. Play it straight, in intervals or in groups."
+            },
+            pal().ink2,
+        );
         let sharps = lines::key_sharps(self.pf_root);
         if let Some(pc) = Self::note_row(ui, "KEY", self.pf_root, sharps) {
             self.pf_root = pc;
@@ -1139,6 +1169,13 @@ impl App {
         let si = order[order.iter().position(|i| scales[*i].1 == self.pf_scale).unwrap_or(0)];
         let steps = scales[si].2.clone();
         let root = self.pf_root;
+        // not a guitar: no positions, the scale in your range
+        if !guitar {
+            self.scale_in_range(ui, acts, root, &steps, sharps);
+            ui.add_space(10.0);
+            self.coltrane_tune(ui, acts);
+            return;
+        }
         const SYSTEMS: [&str; 5] =
             ["5 POSITIONS (CAGED)", "2 NOTES PER STRING", "3 NOTES PER STRING", "4 NOTES PER STRING", "ROOT UNDER A FINGER"];
         if let Some(i) = crate::choice_line(ui, "pf_sys", "SYSTEM", &SYSTEMS, (self.pf_sys as usize).min(4), 260.0) {
@@ -1353,6 +1390,40 @@ impl App {
         self.coltrane_tune(ui, acts);
     }
 
+    /// SCALES & PATTERNS (anything but the guitar): the scale from a root in your range, straight or in a pattern,
+    /// one or two octaves, up, down or both.
+    fn scale_in_range(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, root: i32, steps: &[i32], sharps: bool) {
+        let inst = crate::instrument::cur();
+        let names: Vec<&str> = lines::SCALE_PATTERNS.iter().map(|p| p.0).collect();
+        let pat = (self.pf_play as usize).saturating_sub(2).min(names.len() - 1);
+        if let Some(i) = crate::choice_line(ui, "pf_play", "PLAY", &names, pat, 260.0) {
+            self.pf_play = i as u8 + 2;
+        }
+        let pat = (self.pf_play as usize).saturating_sub(2).min(names.len() - 1);
+        crate::views::dim_line(ui, &crate::font::as_label(lines::SCALE_PATTERNS[pat].1), 1.0, pal().ink2);
+        if let Some(i) = crate::choice_line(ui, "sc_dir", "DIRECTION", &lines::DIRECTIONS, self.sc_dir, 220.0) {
+            self.sc_dir = i;
+        }
+        if let Some(i) = crate::choice_line(ui, "sc_oct", "RANGE", &["1 OCTAVE", "2 OCTAVES"], self.sc_oct.saturating_sub(1), 220.0) {
+            self.sc_oct = i + 1;
+        }
+        // from the lowest root in your range (the staff moves it by octaves if more of it fits higher or lower)
+        let low = inst.lo + (root - inst.lo).rem_euclid(12);
+        let notes = lines::scale_line(low, steps, pat, self.sc_oct.max(1), self.sc_dir);
+        let playing = self.seq_now("line");
+        let keys: Vec<i32> = match playing.and_then(|i| notes.get(i)) {
+            Some(m) => vec![*m],
+            None => steps.iter().map(|x| 48 + root.rem_euclid(12) + x).collect(),
+        };
+        let pw = ui.available_width().min(720.0);
+        let (pr, _) = ui.allocate_exact_size(Vec2::new(pw, 70.0), Sense::hover());
+        crate::fretboard::piano_span(ui, pr, &keys, false, "pf_piano", Some(root.rem_euclid(12)), 36, 4);
+        ui.add_space(6.0);
+        let key = format!("pfx:{}:{}:{}:{}:{}:{}", self.pf_scale, root, pat, self.sc_dir, self.sc_oct, inst.name);
+        self.line_player(ui, acts, &notes, &key);
+        crate::lines_ui::line_score(ui, acts, &notes, self.ln_sub as usize, sharps, playing, None);
+    }
+
     /// COLTRANE CELLS THROUGH A TUNE: one four-note cell a chord (two beats, in eighths), each from that chord's own
     /// scale and starting near where the last one ended - the way he ran them through Giant Steps and Countdown.
     fn coltrane_tune(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
@@ -1517,6 +1588,10 @@ pub(crate) struct NeckDot {
 /// The neck lying down (high string on top), frets 0 to 17, with these dots; `lit` is ringed brightly (the note
 /// sounding).
 pub(crate) fn neck_view(ui: &mut egui::Ui, dots: &[NeckDot], lit: Option<Spot>) {
+    // (the guitar's neck: nothing for another instrument)
+    if !crate::instrument::cur().fretted {
+        return;
+    }
     let w = ui.available_width().min(1100.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 190.0), Sense::hover());
     let neck = Rect::from_min_max(rect.min + Vec2::new(34.0, 10.0), rect.max - Vec2::new(8.0, 26.0));

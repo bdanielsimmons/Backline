@@ -13,6 +13,45 @@ pub(crate) const CLEF: [&str; 18] = [
     "#.#.#.#.", ".#..#.#.", "..###...", "....#...", "....#...", "..#.#...", "..##....", "........",
 ];
 
+/// A bass clef in dots.
+pub(crate) const BASS_CLEF: [&str; 9] =
+    [".###....", "#...#..#", "#....#..", ".....#.#", "....#...", "...#....", "..#.....", ".#......", "#......."];
+
+/// An alto (C) clef in dots: its point on the middle line.
+pub(crate) const ALTO_CLEF: [&str; 9] =
+    ["##.#.##.", "##.##..#", "##.#...#", "##.#..#.", "##.##...", "##.#..#.", "##.#...#", "##.##..#", "##.#.##."];
+
+/// The clef at the start of a staff whose top line is at `top`, `g` between lines; `x` its left edge.
+pub(crate) fn clef_at(p: &egui::Painter, x: f32, top: f32, g: f32, clef: crate::instrument::Clef) {
+    use crate::instrument::Clef;
+    match clef {
+        Clef::Treble => pixmap(p, Pos2::new(x, top - 1.7 * g), 7.4 * g / CLEF.len() as f32, &CLEF, pal().ink),
+        Clef::Bass => pixmap(p, Pos2::new(x, top - 0.1 * g), 0.4 * g, &BASS_CLEF, pal().ink),
+        Clef::Alto => pixmap(p, Pos2::new(x, top), 4.0 * g / ALTO_CLEF.len() as f32, &ALTO_CLEF, pal().ink),
+    }
+}
+
+/// Where a note sits for the instrument picked: its written step (octave * 7 + letter) and accidental, from how it
+/// sounds (`m`, already moved into the instrument's range).
+pub(crate) fn written_step(m: i32, sharps: bool) -> (i32, i32) {
+    let (letter, acc, oct) = lines::spell(m + crate::instrument::cur().up, sharps);
+    (oct * 7 + letter, acc)
+}
+
+/// A note's name as it's written for the instrument picked (Bb horns a step up, Eb horns a 6th).
+pub(crate) fn written_name(m: i32, sharps: bool, flat: &str) -> String {
+    let (letter, acc, _) = lines::spell(m + crate::instrument::cur().up, sharps);
+    format!(
+        "{}{}",
+        ["C", "D", "E", "F", "G", "A", "B"][letter as usize],
+        match acc {
+            1 => "#",
+            -1 => flat,
+            _ => "",
+        }
+    )
+}
+
 /// A sharp (two upright strokes crossed by two rising ones) or a flat (an upright stroke with a bowl at its foot),
 /// drawn beside a note head at `c`, sized to the staff gap `g`.
 pub(crate) fn accidental(p: &egui::Painter, c: Pos2, acc: i32, g: f32, col: Color32) {
@@ -50,10 +89,10 @@ pub(crate) fn accidental(p: &egui::Painter, c: Pos2, acc: i32, g: f32, col: Colo
     }
 }
 
-/// A chord written on a staff, as guitar music is (an octave above how it sounds): its notes stacked, a note a
-/// step from the one below set beside it, the accidentals kept clear of each other; each note named with its
-/// degree in a column beside it, and the chord's tab when it has one ((string, fret) per note). `label` names a
-/// note's degree.
+/// A chord written on a staff for the instrument picked (guitar music an octave above how it sounds, a Bb horn's a
+/// step up, in its clef): its notes stacked, a note a step from the one below set beside it, the accidentals kept
+/// clear of each other; each note named (as written) with its degree in a column beside it, and on the guitar the
+/// chord's tab when it has one ((string, fret) per note). `label` names a note's degree.
 pub(crate) fn chord_staff(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -71,6 +110,12 @@ pub(crate) fn chord_staff(
     let mut ns: Vec<(i32, Option<(usize, u8)>)> = notes.to_vec();
     ns.sort_by_key(|n| n.0);
     ns.dedup_by_key(|n| n.0);
+    // written for the instrument picked: its clef, its key, moved by octaves into its range
+    let inst = crate::instrument::cur();
+    let pitches: Vec<i32> = ns.iter().map(|n| n.0).collect();
+    let shift = crate::instrument::fit(inst, &pitches);
+    let sharps = crate::instrument::written_sharps(inst, &pitches, sharps);
+    let base = inst.clef.bottom();
     // the staff, upright in the middle of the box
     let top = rect.center().y - 2.0 * g;
     let bottom = top + 4.0 * g;
@@ -80,28 +125,31 @@ pub(crate) fn chord_staff(
         let y = top + k as f32 * g;
         p.line_segment([Pos2::new(rect.min.x + 6.0, y), Pos2::new(rect.min.x + staff_w, y)], line);
     }
-    pixmap(p, Pos2::new(rect.min.x + 10.0, top - 1.7 * g), 7.4 * g / CLEF.len() as f32, &CLEF, pal().ink);
+    clef_at(p, rect.min.x + 10.0, top, g, inst.clef);
+    // (a horn's part says so)
+    if inst.transposes() {
+        ptext(p, Pos2::new(rect.min.x + 6.0, rect.min.y + 8.0), Align::Min, &format!("{} {}", inst.key, inst.name), 0.8, pal().ink2);
+    }
     let x = rect.min.x + staff_w * 0.72;
     let mut last: Option<(i32, bool)> = None;
     let mut acc_cols: Vec<(i32, usize)> = Vec::new();
     let ink = pal().ink;
     for (m, _) in &ns {
-        let (letter, acc, oct) = lines::spell(m + 12, sharps);
-        let step = oct * 7 + letter;
-        let y = bottom - (step - 30) as f32 * g / 2.0;
+        let (step, acc) = written_step(m + shift, sharps);
+        let y = bottom - (step - base) as f32 * g / 2.0;
         // a second above the note under it: set to the right of the stem side
         let beside = last.is_some_and(|(s, b)| step - s == 1 && !b);
         let hx = if beside { x + g * 1.15 } else { x };
         last = Some((step, beside));
-        let mut s = 28;
+        let mut s = base - 2;
         while s >= step {
-            let ly = bottom - (s - 30) as f32 * g / 2.0;
+            let ly = bottom - (s - base) as f32 * g / 2.0;
             p.line_segment([Pos2::new(x - 8.0, ly), Pos2::new(x + 8.0 + if beside { g } else { 0.0 }, ly)], line);
             s -= 2;
         }
-        let mut s = 40;
+        let mut s = base + 10;
         while s <= step {
-            let ly = bottom - (s - 30) as f32 * g / 2.0;
+            let ly = bottom - (s - base) as f32 * g / 2.0;
             p.line_segment([Pos2::new(x - 8.0, ly), Pos2::new(x + 8.0 + if beside { g } else { 0.0 }, ly)], line);
             s += 2;
         }
@@ -119,22 +167,13 @@ pub(crate) fn chord_staff(
     let col_top = rect.center().y - row_h * ns.len() as f32 / 2.0 + row_h / 2.0;
     for (k, (m, _)) in ns.iter().rev().enumerate() {
         let y = col_top + k as f32 * row_h;
-        let (letter, acc, _) = lines::spell(*m, sharps);
-        let name = format!(
-            "{}{}",
-            ["C", "D", "E", "F", "G", "A", "B"][letter as usize],
-            match acc {
-                1 => "#",
-                -1 => "\u{266D}",
-                _ => "",
-            }
-        );
+        let name = written_name(*m, sharps, "\u{266D}");
         let (deg, col) = label(*m);
         ptext(p, Pos2::new(names_x, y), Align::Min, &name, 1.5, pal().ink);
         ptext(p, Pos2::new(names_x + 34.0, y), Align::Min, &deg, 1.5, col);
     }
-    // the tab: high E on top, the frets in a column
-    if ns.iter().any(|n| n.1.is_some()) {
+    // the tab (the guitar's only): high E on top, the frets in a column
+    if inst.fretted && ns.iter().any(|n| n.1.is_some()) {
         let tx = names_x + 80.0;
         let tg = (rect.height() - 24.0) / 6.0;
         let ty0 = rect.center().y - 2.5 * tg;

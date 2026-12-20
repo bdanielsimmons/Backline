@@ -157,7 +157,10 @@ impl App {
         {
             self.tp_mode = i as u8;
         }
-        if let Some(i) = crate::choice_line(ui, "tp_where", "WHERE", &WHERE, (self.tp_where as usize).min(2), 220.0) {
+        if !crate::instrument::cur().fretted {
+            // (positions and string sets are the guitar's: on anything else they're played anywhere)
+            self.tp_where = 2;
+        } else if let Some(i) = crate::choice_line(ui, "tp_where", "WHERE", &WHERE, (self.tp_where as usize).min(2), 220.0) {
             self.tp_where = i as u8;
         }
         if self.tp_where == 1 {
