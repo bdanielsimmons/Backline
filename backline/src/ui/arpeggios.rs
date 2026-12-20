@@ -163,7 +163,7 @@ pub(crate) fn tune_line(changes: &[String], kind: usize) -> Vec<(String, i32, Ve
 impl App {
     /// ARPEGGIOS: a chord's notes inside its scale, in the scale's positions, seen and played; and through a tune.
     pub(crate) fn arpeggios(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        let guitar = crate::instrument::cur().fretted;
+        let guitar = crate::instrument::fretted();
         para(
             ui,
             if guitar {
@@ -248,21 +248,9 @@ impl App {
             .chain(std::iter::once("WHOLE NECK".to_string()))
             .collect();
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
-        ui.horizontal(|ui| {
-            crate::views::form_label(ui, "SHOW");
-            let pick = (self.ar_pos as usize).min(np);
-            if retro_btn_w(ui, "<", 34.0, false).tip("Previous position").clicked() {
-                self.ar_pos = ((pick + np) % (np + 1)) as u8;
-            }
-            let widest = shown.iter().map(|s| crate::font::text_w(s, 2.0)).fold(0.0, f32::max) + 56.0;
-            if let Some(i) = crate::dropdown_fixed(ui, "ar_pos", &shown, pick, widest.min(ui.available_width() - 60.0).max(200.0))
-            {
-                self.ar_pos = i as u8;
-            }
-            if retro_btn_w(ui, ">", 34.0, false).tip("Next position").clicked() {
-                self.ar_pos = ((pick + 1) % (np + 1)) as u8;
-            }
-        });
+        if let Some(i) = crate::step_line(ui, "ar_pos", "SHOW", &shown, self.ar_pos as usize, ("Previous position", "Next position")) {
+            self.ar_pos = i as u8;
+        }
         let pick = (self.ar_pos as usize).min(np);
 
         // ---- what to play

@@ -193,6 +193,41 @@ pub(crate) fn group_tabs(groups: &[(&'static str, &[(u8, &'static str)])]) -> (V
     (names, tips)
 }
 
+/// A group of a place's pages (CHORDS, LINES): its name and its pages, each by number and name.
+pub(crate) type PageGroup = (&'static str, &'static [(u8, &'static str)]);
+
+/// The ALL PAGES list: its lines, where each heading goes in, and where each line takes you.
+type PageList = (Vec<&'static str>, Vec<(usize, &'static str)>, Vec<Go>);
+
+/// One step of a page's path (`page_path`): its words, its list (headed: `heads`), the one in the list you're on,
+/// whether it's the page you're on (the last step), and where picking from its list takes you.
+pub(crate) struct Step {
+    id: &'static str,
+    face: &'static str,
+    items: Vec<&'static str>,
+    heads: Vec<(usize, &'static str)>,
+    sel: usize,
+    last: bool,
+    to: StepTo,
+}
+
+/// Where a step's list takes you: a place in the side list, one of the place's pages (as ALL PAGES lists them), or
+/// one of CHORDS' or LINES' pages.
+enum StepTo {
+    Place(Vec<u8>),
+    Page(Vec<Go>),
+    Tab(Vec<u8>),
+}
+
+/// How much room `steps` of a page's path need to be drawn whole: each step, the marks between them and the gaps,
+/// and what `crumb` keeps free past the last.
+pub(crate) fn path_w(ui: &egui::Ui, steps: &[Step]) -> f32 {
+    let n = steps.len() as f32;
+    let gap = ui.spacing().item_spacing.x;
+    let words: f32 = steps.iter().map(|s| crate::crumb_w(s.face, !s.items.is_empty())).sum();
+    words + (n - 1.0).max(0.0) * (crate::CRUMB_SEP_W + 2.0 * gap) + crate::crumb_pad()
+}
+
 /// The heading a section's pages sit under in the ALL PAGES list (`go_list`).
 fn go_head(sec: Sec) -> &'static str {
     match sec {
@@ -233,7 +268,7 @@ enum Go {
 const ANY: u8 = 255;
 
 /// The ALL PAGES list: every PRACTICE page under its tab's name (as headings), a page's own tabs set in under it.
-fn go_list(plan: bool, book: bool) -> (Vec<&'static str>, Vec<(usize, &'static str)>, Vec<Go>) {
+fn go_list(plan: bool, book: bool) -> PageList {
     use Go::*;
     let mut diary = vec![("DIARY", Diary(0)), ("ROUTINE", Diary(1)), ("LISTENING", Diary(2))];
     if plan {
@@ -280,7 +315,7 @@ fn go_list(plan: bool, book: bool) -> (Vec<&'static str>, Vec<(usize, &'static s
             vec![
                 ("SLONIMSKY'S DIARY", Lines(0)),
                 ("ATONAL", Lines(5)),
-                (if crate::instrument::cur().fretted { "SCALE FINGERINGS" } else { "SCALES & PATTERNS" }, Lines(1)),
+                (if crate::instrument::fretted() { "SCALE FINGERINGS" } else { "SCALES & PATTERNS" }, Lines(1)),
                 ("ARPEGGIOS", Lines(4)),
                 ("PENTATONICS & MORE", Lines(2)),
                 ("SUPERIMPOSE", Lines(3)),
@@ -292,7 +327,7 @@ fn go_list(plan: bool, book: bool) -> (Vec<&'static str>, Vec<(usize, &'static s
     if let Some(chords) = groups.iter_mut().find(|g| g.0 == "CHORDS") {
         let at = chords.1.iter().position(|p| p.0 == "SCALE HARMONY").unwrap_or(chords.1.len());
         // (the neck's notes: the guitar's only)
-        let neck = crate::instrument::cur().fretted.then_some(("NOTES ON THE NECK", Chords(11, ANY)));
+        let neck = crate::instrument::fretted().then_some(("NOTES ON THE NECK", Chords(11, ANY)));
         chords.1.splice(at..at, book.iter().copied().chain(neck));
     }
     let (mut items, mut heads, mut gos) = (Vec::new(), Vec::new(), Vec::new());
@@ -308,7 +343,7 @@ fn go_list(plan: bool, book: bool) -> (Vec<&'static str>, Vec<(usize, &'static s
 
 impl App {
     /// The ALL PAGES list (every PRACTICE page, headed) and where you are in it (usize::MAX: not listed).
-    fn go_now(&mut self) -> (Vec<&'static str>, Vec<(usize, &'static str)>, Vec<Go>, usize) {
+    fn go_now(&mut self) -> (PageList, usize) {
         self.cb_load();
         let (items, heads, gos) = go_list(crate::plan::have_plan(), self.cb_book.is_some());
         let sub = |t: u8| match t {
@@ -334,12 +369,12 @@ impl App {
             Go::Chords(t, _) => gos.iter().position(|g| *g == Go::Chords(t, ANY)),
             _ => None,
         });
-        (items, heads, gos, sel.unwrap_or(usize::MAX))
+        ((items, heads, gos), sel.unwrap_or(usize::MAX))
     }
 
     /// ALL PAGES: every PRACTICE page in one list, the one you are on lit; picking one takes you straight there.
     pub(crate) fn go_to(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        let (items, heads, gos, sel) = self.go_now();
+        let ((items, heads, gos), sel) = self.go_now();
         // the button names the page you are on (cut short to fit), so it reads as where you are and the way to
         // the others; a page's own tab with its page ("Triads: Map")
         let face = match items.get(sel) {
@@ -362,17 +397,32 @@ impl App {
         }
     }
 
+    /// Switches the instrument you play (Preferences, or the side list's foot): its music is written in its key,
+    /// clef and range from now on, the chart in its key.
+    pub(crate) fn set_instrument(&mut self, i: usize) {
+        crate::instrument::set(i);
+        self.chart_tr = crate::instrument::cur().chart();
+        self.dirty = true;
+    }
+
     /// Where you are, as one path of plain words, all one size, the page you're on brighter: the side list's group
     /// (Repertoire, Theory, Daily), the place, and for CHORDS and LINES the page ("Theory › Chords › Chord Book").
     /// Each step with a small chevron opens a list: the group every place in the side list (so you can go anywhere),
     /// the place its pages (under their groups), the page the pages beside it. Stands in for the ALL PAGES button and
-    /// for CHORDS' and LINES' rows of tabs (`path_on`).
-    pub(crate) fn page_path(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        self.cb_load();
+    /// for CHORDS' and LINES' rows of tabs (`path_on`). `steps` from `path_steps` (all of them, or the last ones).
+    pub(crate) fn page_path(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, steps: &[Step]) {
         // (Hardware: the whole path on one lit screen, laid under it once its length is known)
         let screen = ui.painter().add(egui::Shape::Noop);
         let x0 = ui.cursor().min.x;
-        self.page_path_steps(ui, acts);
+        let mut picked = None;
+        for (k, s) in steps.iter().enumerate() {
+            if k > 0 {
+                crate::crumb_sep(ui);
+            }
+            if let Some(i) = crate::crumb(ui, s.id, s.face, &s.items, s.sel, &s.heads, s.last) {
+                picked = Some((k, i));
+            }
+        }
         if crate::hardware() {
             let (_, glass) = crate::skin::hw_screen();
             let y = ui.min_rect().center().y;
@@ -385,10 +435,25 @@ impl App {
                 ]),
             );
         }
+        let Some((k, i)) = picked else { return };
+        match &steps[k].to {
+            StepTo::Place(keys) if i != steps[k].sel => self.nav_go(keys[i], acts),
+            StepTo::Place(_) => {}
+            StepTo::Page(gos) => self.go_apply(gos[i], acts),
+            StepTo::Tab(tabs) => {
+                if self.sec == Sec::Chords {
+                    self.chords_tab = tabs[i];
+                } else {
+                    self.ln_tab = tabs[i];
+                }
+            }
+        }
     }
 
-    /// The path's steps (`page_path`).
-    fn page_path_steps(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
+    /// The steps of the page's path (`page_path`): the side list's group, the place, and for CHORDS and LINES the
+    /// page. Notes the page's own name for Streaming's big title (`path_title`).
+    pub(crate) fn path_steps(&mut self) -> Vec<Step> {
+        self.cb_load();
         let (group, name) = match self.sec {
             Sec::Tunes => ("Repertoire", "Tunes"),
             Sec::Chart => ("Repertoire", "Chart"),
@@ -416,45 +481,44 @@ impl App {
         heads.push((places.len(), "BACKLINE"));
         places.extend([("SETTINGS", 20), ("SKINS", 21)]);
         let here = places.iter().position(|p| p.0.eq_ignore_ascii_case(name)).unwrap_or(usize::MAX);
-        let names: Vec<&str> = places.iter().map(|p| p.0).collect();
-        if let Some(i) = crate::crumb(ui, "path_top", group, &names, here, &heads, false) {
-            if i != here {
-                self.nav_go(places[i].1, acts);
-            }
-        }
-        crate::crumb_sep(ui);
+        let mut steps = vec![Step {
+            id: "path_top",
+            face: group,
+            items: places.iter().map(|p| p.0).collect(),
+            heads,
+            sel: here,
+            last: false,
+            to: StepTo::Place(places.iter().map(|p| p.1).collect()),
+        }];
         // CHORDS and LINES: their pages in groups, and which is open
-        let groups: Option<(Vec<(&str, &[(u8, &str)])>, u8)> = match self.sec {
+        let groups: Option<(Vec<PageGroup>, u8)> = match self.sec {
             Sec::Chords => Some((crate::chords::chord_groups(self.cb_book.is_some()).to_vec(), self.chords_tab)),
             Sec::Lines => Some((crate::lines_ui::line_groups().to_vec(), self.ln_tab)),
             _ => None,
         };
-        let set = |me: &mut Self, t: u8| {
-            if me.sec == Sec::Chords {
-                me.chords_tab = t;
-            } else {
-                me.ln_tab = t;
-            }
-        };
         let Some((groups, tab)) = groups else {
             // 2 (the last): the place, listing its own pages from ALL PAGES (Diary: Routine, Listening...)
-            let (items, all_heads, gos, sel) = self.go_now();
+            let ((items, all_heads, gos), sel) = self.go_now();
             let mine: Vec<usize> = (0..items.len())
                 .filter(|&i| all_heads.iter().rev().find(|h| h.0 <= i).map(|h| h.1) == Some(go_head(self.sec)))
                 .collect();
-            let list: Vec<&str> = mine.iter().map(|&i| items[i].trim_start()).collect();
-            let cur = mine.iter().position(|&i| i == sel).unwrap_or(usize::MAX);
-            let shown: &[&str] = if list.len() > 1 { &list } else { &[] };
+            let list: Vec<&'static str> = if mine.len() > 1 { mine.iter().map(|&i| items[i].trim_start()).collect() } else { Vec::new() };
             self.path_title = name.to_string();
-            if let Some(k) = crate::crumb(ui, "path_place", name, shown, cur, &[], true) {
-                self.go_apply(gos[mine[k]], acts);
-            }
-            return;
+            steps.push(Step {
+                id: "path_place",
+                face: name,
+                items: list,
+                heads: Vec::new(),
+                sel: mine.iter().position(|&i| i == sel).unwrap_or(usize::MAX),
+                last: true,
+                to: StepTo::Page(mine.iter().map(|&i| gos[i]).collect()),
+            });
+            return steps;
         };
         // 2: the place, listing all its pages under their groups
-        let mut pages: Vec<&str> = Vec::new();
+        let mut pages: Vec<&'static str> = Vec::new();
         let mut nums: Vec<u8> = Vec::new();
-        let mut pheads: Vec<(usize, &str)> = Vec::new();
+        let mut pheads: Vec<(usize, &'static str)> = Vec::new();
         for (head, list) in &groups {
             pheads.push((pages.len(), *head));
             for (n, p) in list.iter() {
@@ -463,19 +527,22 @@ impl App {
             }
         }
         let at = nums.iter().position(|n| *n == tab).unwrap_or(usize::MAX);
-        if let Some(i) = crate::crumb(ui, "path_place", name, &pages, at, &pheads, false) {
-            set(self, nums[i]);
-        }
-        crate::crumb_sep(ui);
+        steps.push(Step { id: "path_place", face: name, items: pages, heads: pheads, sel: at, last: false, to: StepTo::Tab(nums) });
         // 3 (the last): the page, listing the pages beside it in its group
         let g = groups.iter().position(|g| g.1.iter().any(|p| p.0 == tab)).unwrap_or(0);
         let p = groups[g].1.iter().position(|p| p.0 == tab).unwrap_or(0);
-        let sibs: Vec<&str> = groups[g].1.iter().map(|p| p.1).collect();
-        let shown: &[&str] = if sibs.len() > 1 { &sibs } else { &[] };
+        let sibs: Vec<&'static str> = groups[g].1.iter().map(|p| p.1).collect();
         self.path_title = crate::winamp_ui::display_case(sibs[p]).into_owned();
-        if let Some(i) = crate::crumb(ui, "path_page", sibs[p], shown, p, &[(0, groups[g].0)], true) {
-            set(self, groups[g].1[i].0);
-        }
+        steps.push(Step {
+            id: "path_page",
+            face: sibs[p],
+            items: if sibs.len() > 1 { sibs } else { Vec::new() },
+            heads: vec![(0, groups[g].0)],
+            sel: p,
+            last: true,
+            to: StepTo::Tab(groups[g].1.iter().map(|p| p.0).collect()),
+        });
+        steps
     }
 
     /// Takes you to `g`, a page from the ALL PAGES list.

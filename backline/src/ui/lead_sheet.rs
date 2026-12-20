@@ -4,6 +4,14 @@
 use super::*;
 
 impl App {
+    /// Puts `chart` up on the Chart page as the one to practice (`title` its name), nothing picked in it, written in
+    /// the key of the instrument you play.
+    pub(crate) fn set_prac_chart(&mut self, title: String, chart: String) {
+        self.prac_chart = Some((title, chart));
+        self.chart_sel = None;
+        self.chart_tr = crate::instrument::cur().chart();
+    }
+
     // ---------------------------------------------------------- LEAD SHEET
     /// The lead sheet: a header (name, key, transpose, edit), the chart, and the band as one bar at the foot.
     pub(crate) fn chart_ui(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
@@ -93,11 +101,12 @@ impl App {
             // the key chip: every key, and the horn transpositions
             let tonic = chart::tonic(&key, &chart);
             let names = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+            let inst = crate::instrument::cur();
             let chip = match tonic {
                 Some(t) => format!("KEY {}", names[(t + self.chart_tr).rem_euclid(12) as usize]),
                 None if self.chart_tr == 0 => "CONCERT".to_string(),
                 // (your horn's part)
-                None if self.chart_tr == crate::instrument::cur().chart() => format!("{} PART", crate::instrument::cur().key),
+                None if self.chart_tr == inst.chart() => format!("{} PART", inst.key),
                 None => format!("+{}", self.chart_tr),
             };
             // (as wide as its widest key, so changing key moves nothing beside it)

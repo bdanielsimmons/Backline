@@ -490,6 +490,11 @@ pub fn named(p: &egui::Painter, r: Rect, name: &str, col: Color32) {
             pen.ring(&body);
             pen.dot(0.36, 0.64, 0.05);
         }
+        // a tuning fork: the instrument you play, whichever it is
+        "fork" => {
+            pen.line(&[(0.34, 0.06), (0.34, 0.44), (0.42, 0.56), (0.58, 0.56), (0.66, 0.44), (0.66, 0.06)]);
+            pen.line(&[(0.5, 0.56), (0.5, 0.94)]);
+        }
         "mini" => {
             pen.frame(0.08, 0.16, 0.92, 0.84, 0.06);
             pen.rect(0.5, 0.5, 0.84, 0.76, 0.03);

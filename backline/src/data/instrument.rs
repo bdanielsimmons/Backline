@@ -100,6 +100,21 @@ pub fn cur() -> &'static Instrument {
     &ALL[index()]
 }
 
+/// Picks the instrument by its name (as saved; one not in the list: the guitar).
+pub fn set_named(name: &str) {
+    set(ALL.iter().position(|i| i.name == name).unwrap_or(0));
+}
+
+/// The instruments' names, in the list's order (for a menu of them).
+pub fn names() -> Vec<&'static str> {
+    ALL.iter().map(|i| i.name).collect()
+}
+
+/// Whether the instrument picked is the guitar: its neck, tab and positions mean something.
+pub fn fretted() -> bool {
+    cur().fretted
+}
+
 /// The octave move (a multiple of 12) that puts a line (as it sounds) most inside the instrument's range: nothing
 /// under its lowest note if it can be helped (no going below the bottom, where going over the top is only hard), then
 /// the most notes in, then the smallest move. None for the guitar, whose lines are made for it.

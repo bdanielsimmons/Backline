@@ -63,9 +63,12 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if crate::test_hooks::hidden_test_copy() {
-            crate::test_hooks::fake_clicks(raw);
+            // (clicks still to come: keep drawing, or an idle window would never reach their time)
+            if crate::test_hooks::fake_clicks(raw) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
             crate::test_hooks::jumps_input(raw);
         }
         if cfg!(target_os = "macos") {

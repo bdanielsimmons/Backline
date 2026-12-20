@@ -1522,7 +1522,7 @@ impl App {
         });
         ui.horizontal_wrapped(|ui| {
             // (the tab and the position: the guitar's only, on a made-up line)
-            let guitar = self.rd_mode == 0 || crate::instrument::cur().fretted;
+            let guitar = self.rd_mode == 0 || crate::instrument::fretted();
             if guitar
                 && retro_btn(ui, "SHOW TAB", self.rd_tab).tip(if self.rd_tab { "Hide tab" } else { "Show tab in this position" }).clicked()
             {
@@ -1560,7 +1560,7 @@ impl App {
                 self.rd_map = !self.rd_map;
             }
         });
-        if self.rd_map && (self.rd_mode == 0 || crate::instrument::cur().fretted) {
+        if self.rd_map && (self.rd_mode == 0 || crate::instrument::fretted()) {
             ui.add_space(4.0);
             position_map(ui, tonic_of(mine.sig), mine.pos, mine.sig > 0);
         }
@@ -1795,7 +1795,7 @@ impl App {
 
     /// MADE-UP LINES: fresh lines in a key, position and rhythm level.
     fn rd_made_up(&mut self, ui: &mut egui::Ui) {
-        let guitar = crate::instrument::cur().fretted;
+        let guitar = crate::instrument::fretted();
         para(
             ui,
             if guitar {

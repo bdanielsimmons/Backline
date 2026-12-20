@@ -254,10 +254,10 @@ impl App {
                     self.bind_note = format!("{} is reserved (ESC, F1, F11, TAB, ENTER).", key_label(k));
                 } else {
                     let mut note = String::new();
-                    for j in 0..self.binds.len() {
-                        if j != slot && self.binds[j] == Some(k) {
-                            self.binds[j] = None;
-                            note = format!("{} was used by \"{}\", which now has no key.", key_label(k), CMDS[j].label);
+                    for (j, (b, cmd)) in self.binds.iter_mut().zip(CMDS.iter()).enumerate() {
+                        if j != slot && *b == Some(k) {
+                            *b = None;
+                            note = format!("{} was used by \"{}\", which now has no key.", key_label(k), cmd.label);
                         }
                     }
                     self.binds[slot] = Some(k);
@@ -298,11 +298,9 @@ impl App {
 
                         section_header(ui, "INSTRUMENT");
                         para(ui, "Music is written in its key, clef and range. The guitar's neck and tab show only for guitar.", pal().ink2);
-                        let names: Vec<&str> = crate::instrument::ALL.iter().map(|i| i.name).collect();
+                        let names: Vec<&str> = crate::instrument::names();
                         if let Some(i) = crate::choice_line(ui, "instrument", "YOU PLAY", &names, crate::instrument::index(), 220.0) {
-                            crate::instrument::set(i);
-                            self.chart_tr = crate::instrument::cur().chart();
-                            self.dirty = true;
+                            self.set_instrument(i);
                         }
 
                         section_header(ui, "STORAGE");

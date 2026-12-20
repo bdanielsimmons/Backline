@@ -486,9 +486,7 @@ impl App {
                     } else {
                         let bars: String =
                             self.hm_vamp.iter().map(|d| format!("| {} ", chords[(*d as usize).min(6)].2)).collect();
-                        self.prac_chart = Some((title.clone(), format!("T44 {}|", bars)));
-                        self.chart_sel = None;
-                        self.chart_tr = crate::instrument::cur().chart();
+                        self.set_prac_chart(title.clone(), format!("T44 {}|", bars));
                         // (you stay here, with what to play over each chord: the vamp waits on the Chart page)
                         self.toast("The vamp is on the Chart");
                         // a band already going starts again on the vamp

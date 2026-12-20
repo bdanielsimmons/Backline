@@ -1223,11 +1223,8 @@ impl App {
                 self.look_for = name;
                 self.look_tracks = tracks;
             }
-            Msg::TuneDetails(name, r) => {
-                if let Ok(w) = r {
-                    self.fill_details(&name, &w);
-                }
-            }
+            Msg::TuneDetails(name, Ok(w)) => self.fill_details(&name, &w),
+            Msg::TuneDetails(_, Err(_)) => {}
             Msg::RecordFound(key, r) => match r {
                 Ok(tracks) if !tracks.is_empty() => {
                     *self.store.listened.entry(key.clone()).or_insert(0) += 1;
@@ -1244,9 +1241,7 @@ impl App {
                 if self.find_tune(&name).is_none() && self.preview_tune.as_deref() == Some(name.as_str()) {
                     match r {
                         Ok((chart, _, _)) => {
-                            self.prac_chart = Some((name.to_uppercase(), chart));
-                            self.chart_sel = None;
-                            self.chart_tr = crate::instrument::cur().chart();
+                            self.set_prac_chart(name.to_uppercase(), chart);
                             self.open_chart();
                             self.chart_sugg.clear();
                         }

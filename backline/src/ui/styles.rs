@@ -405,12 +405,13 @@ impl App {
         };
         // (a narrow window, half a screen: the column gives way so the page keeps room to be read; the places down
         // the side fold to their strip of icons first, in library_ui)
-        let col_w = col_w.min(screen.width() - 520.0 * font::ui_scale()).max(320.0);
+        let col_w = col_w.min(screen.width() - 540.0 * font::ui_scale()).max(320.0);
         // (or as wide as you dragged it, as Classic's stack: the line between the page and the column; a double-click
         // gives it its own width back)
         let set = if self.practice { self.style_prac_col_w } else { self.style_col_w };
-        // (the library keeps at least 440 points: its pages read; a window too narrow for both, the column gives way)
-        let most = (screen.width() - 440.0 * font::ui_scale()).max(300.0);
+        // (the library's page keeps at least 440 points, past the side list's strip of icons and the panels' padding
+        // (100 more): its pages read; a window too narrow for both, the column gives way)
+        let most = (screen.width() - 540.0 * font::ui_scale()).max(300.0);
         let col_w = if set > 0.0 { set.within(300.0, most) } else { col_w };
         let edge = Rect::from_min_size(Pos2::new(screen.max.x - col_w - 7.0, screen.min.y + crate::FRAME_TOP), Vec2::new(12.0, screen.height() - crate::FRAME_TOP - bar_h));
         match crate::chrome::splitter(ctx, "split_style_col", edge, true) {

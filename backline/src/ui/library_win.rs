@@ -566,6 +566,16 @@ impl App {
         // the search box in this row: always without a skin; with one, on every Tidal page (Home, your Tidal
         // library, an album, an artist, a search's results), where the row holds only Back and Forward
         let inline_search = online && !side && (!crate::winamp_ui::chrome_on() || self.sec == Sec::Tidal);
+        // on a practice page with the side list (no tab row to hold it): the page's path ("Chords › Shapes › Chord
+        // Book"), standing in for ALL PAGES and the page's own rows of tabs
+        let pages = crate::practice_tools() && !tabs && !side && self.sec.practice();
+        self.path_on = pages;
+        let path = if pages { self.path_steps() } else { Vec::new() };
+        // (too long for this row: first it leaves out its first step, the side list's group (the side list shows it),
+        // then it wraps to a row of its own under it, as much of it as fits there (the page's own name at least);
+        // a step is only cut short when the page's name alone is too long for the row)
+        let whole_row = ui.available_width();
+        let mut own_row: Option<usize> = None;
         ui.horizontal(|ui| {
             for back in [true, false] {
                 let ok = self.can_go(back);
@@ -601,15 +611,14 @@ impl App {
                     }
                 }
             }
-            // on a practice page with the side list (no tab row to hold it): the page's path ("Chords › Shapes ›
-            // Chord Book"), standing in for ALL PAGES and the page's own rows of tabs
-            let pages = crate::practice_tools()
-                && !tabs
-                && !side
-                && self.sec.practice();
-            self.path_on = pages;
-            if pages {
-                self.page_path(ui, acts);
+            if !path.is_empty() {
+                let room = ui.available_width();
+                let fits = |skip: usize, room: f32| crate::views::path_w(ui, &path[skip..]) <= room;
+                if let Some(skip) = (0..path.len()).take(2).find(|&k| fits(k, room)) {
+                    self.page_path(ui, acts, &path[skip..]);
+                } else {
+                    own_row = Some((0..path.len()).find(|&k| fits(k, whole_row)).unwrap_or(path.len() - 1));
+                }
             }
             if inline_search {
                 let go_w = 54.0;
@@ -621,6 +630,10 @@ impl App {
                 }
             }
         });
+        if let Some(skip) = own_row {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| self.page_path(ui, acts, &path[skip..]));
+        }
         // a skin worn, anywhere else: the search box on a row of its own at the top of the page, when Search in the
         // side list asked for it (or the keyboard is in it)
         if crate::winamp_ui::chrome_on() && online && !side && !inline_search && (self.search_bar || self.ed.id == crate::tools::F_SEARCH) {

@@ -113,19 +113,9 @@ impl App {
         let n = shown.len();
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
         let mut pick = (self.tp_pos as usize).min(n - 1);
-        ui.horizontal(|ui| {
-            crate::views::form_label(ui, "POSITION");
-            if retro_btn_w(ui, "<", 34.0, false).tip("Previous position").clicked() {
-                pick = (pick + n - 1) % n;
-            }
-            let widest = shown.iter().map(|s| crate::font::text_w(s, 2.0)).fold(0.0, f32::max) + 56.0;
-            if let Some(i) = crate::dropdown_fixed(ui, "tp_pos", &shown, pick, widest.min(ui.available_width() - 60.0).max(200.0)) {
-                pick = i;
-            }
-            if retro_btn_w(ui, ">", 34.0, false).tip("Next position").clicked() {
-                pick = (pick + 1) % n;
-            }
-        });
+        if let Some(i) = crate::step_line(ui, "tp_pos", "POSITION", &shown, pick, ("Previous position", "Next position")) {
+            pick = i;
+        }
         self.tp_pos = pick as u8;
         // where the chord's root is in it (as SCALE FINGERINGS names its positions)
         let note = if pick < np {
@@ -157,7 +147,7 @@ impl App {
         {
             self.tp_mode = i as u8;
         }
-        if !crate::instrument::cur().fretted {
+        if !crate::instrument::fretted() {
             // (positions and string sets are the guitar's: on anything else they're played anywhere)
             self.tp_where = 2;
         } else if let Some(i) = crate::choice_line(ui, "tp_where", "WHERE", &WHERE, (self.tp_where as usize).min(2), 220.0) {
@@ -465,8 +455,10 @@ impl App {
             None => (Vec::new(), HashMap::new()),
         };
         // each chord: its root and notes, and its pair (worked out once a chord name)
-        let mut memo: HashMap<String, Option<(i32, Vec<i32>, Triad, Triad)>> = HashMap::new();
-        let mut info: Vec<Option<(i32, Vec<i32>, Triad, Triad)>> = Vec::new();
+        // (a chord's root, its notes and its two triads)
+        type Paired = Option<(i32, Vec<i32>, Triad, Triad)>;
+        let mut memo: HashMap<String, Paired> = HashMap::new();
+        let mut info: Vec<Paired> = Vec::new();
         for (name, _) in &chords {
             let got = memo
                 .entry(name.clone())

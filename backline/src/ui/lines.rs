@@ -266,12 +266,12 @@ pub(crate) fn line_score_marked(
 
 /// LINES' pages in three groups (each page keeps its own number). Page 1 is SCALE FINGERINGS on the guitar, the
 /// scales in your range on anything else.
-pub(crate) fn line_groups() -> [(&'static str, &'static [(u8, &'static str)]); 3] {
+pub(crate) fn line_groups() -> [crate::views::PageGroup; 3] {
     const GUITAR: &[(u8, &str)] = &[(1, "SCALE FINGERINGS"), (4, "ARPEGGIOS"), (2, "PENTATONICS & MORE")];
     const OTHER: &[(u8, &str)] = &[(1, "SCALES & PATTERNS"), (4, "ARPEGGIOS"), (2, "PENTATONICS & MORE")];
     [
         ("PATTERNS", &[(0, "SLONIMSKY'S DIARY"), (5, "ATONAL")]),
-        ("SCALES", if crate::instrument::cur().fretted { GUITAR } else { OTHER }),
+        ("SCALES", if crate::instrument::fretted() { GUITAR } else { OTHER }),
         ("OVER CHORDS", &[(3, "SUPERIMPOSE"), (6, "TRIAD PAIRS")]),
     ]
 }
@@ -843,9 +843,7 @@ impl App {
         } else {
             format!("{} IN {}", prog, theory::note_name(key, lines::key_sharps(key)))
         };
-        self.prac_chart = Some((title, lines::progression_chart(prog, key, minor, sev, all)));
-        self.chart_sel = None;
-        self.chart_tr = crate::instrument::cur().chart();
+        self.set_prac_chart(title, lines::progression_chart(prog, key, minor, sev, all));
         self.prog_ask = None;
         acts.push(Action::OpenChart);
     }

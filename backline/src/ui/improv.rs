@@ -248,7 +248,7 @@ impl App {
     /// PENTATONICS & MORE: the positions of a small scale in any key - pentatonics, hexatonics (triad pairs among
     /// them), the diminished scales - with labels, the spices, and exercises to play over the scale's chord.
     pub(crate) fn pentatonics(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        let guitar = crate::instrument::cur().fretted;
+        let guitar = crate::instrument::fretted();
         para(
             ui,
             if guitar {
@@ -1081,7 +1081,7 @@ impl App {
     /// SCALE FINGERINGS: any scale's positions across the neck - five CAGED positions, or 2, 3 or 4 notes a string -
     /// one at a time or all at once, played, or shifted through one after another.
     pub(crate) fn fingerings(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        let guitar = crate::instrument::cur().fretted;
+        let guitar = crate::instrument::fretted();
         para(
             ui,
             if guitar {
@@ -1137,7 +1137,7 @@ impl App {
             crate::views::form_label(ui, "SCALE");
             let widest = names.iter().map(|s| crate::font::text_w(s, 2.0)).fold(0.0, f32::max) + 56.0;
             if let Some(i) =
-                crate::dropdown_fixed(ui, "pf_scale", &names, cur, widest.min(ui.available_width() - 60.0).max(200.0))
+                crate::dropdown_fixed(ui, "pf_scale", &names, cur, widest.min(ui.available_width() - 60.0).max(100.0))
             {
                 self.pf_scale = scales[order[i]].1.to_string();
                 self.pf_pos = 0;
@@ -1221,21 +1221,10 @@ impl App {
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
         // (the choices to step through: every position and the whole neck, or every fingering)
         let n_show = shown.len().max(1);
-        ui.horizontal(|ui| {
-            crate::views::form_label(ui, "SHOW");
-            let pick = (self.pf_pos as usize).min(n_show - 1);
-            if retro_btn_w(ui, "<", 34.0, false).tip(if whole { "Previous position" } else { "Previous fingering" }).clicked() {
-                self.pf_pos = ((pick + n_show - 1) % n_show) as u8;
-            }
-            let widest = shown.iter().map(|s| crate::font::text_w(s, 2.0)).fold(0.0, f32::max) + 56.0;
-            if let Some(i) = crate::dropdown_fixed(ui, "pf_pos", &shown, pick, widest.min(ui.available_width() - 60.0).max(200.0))
-            {
-                self.pf_pos = i as u8;
-            }
-            if retro_btn_w(ui, ">", 34.0, false).tip(if whole { "Next position" } else { "Next fingering" }).clicked() {
-                self.pf_pos = ((pick + 1) % n_show) as u8;
-            }
-        });
+        let tips = if whole { ("Previous position", "Next position") } else { ("Previous fingering", "Next fingering") };
+        if let Some(i) = crate::step_line(ui, "pf_pos", "SHOW", &shown, self.pf_pos as usize, tips) {
+            self.pf_pos = i as u8;
+        }
         if let Some(i) =
             crate::choice_line(ui, "pf_label", "LABELS", &["DEGREES", "NOTES", "FINGERS"], self.pf_label as usize, 260.0)
         {
@@ -1589,7 +1578,7 @@ pub(crate) struct NeckDot {
 /// sounding).
 pub(crate) fn neck_view(ui: &mut egui::Ui, dots: &[NeckDot], lit: Option<Spot>) {
     // (the guitar's neck: nothing for another instrument)
-    if !crate::instrument::cur().fretted {
+    if !crate::instrument::fretted() {
         return;
     }
     let w = ui.available_width().min(1100.0);

@@ -6,6 +6,10 @@ use super::*;
 /// The side list as a slim strip of icons (points, at the app's size).
 pub(crate) const NAV_RAIL: f32 = 58.0;
 
+/// The side list's instrument row: its list's id and its row's number (not a place: it opens the list).
+const NAV_INST: &str = "nav_inst";
+const NAV_INST_KEY: u8 = 23;
+
 /// The narrowest the whole side list goes: room for its name and the Listen / Practice switch, nothing cut.
 pub(crate) fn nav_least() -> f32 {
     let sc = font::ui_scale();
@@ -74,11 +78,17 @@ impl App {
         if let Some(name) = peer.as_deref() {
             rows.extend([("", "Linked devices", false, 0), ("globe", name, there, 8)]);
         }
-        let foot = [
+        // (with the practice tools: the instrument you play first, a list to switch it, a click from every staff)
+        let inst = crate::winamp_ui::display_case(crate::instrument::cur().name).into_owned();
+        let mut foot: Vec<(&str, &str, bool, u8)> = Vec::new();
+        if practice_tools() {
+            foot.push(("fork", &inst, crate::list_open(ui.ctx(), NAV_INST), NAV_INST_KEY));
+        }
+        foot.extend([
             ("gear", "Settings", self.side == Some(Side::Backline), 20u8),
             ("skins", "Skins", self.side == Some(Side::Skins), 21),
             ("log", "Log", self.side == Some(Side::Log), 22),
-        ];
+        ]);
         let top = head_y + 14.0;
         let heads = rows.iter().filter(|r| r.0.is_empty()).count() as f32;
         let items = (rows.len() + foot.len()) as f32 - heads;
@@ -97,11 +107,11 @@ impl App {
         let lp = p.with_clip_rect(clip.intersect(p.clip_rect()));
         let mut y = top - self.nav_off;
         let mut hit: Option<u8> = None;
-        let row = |y: f32, (icon, name, on, key): (&str, &str, bool, u8), hit: &mut Option<u8>| {
+        let row = |y: f32, (icon, name, on, key): (&str, &str, bool, u8), hit: &mut Option<u8>| -> Option<egui::Response> {
             let rr = Rect::from_min_size(Pos2::new(r.min.x + 6.0, y), Vec2::new(r.width() - 12.0, rh - 2.0));
             // (scrolled out of its place: not drawn, not clickable)
             if rr.max.y < clip.min.y || rr.min.y > clip.max.y {
-                return;
+                return None;
             }
             let resp =
                 ui.interact(rr, ui.id().with(("side_nav", key)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -140,12 +150,23 @@ impl App {
             } else {
                 crate::vicon::named(&lp, Rect::from_center_size(Pos2::new(rr.min.x + 18.0 * sc, rr.center().y), size), icon, col);
                 let tx = rr.min.x + 36.0 * sc;
-                ptext_fit(&lp, Pos2::new(tx, rr.center().y), Align::Min, name, 1.8, rr.max.x - tx - 4.0, col);
+                // (the instrument: a chevron at the end, as a dropdown has)
+                let menu = if key == NAV_INST_KEY { 18.0 } else { 0.0 };
+                ptext_fit(&lp, Pos2::new(tx, rr.center().y), Align::Min, name, 1.8, rr.max.x - tx - 4.0 - menu, col);
+                if menu > 0.0 {
+                    crate::chevron(&lp, Pos2::new(rr.max.x - 11.0, rr.center().y + 1.0), 3.0, col);
+                }
             }
-            let resp = if mini { resp.tip(name) } else { resp };
+            let resp = match (key == NAV_INST_KEY, mini) {
+                (true, true) => resp.tip(format!("Instrument: {}", name)),
+                (true, false) => resp.tip("Instrument"),
+                (false, true) => resp.tip(name),
+                (false, false) => resp,
+            };
             if resp.clicked() {
                 *hit = Some(key);
             }
+            Some(resp)
         };
         for it in rows {
             if it.0.is_empty() {
@@ -165,7 +186,7 @@ impl App {
                 y += rh * 0.6;
                 continue;
             }
-            row(y, it, &mut hit);
+            let _ = row(y, it, &mut hit);
             y += rh;
         }
         // Backline's own pages, at the foot
@@ -174,11 +195,23 @@ impl App {
             [Pos2::new(r.min.x + 12.0, y - 6.0), Pos2::new(r.max.x - 12.0, y - 6.0)],
             Stroke::new(1.0_f32, pal().panel_dk),
         );
+        let mut inst_at = None;
         for it in foot {
-            row(y, it, &mut hit);
+            let resp = row(y, it, &mut hit);
+            if it.3 == NAV_INST_KEY {
+                inst_at = resp;
+            }
             y += rh;
         }
-        if let Some(k) = hit {
+        // the instrument's list, over the side list (it opens upward, from the foot)
+        if let Some(resp) = inst_at {
+            let names: Vec<&str> = crate::instrument::names();
+            let rect = if mini { Rect::from_min_size(resp.rect.min, Vec2::new(170.0 * sc, resp.rect.height())) } else { resp.rect };
+            if let Some(i) = crate::list_popup(ui, NAV_INST, rect, &resp, &names, crate::instrument::index()) {
+                self.set_instrument(i);
+            }
+        }
+        if let Some(k) = hit.filter(|k| *k != NAV_INST_KEY) {
             self.nav_go(k, acts);
         }
     }

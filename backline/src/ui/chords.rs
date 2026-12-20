@@ -7,12 +7,15 @@ pub(crate) use crate::fretboard::*;
 use crate::theory;
 use crate::views::field;
 
+/// A chord by name with a grip for it (a fret a string, low E first), its root and its notes.
+type NamedGrip = (String, [Option<u8>; 6], i32, Vec<i32>);
+
 /// CHORDS' pages in three groups (each page keeps its own number); THE CHORD BOOK only when its file is in Backline's
 /// folder (`book`), NOTES ON THE NECK only for the guitar.
-pub(crate) fn chord_groups(book: bool) -> [(&'static str, &'static [(u8, &'static str)]); 3] {
+pub(crate) fn chord_groups(book: bool) -> [crate::views::PageGroup; 3] {
     const SHAPES: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS"), (11, "NOTES ON THE NECK")];
     const SHAPES_BOOK: &[(u8, &str)] = &[(2, "TRIADS"), (3, "VOICINGS"), (4, "CLUSTERS"), (10, "CHORD BOOK"), (11, "NOTES ON THE NECK")];
-    let neck = crate::instrument::cur().fretted;
+    let neck = crate::instrument::fretted();
     let shapes = match (book, neck) {
         (true, true) => SHAPES_BOOK,
         (true, false) => &SHAPES_BOOK[..4],
@@ -37,7 +40,7 @@ impl App {
         if self.chords_tab == 10 && self.cb_book.is_none() {
             self.chords_tab = 4;
         }
-        if self.chords_tab == 11 && !crate::instrument::cur().fretted {
+        if self.chords_tab == 11 && !crate::instrument::fretted() {
             self.chords_tab = 2;
         }
         // (the page's path over the page does the work of these two rows when it shows)
@@ -185,7 +188,7 @@ impl App {
             title_line(ui, &notes.join("   "), 2.0, pal().ink2);
             ui.add_space(8.0);
             // (the neck and the grips: the guitar's only)
-            let guitar = crate::instrument::cur().fretted;
+            let guitar = crate::instrument::fretted();
             if guitar {
                 section_header(ui, "ON THE NECK");
                 let w = ui.available_width();
@@ -739,7 +742,7 @@ impl App {
         strings: &[usize],
         drop: &[usize],
         reach: u8,
-    ) -> Vec<(String, [Option<u8>; 6], i32, Vec<i32>)> {
+    ) -> Vec<NamedGrip> {
         let mut out = Vec::new();
         let mut at = 5.0_f32;
         for name in names {
@@ -761,7 +764,7 @@ impl App {
     fn grip_row(
         ui: &mut egui::Ui,
         acts: &mut Vec<Action>,
-        grips: &[(String, [Option<u8>; 6], i32, Vec<i32>)],
+        grips: &[NamedGrip],
         lit: Option<usize>,
     ) {
         // as many to a row as fit in what can be seen (the panel can be wider than its visible part)
@@ -1004,8 +1007,8 @@ impl App {
         let mut dots: Vec<crate::improv::NeckDot> = Vec::new();
         let mut put = |i: usize, ring: bool| {
             let (_, g, root, pcs) = &walk[i];
-            for s in 0..6 {
-                if let Some(f) = g[s] {
+            for (s, gf) in g.iter().enumerate() {
+                if let Some(f) = *gf {
                     let pc = (theory::STANDARD[s] + f as i32).rem_euclid(12);
                     let (d, col) = degree_in(pc, *root, pcs);
                     dots.push(crate::improv::NeckDot {

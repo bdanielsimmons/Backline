@@ -1404,6 +1404,30 @@ pub(crate) fn choice_line(ui: &mut egui::Ui, id: &str, name: &str, items: &[&str
     out
 }
 
+/// A choice stepped through, on a line of its own: its name, then < and > either side of a dropdown of the choices
+/// (as wide as the longest, in what the line has left; the arrows go round). `tips`: the arrows' own. Returns the
+/// one picked this frame.
+pub(crate) fn step_line(ui: &mut egui::Ui, id: &str, name: &str, items: &[&str], sel: usize, tips: (&str, &str)) -> Option<usize> {
+    let n = items.len().max(1);
+    let sel = sel.min(n - 1);
+    let mut out = None;
+    ui.horizontal(|ui| {
+        form_label(ui, name);
+        if retro_btn_w(ui, "<", 34.0, false).tip(tips.0).clicked() {
+            out = Some((sel + n - 1) % n);
+        }
+        let widest = items.iter().map(|s| text_w(s, 2.0)).fold(0.0, f32::max) + 56.0;
+        let room = ui.available_width() - 34.0 - 2.0 * ui.spacing().item_spacing.x;
+        if let Some(i) = dropdown_fixed(ui, id, items, sel, widest.min(room).max(100.0)) {
+            out = Some(i);
+        }
+        if retro_btn_w(ui, ">", 34.0, false).tip(tips.1).clicked() {
+            out = Some((sel + 1) % n);
+        }
+    });
+    out
+}
+
 /// A dropdown of exactly `w` wide whatever it shows (a long choice is cut to fit), so what sits beside it stays put.
 pub(crate) fn dropdown_fixed(ui: &mut egui::Ui, id: &str, items: &[&str], sel: usize, w: f32) -> Option<usize> {
     dropdown_at(ui, id, "", items, sel, w, true)
@@ -1419,6 +1443,17 @@ pub(crate) fn dropdown_at(
     fixed: bool,
 ) -> Option<usize> {
     dropdown_list(ui, id, title, items, sel, min_w, fixed, &[], &[], None)
+}
+
+/// A dropdown's list for a button drawn some other way (`resp`, over `rect`): a click opens or closes it, under the
+/// button or above it, whichever has the room. Returns the item picked this frame.
+pub(crate) fn list_popup(ui: &mut egui::Ui, id: &str, rect: Rect, resp: &egui::Response, items: &[&str], sel: usize) -> Option<usize> {
+    dd_popup(ui, egui::Id::new(("dd", id)), rect, resp, rect.width(), items, sel, &[], &[])
+}
+
+/// Whether the list of the dropdown `id` is open.
+pub(crate) fn list_open(ctx: &egui::Context, id: &str) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("dd", id)))).unwrap_or(false)
 }
 
 /// `menu_list` at a set width `w`: a face too long for it is cut short with ...
@@ -1449,6 +1484,27 @@ pub(crate) fn dropdown_grouped(
     dropdown_list(ui, id, title, items, sel, 0.0, false, heads, dots, None)
 }
 
+/// The room `crumb` keeps free past a path's step (Hardware and Studio draw a box round the whole path, a little
+/// past its last step).
+pub(crate) fn crumb_pad() -> f32 {
+    if hardware() || crate::studio::on() {
+        7.0
+    } else {
+        0.0
+    }
+}
+
+/// How wide `crumb` draws a step reading `face` (`menu`: with a list, so a chevron after it) when there's room for
+/// it whole.
+pub(crate) fn crumb_w(face: &str, menu: bool) -> f32 {
+    let extra = if menu { 26.0 } else { 12.0 };
+    let tw = if hardware() { font::keep_caps(|| text_w(&face.to_uppercase(), 2.0)) } else { text_w(face, 2.0) };
+    tw + extra
+}
+
+/// How wide `crumb_sep` is.
+pub(crate) const CRUMB_SEP_W: f32 = 10.0;
+
 /// One step of a page's path ("Theory", "Chords", "Chord Book"): plain words, all one size; the last one (`last`,
 /// the page you're on) brighter and a little heavier. With `items`, a small chevron after it, and a click lists them
 /// (in headed groups, `heads`) to go to one. Returns the one picked this frame.
@@ -1462,12 +1518,10 @@ pub(crate) fn crumb(
     last: bool,
 ) -> Option<usize> {
     let menu = !items.is_empty();
-    let extra = if menu { 26.0 } else { 12.0 };
     // (Hardware writes the path in capitals; a step longer than the room left in the row is cut with "...", so the
     // path never runs past the page on a narrow one)
-    // (Hardware and Studio draw a box round the whole path, a little past its last step)
-    let pad = if hardware() || crate::studio::on() { 7.0 } else { 0.0 };
-    let room = (ui.available_width() - extra - pad).max(30.0);
+    let extra = if menu { 26.0 } else { 12.0 };
+    let room = (ui.available_width() - extra - crumb_pad()).max(30.0);
     let face_fit = if hardware() {
         font::keep_caps(|| font::fit(&face.to_uppercase(), 2.0, room))
     } else {
@@ -1512,7 +1566,7 @@ pub(crate) fn crumb(
 
 /// The mark between two steps of a page's path: a small chevron pointing on.
 pub(crate) fn crumb_sep(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, bh()), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(Vec2::new(CRUMB_SEP_W, bh()), Sense::hover());
     let (c, s) = (r.center(), 3.5);
     let pts = vec![c + Vec2::new(-s * 0.5, -s), c + Vec2::new(s * 0.5, 0.0), c + Vec2::new(-s * 0.5, s)];
     let col = if hardware() { crate::skin::hw_screen().0.gamma_multiply(0.5) } else { pal().ink2.gamma_multiply(0.7) };
@@ -1763,7 +1817,9 @@ fn dd_popup(
                 .inner_margin(egui::Margin::same(if chrome { 4.0 } else { 3.0 }))
                 .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                egui::ScrollArea::vertical().max_height(h - 4.0).auto_shrink([true, true]).show(ui, |ui| {
+                // (as tall as worked out, whatever egui's first guess at the list's size was: its 400 points would
+                // cut a long list short, and it keeps the size it first found)
+                egui::ScrollArea::vertical().max_height(h - 4.0).min_scrolled_height(h - 4.0).auto_shrink([true, true]).show(ui, |ui| {
                     for (i, it) in items.iter().enumerate() {
                         // a group's heading, small and quiet, above its first item
                         if let Some((_, h)) = heads.iter().find(|h| h.0 == i) {

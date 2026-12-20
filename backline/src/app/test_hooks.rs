@@ -872,7 +872,8 @@ pub(crate) fn lab_auto(app: &mut App, acts: &mut Vec<Action>) {
 
 /// A test copy's clicks (BACKLINE_CLICKS="x,y@t;x,y@t;..." in points, at seconds since it started): each a press and,
 /// a frame later, a release at that place, put in the window's input, so a click can be checked in a picture.
-pub(crate) fn fake_clicks(raw: &mut egui::RawInput) {
+/// Returns whether any are still to come.
+pub(crate) fn fake_clicks(raw: &mut egui::RawInput) -> bool {
     use std::sync::Mutex;
     /// a click or a drag: from, to, when, Ctrl / Shift held, and how far along it is (one step a frame)
     struct Fake {
@@ -928,8 +929,9 @@ pub(crate) fn fake_clicks(raw: &mut egui::RawInput) {
                 .collect(),
         );
     }
-    let Some(now) = raw.time else { return };
-    let Some(list) = left.as_mut() else { return };
+    let Some(list) = left.as_mut() else { return false };
+    let more = list.iter().any(|c| c.step < 5);
+    let Some(now) = raw.time else { return more };
     for c in list.iter_mut() {
         if c.step >= 5 || now < c.t {
             continue;
@@ -971,6 +973,7 @@ pub(crate) fn fake_clicks(raw: &mut egui::RawInput) {
         }
         break;
     }
+    more
 }
 
 // ------------------------------------------------------------------ the layout scan

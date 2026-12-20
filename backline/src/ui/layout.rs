@@ -47,7 +47,9 @@ impl App {
             if !self.practice {
                 return k;
             }
-            let least = PRACTICE_COL_MIN / 275.0;
+            // (a narrow window: the column gives way, as the styles' does, so the library's page keeps 440 points past
+            // its side list and padding; the deck's pixels then not all the same size)
+            let least = (PRACTICE_COL_MIN.min(screen.width() - 540.0 * font::ui_scale()) / 275.0).max(1.0);
             let most = (screen.height() * 0.4 / 116.0).max(1.0);
             let want = if self.prac_stack_w > 0.0 { self.prac_stack_w / 275.0 } else { k.min((screen.height() * 0.25 / 116.0).max(1.0)) };
             if self.lib_hidden {
