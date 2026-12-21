@@ -1344,6 +1344,24 @@ pub(crate) fn menu_item(ui: &mut egui::Ui, text: &str) -> bool {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
+/// A choice in a menu, ticked when it's the one in use (`menu_item`'s look). True when clicked.
+pub(crate) fn menu_pick(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+    let sc = font::ui_scale();
+    let w = (text_w(text, 2.0) + 44.0 * sc).max(150.0 * sc);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0 * sc), Sense::click());
+    if resp.hovered() {
+        fill_rect(ui.painter(), rect, pal().sel);
+    }
+    if on {
+        let (x, y, s) = (rect.min.x + 10.0 * sc, rect.center().y, 4.0 * sc);
+        let stroke = Stroke::new(1.6 * sc, pal().ink);
+        ui.painter().line_segment([Pos2::new(x, y), Pos2::new(x + s * 0.8, y + s)], stroke);
+        ui.painter().line_segment([Pos2::new(x + s * 0.8, y + s), Pos2::new(x + s * 2.2, y - s)], stroke);
+    }
+    ptext(ui.painter(), Pos2::new(rect.min.x + 26.0 * sc, rect.center().y), Align::Min, text, 2.0, pal().ink);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
 /// A row in a menu that folds its items open under it, for a long list where submenus popping out on hover would get
 /// in the way of scrolling: `menu_item`'s look with an arrow, pointing right while shut and down while open. True when
 /// clicked.

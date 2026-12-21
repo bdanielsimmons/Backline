@@ -9,11 +9,15 @@ pub(crate) static FILES_STAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::
 
 /// Find the files below the given paths (folders are searched, and remembered for RESCAN).
 /// The songs in these paths (folders searched), the folders, and the playlist files among them: each one's name
-/// and its songs' ids (the songs come in with the rest).
-pub(crate) fn scan_paths(paths: Vec<PathBuf>) -> (Vec<Ext>, Vec<String>, Vec<(String, Vec<i64>)>) {
+/// and its songs' ids (the songs come in with the rest); and the kinds of file given that Backline can't play
+/// (`sources::NOT_PLAYED`, by their ending), to say so.
+pub(crate) type Scanned = (Vec<Ext>, Vec<String>, Vec<(String, Vec<i64>)>, Vec<String>);
+
+pub(crate) fn scan_paths(paths: Vec<PathBuf>) -> Scanned {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut folders: Vec<String> = Vec::new();
     let mut lists: Vec<(String, Vec<i64>)> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     for p in paths {
         if p.is_dir() {
             folders.push(p.to_string_lossy().to_string());
@@ -26,11 +30,15 @@ pub(crate) fn scan_paths(paths: Vec<PathBuf>) -> (Vec<Ext>, Vec<String>, Vec<(St
             }
         } else if sources::is_audio(&p) {
             files.push(p);
+        } else if let Some(x) = p.extension().map(|x| x.to_string_lossy().to_lowercase()).filter(|x| sources::NOT_PLAYED.contains(&x.as_str())) {
+            if !skipped.contains(&x) {
+                skipped.push(x);
+            }
         }
     }
     let mut seen: HashSet<PathBuf> = HashSet::new();
     files.retain(|f| seen.insert(f.clone()));
-    (files.iter().map(|f| sources::ext_for_file(f)).collect(), folders, lists)
+    (files.iter().map(|f| sources::ext_for_file(f)).collect(), folders, lists, skipped)
 }
 
 pub(crate) fn wave_path(id: i64) -> PathBuf {
@@ -312,9 +320,8 @@ impl App {
         std::thread::spawn(move || {
             FILES_STAGE.store(2, std::sync::atomic::Ordering::Relaxed);
             ctx.request_repaint();
-            let (files, folders, lists) = scan_paths(paths);
             FILES_STAGE.store(0, std::sync::atomic::Ordering::Relaxed);
-            let _ = tx.send(Msg::Added(files, folders, lists));
+            let _ = tx.send(Msg::Added(scan_paths(paths)));
             ctx.request_repaint();
         });
     }
@@ -337,8 +344,7 @@ impl App {
                     .pick_files()
                     .unwrap_or_default()
             };
-            let (files, folders, lists) = scan_paths(paths);
-            Msg::Added(files, folders, lists)
+            Msg::Added(scan_paths(paths))
         });
     }
 

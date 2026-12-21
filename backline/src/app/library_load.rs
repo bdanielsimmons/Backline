@@ -56,6 +56,12 @@ impl App {
         if want && tidal_on {
             self.load_tidal_lists();
         }
+        let sound = self.sound.as_ref().map(|(id, _, names, at)| (*id, names.clone(), *at));
+        crate::tracks::SOUND_MENU.with(|m| {
+            if *m.borrow() != sound {
+                *m.borrow_mut() = sound;
+            }
+        });
         // (and the songs your other computer may copy from this one, and the playlists your phone may)
         self.share_files();
         self.share_lists();

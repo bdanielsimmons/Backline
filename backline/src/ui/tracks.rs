@@ -1137,6 +1137,17 @@ pub(crate) fn song_items(ui: &mut egui::Ui, acts: &mut Vec<Action>, t: &Track, l
         acts.push(Action::StemSplitSong(t.clone()));
         ui.close_menu();
     }
+    // (a video with several sound tracks, playing: which one)
+    if let Some((names, at)) = SOUND_MENU.with(|m| m.borrow().as_ref().filter(|s| s.0 == t.id).map(|s| (s.1.clone(), s.2))) {
+        sub_menu(ui, "Sound Track", |ui| {
+            for (k, name) in names.iter().enumerate() {
+                if crate::menu_pick(ui, name, k == at) {
+                    acts.push(Action::SoundTrack(t.id, k));
+                    ui.close_menu();
+                }
+            }
+        });
+    }
     // (a window of its own, to find one among many: you stay where you are)
     if menu_item(ui, "Add to Playlist...") {
         acts.push(Action::PlaylistPicker(t.clone(), None));
@@ -1166,6 +1177,9 @@ pub(crate) struct PlMenu {
 
 thread_local! {
     pub(crate) static PL_MENU: std::cell::RefCell<PlMenu> = std::cell::RefCell::new(PlMenu::default());
+    /// The playing song's sound tracks when its file has more than one (id, names, the one playing), for its menu's
+    /// Sound Track. Kept in step with the app at the start of each frame.
+    pub(crate) static SOUND_MENU: std::cell::RefCell<Option<(i64, Vec<String>, usize)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// A song's or a playlist's link with nothing else (the owner: no trackers): YouTube keeps only which list it is

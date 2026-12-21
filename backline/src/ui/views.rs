@@ -1318,6 +1318,8 @@ impl App {
             ui.add_space(6.0);
             let tail = if practice_tools() { " Loops and speed work on them." } else { "" };
             para(ui, &format!("Drop audio files or folders here, or use + ADD. They stay where they are.{}", tail), pal().ink2);
+            // (what plays: sources::AUDIO_EXT)
+            para(ui, "Plays MP3, FLAC, WAV, AIFF, M4A, Ogg, MP4 and MOV.", pal().ink2);
         }
         if !self.store.folders.is_empty() {
             section_header(ui, "WATCHED FOLDERS (CLICK TO STOP)");

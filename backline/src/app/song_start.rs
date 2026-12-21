@@ -99,6 +99,33 @@ impl App {
         self.bg(move |_| Msg::BeatsBg(id, band::detect_beats(bytes)));
     }
 
+    /// Play sound track `k` of the song's file from here on (and every time it plays): the player takes it where it
+    /// is, and the waveform and beat are worked out again from it.
+    pub(crate) fn pick_sound(&mut self, id: i64, k: usize) {
+        let Some((sid, fp, names, _)) = self.sound.clone() else { return };
+        if sid != id || k >= names.len() {
+            return;
+        }
+        crate::decode::set_pick(fp, k);
+        self.sound = Some((sid, fp, names, k));
+        self.dirty = true;
+        self.set_note(&format!("PLAYING SOUND TRACK {}", k + 1));
+        let bytes: Option<Vec<u8>> = self.playing_bytes(id).map(|b| (*b).clone()).or_else(|| match self.srcmap.get(&id) {
+            Some(Src::File(p)) => std::fs::read(p).ok(),
+            _ => cache::get(id),
+        });
+        let Some(bytes) = bytes else { return };
+        if self.cur_track().is_some_and(|t| t.id == id) && !self.stopped {
+            self.player.send(Cmd::Swap(bytes.clone(), self.pos(), self.paused));
+        }
+        let _ = std::fs::remove_file(wave_path(id));
+        self.wave = (0, None);
+        self.wave_fine = (0, None);
+        self.start_wave(id, &bytes);
+        self.beat_known.remove(&id);
+        self.start_beats(id, &bytes);
+    }
+
     pub(crate) fn start_wave(&mut self, id: i64, bytes: &[u8]) {
         if self.wave.0 == id && self.wave.1.is_some() && self.wave_fine.0 == id && self.wave_fine.1.is_some() {
             return;
@@ -114,10 +141,12 @@ impl App {
                 cached = true;
             }
         }
-        let bytes = bytes.to_vec();
+        let bytes = std::sync::Arc::new(bytes.to_vec());
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
-            let d = sources::wave_data(bytes);
+            // (and its sound tracks, for a video with more than one: the song's menu offers them)
+            let _ = tx.send(Msg::SoundTracks(id, crate::decode::sound_tracks(bytes.clone())));
+            let d = sources::wave_data_shared(bytes);
             if !cached {
                 let w = d.as_ref().map(|d| d.0.clone());
                 if let Some(w) = &w {

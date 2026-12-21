@@ -1,18 +1,19 @@
-//! Saving a song, a loop or its parts as WAV files (EXPORT): what to save, where, under which name.
+//! Saving a song, a loop or its parts as files (EXPORT): what to save, where, under which name, of which type
+//! (WAV, FLAC, MP3, M4A: `encode::Kind`).
 
 use super::*;
 
 /// An exported file's name: the song, which loop and where, and which version (`tag`, e.g. "no vocals"; empty for
-/// the song as you hear it) - e.g. "Average White Band - Cut the Cake - FUNKY RIFF (0m05s-0m12s).wav". Nothing in it
-/// that a file name can't hold.
-pub(crate) fn export_file_name(artist: &str, title: &str, what: &str, a: f32, b: f32, tag: &str) -> String {
+/// the song as you hear it), ending in `ext` - e.g. "Average White Band - Cut the Cake - FUNKY RIFF (0m05s-0m12s).wav".
+/// Nothing in it that a file name can't hold.
+pub(crate) fn export_file_name(artist: &str, title: &str, what: &str, a: f32, b: f32, tag: &str, ext: &str) -> String {
     let t = |x: f32| format!("{}m{:02}s", x as u32 / 60, x as u32 % 60);
     let song = if artist.trim().is_empty() { title.to_string() } else { format!("{} - {}", artist, title) };
     let tag = if tag.is_empty() { String::new() } else { format!(" - {}", tag) };
-    let raw = format!("{} - {} ({}-{}){}.wav", song, what, t(a), t(b), tag);
+    let raw = format!("{} - {} ({}-{}){}.{}", song, what, t(a), t(b), tag, ext);
     // tidy: no doubled spaces, no trailing dots (Windows drops them)
     let clean = safe_name(&raw).split_whitespace().collect::<Vec<_>>().join(" ");
-    clean.replace(". .wav", ".wav")
+    clean.replace(&format!(". .{}", ext), &format!(".{}", ext))
 }
 
 /// `name` in `dir`, or "name (2).wav" and on when that's taken: a new save never covers an old one.
@@ -21,8 +22,11 @@ pub(crate) fn free_path(dir: &std::path::Path, name: &str) -> PathBuf {
     if !first.exists() {
         return first;
     }
-    let stem = name.strip_suffix(".wav").unwrap_or(name);
-    (2..).map(|n| dir.join(format!("{} ({}).wav", stem, n))).find(|p| !p.exists()).unwrap_or(first)
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s, format!(".{}", e)),
+        None => (name, String::new()),
+    };
+    (2..).map(|n| dir.join(format!("{} ({}){}", stem, n, ext))).find(|p| !p.exists()).unwrap_or(first)
 }
 
 pub(crate) fn safe_name(s: &str) -> String {
@@ -87,6 +91,7 @@ pub(crate) struct ExportPlan {
 /// (all of it when b is 0), the player's effects over them and a short fade at each end. Gives where they went.
 pub(crate) fn write_exports(
     jobs: &[(PathBuf, Option<stems::On>)],
+    kind: crate::encode::Kind,
     id: i64,
     a: f32,
     b: f32,
@@ -101,7 +106,7 @@ pub(crate) fn write_exports(
         };
         let (mut out, ch, rate) = crate::player::render(rodio::buffer::SamplesBuffer::new(ch, rate, data), fx);
         sources::fade_ends(&mut out, ch, rate);
-        sources::write_wav(path, ch, rate, &out)?;
+        crate::encode::write(path, kind, ch, rate, &out)?;
     }
     Ok(())
 }
@@ -149,7 +154,13 @@ impl App {
         };
         let (a, b) = lp.unwrap_or((0.0, 0.0));
         let (fa, fb) = if lp.is_some() { (a, b) } else { (0.0, t.duration) };
-        Ok(ExportPlan { id: t.id, a, b, name: export_file_name(&t.artist, &t.title, &what, fa, fb, &tag), stems })
+        let ext = self.export_kind().ext();
+        Ok(ExportPlan { id: t.id, a, b, name: export_file_name(&t.artist, &t.title, &what, fa, fb, &tag, ext), stems })
+    }
+
+    /// The file type EXPORT saves (TYPE; one this computer can't make: WAV).
+    pub(crate) fn export_kind(&self) -> crate::encode::Kind {
+        crate::encode::Kind::of(self.export_type)
     }
 
     /// Where EXPORT puts its files: the folder picked, else Saved loops next to Backline (or in Music).
@@ -164,9 +175,9 @@ impl App {
         }
     }
 
-    /// EXPORT: one WAV with the panel's choices, straight into its folder (no save window), as you hear it: speed,
-    /// pitch, ear mode and the equalizer.
-    pub(crate) fn export_wav(&mut self) {
+    /// EXPORT: one file with the panel's choices, of the type picked, straight into its folder (no save window), as
+    /// you hear it: speed, pitch, ear mode and the equalizer.
+    pub(crate) fn export_save(&mut self) {
         if self.exporting {
             return;
         }
@@ -188,10 +199,11 @@ impl App {
         let dir = self.export_folder();
         let _ = std::fs::create_dir_all(&dir);
         let path = free_path(&dir, &plan.name);
+        let kind = self.export_kind();
         self.exporting = true;
         self.bg(move |_| {
             let fetch = || crate::fetch_audio(&api, plan.id, lossless, false, src.clone());
-            let r = write_exports(&[(path.clone(), plan.stems)], plan.id, plan.a, plan.b, &fx, fetch)
+            let r = write_exports(&[(path.clone(), plan.stems)], kind, plan.id, plan.a, plan.b, &fx, fetch)
                 .map(|_| path.display().to_string());
             Msg::Exported(r)
         });
@@ -219,11 +231,11 @@ mod tests {
         assert_eq!(safe_name(" a<b>c|d*e \"f\" "), "a_b_c_d_e _f_");
         assert_eq!(safe_name("ok - name (1s-2s).wav"), "ok - name (1s-2s).wav");
         assert_eq!(
-            export_file_name("Average White Band", "Cut the Cake (Single Edit)", "FUNKY RIFF", 5.2, 12.9, ""),
+            export_file_name("Average White Band", "Cut the Cake (Single Edit)", "FUNKY RIFF", 5.2, 12.9, "", "wav"),
             "Average White Band - Cut the Cake (Single Edit) - FUNKY RIFF (0m05s-0m12s).wav"
         );
         assert_eq!(
-            export_file_name("AC/DC", "What?: \"Yes\"", "loop", 61.0, 70.0, "no vocals"),
+            export_file_name("AC/DC", "What?: \"Yes\"", "loop", 61.0, 70.0, "no vocals", "wav"),
             "AC_DC - What__ _Yes_ - loop (1m01s-1m10s) - no vocals.wav"
         );
     }
@@ -237,6 +249,9 @@ mod tests {
         assert_eq!(free_path(&dir, "a - loop.wav"), dir.join("a - loop (2).wav"));
         std::fs::write(dir.join("a - loop (2).wav"), b"x").unwrap();
         assert_eq!(free_path(&dir, "a - loop.wav"), dir.join("a - loop (3).wav"));
+        // (any type: the number goes before its ending)
+        std::fs::write(dir.join("a - loop.flac"), b"x").unwrap();
+        assert_eq!(free_path(&dir, "a - loop.flac"), dir.join("a - loop (2).flac"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

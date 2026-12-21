@@ -83,7 +83,10 @@ pub(crate) enum Msg {
     CopyEnd(usize),
     /// files / folders chosen or dropped: the audio found (and the folders to watch)
     /// files added: the songs, the folders, and playlist files read (their name and songs)
-    Added(Vec<store::Ext>, Vec<String>, Vec<(String, Vec<i64>)>),
+    Added(crate::files::Scanned),
+    /// A song's sound tracks as it starts (`decode::sound_tracks`): its file's fingerprint, their names, the one
+    /// playing.
+    SoundTracks(i64, Option<(u64, Vec<String>, usize)>),
     /// a rescan of the watched folders
     Scanned(Vec<store::Ext>),
     YtAdded(Result<store::Ext, String>),
@@ -826,7 +829,7 @@ impl App {
                 }
                 Err(e) => self.set_err(format!("TIDAL PLAYLIST: {}", e)),
             },
-            Msg::Added(files, folders, lists) => {
+            Msg::Added((files, folders, lists, skipped)) => {
                 self.files_busy = false;
                 let (found, picked_folder) = (files.len(), !folders.is_empty());
                 for f in folders {
@@ -863,8 +866,19 @@ impl App {
                     "THOSE SONGS ARE ALREADY IN YOUR FILES".to_string()
                 } else if picked_folder {
                     "NO MUSIC FILES IN THAT FOLDER".to_string()
+                } else if !skipped.is_empty() {
+                    String::new()
                 } else {
                     "NOTHING ADDED".to_string()
+                };
+                // (files whose sound can't be played: said by kind)
+                let note = match skipped.len() {
+                    0 => note,
+                    k => {
+                        let kinds: Vec<String> = skipped.iter().map(|x| format!(".{}", x.to_uppercase())).collect();
+                        let not = format!("{} {} PLAYABLE", kinds.join(", "), if k == 1 { "ISN'T" } else { "AREN'T" });
+                        if note.is_empty() { not } else { format!("{} \u{00B7} {}", note, not) }
+                    }
                 };
                 self.set_note(&note);
             }
@@ -1114,6 +1128,21 @@ impl App {
                     }
                 }
             }
+            Msg::SoundTracks(id, st) => match st {
+                Some((fp, names, at)) if names.len() > 1 => {
+                    // (said once a file, until a track is picked for it)
+                    let new = self.sound.as_ref().is_none_or(|s| s.1 != fp);
+                    if new && !crate::decode::picks().contains_key(&fp) && self.cur_track().is_some_and(|t| t.id == id) {
+                        self.set_note(&format!("{} SOUND TRACKS: PLAYING TRACK {} \u{00B7} RIGHT-CLICK THE SONG TO PICK ANOTHER", names.len(), at + 1));
+                    }
+                    self.sound = Some((id, fp, names, at));
+                }
+                _ => {
+                    if self.sound.as_ref().is_some_and(|s| s.0 == id) {
+                        self.sound = None;
+                    }
+                }
+            },
             Msg::Wave(id, w) => {
                 if self.wave.0 == id {
                     self.wave.1 = w;

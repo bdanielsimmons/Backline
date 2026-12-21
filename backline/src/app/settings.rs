@@ -145,6 +145,16 @@ impl App {
             None => app.dirty = true,
         }
         app.wv_notes = practice_tools() && st["wv_notes"].as_bool().unwrap_or(false);
+        if let Some(m) = st["sound_picks"].as_object() {
+            for (fp, k) in m {
+                if let (Ok(fp), Some(k)) = (u64::from_str_radix(fp, 16), k.as_u64()) {
+                    crate::decode::set_pick(fp, k as usize);
+                }
+            }
+        }
+        if let Some(v) = st["export_type"].as_u64() {
+            app.export_type = crate::encode::Kind::of(v as usize).index();
+        }
         if let Some(v) = st["export_pick"].as_u64() {
             app.export_pick = (v as usize).min(crate::EXPORT_AS.len() - 1);
         }
@@ -493,6 +503,8 @@ impl App {
             "mine_off": self.mine_off,
             "mark_col": self.mark_col,
             "export_pick": self.export_pick,
+            "export_type": self.export_type,
+            "sound_picks": crate::decode::picks().iter().map(|(fp, k)| (format!("{:x}", fp), serde_json::json!(k))).collect::<serde_json::Map<_, _>>(),
             "export_dir": self.export_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
             "songs_dir": crate::cache::chosen().map(|d| d.display().to_string()).unwrap_or_default(),
             "wv_notes": self.wv_notes,

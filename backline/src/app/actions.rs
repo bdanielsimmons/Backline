@@ -314,6 +314,8 @@ pub(crate) enum Action {
     StemSplit,
     /// Split this song: now, or in line after the split going on (from a song's right-click menu).
     StemSplitSong(Track),
+    /// Play this sound track of the song's file (a video with several; the song's right-click menu).
+    SoundTrack(i64, usize),
     /// Take this song out of the split line.
     StemUnline(i64),
     /// Take every song out of the split line (the one splitting goes on).
@@ -2652,7 +2654,7 @@ impl App {
                 self.sync_loop();
                 self.set_note(&format!("PITCH {:+.2} SEMITONES (SPEED UNCHANGED)", self.semis as f32 / 100.0));
             }
-            Action::Export => self.export_wav(),
+            Action::Export => self.export_save(),
             Action::ExportPanel => {
                 self.export_open = !self.export_open;
                 if self.export_open {
@@ -2714,6 +2716,7 @@ impl App {
                 None => self.set_note("PLAY A TRACK FIRST"),
             },
             Action::StemSplitSong(t) => self.stem_ask(t, false),
+            Action::SoundTrack(id, k) => self.pick_sound(id, k),
             Action::StemAddSix => {
                 if let Some(t) = self.cur_track() {
                     self.stem_ask(t, true);

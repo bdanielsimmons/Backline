@@ -1271,9 +1271,9 @@ pub(crate) fn display_case(text: &str) -> std::borrow::Cow<'_, str> {
         }
         return std::borrow::Cow::Borrowed(text);
     }
-    const KEEP: [&str; 27] = [
+    const KEEP: [&str; 32] = [
         "EQ", "PL", "BPM", "YT", "OK", "DJ", "CD", "ID", "TV", "AI", "MP3", "WAV", "MIDI", "A-B", "II", "III", "IV", "VI", "VII",
-        "PDF", "USB", "UK", "US", "BACKLINE", "MB", "KB", "GB",
+        "PDF", "USB", "UK", "US", "BACKLINE", "MB", "KB", "GB", "FLAC", "M4A", "AAC", "AIFF", "MOV",
     ];
     let words: Vec<&str> = text.split(' ').collect();
     let n = words.iter().filter(|w| !w.is_empty()).count();

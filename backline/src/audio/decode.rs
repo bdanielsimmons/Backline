@@ -5,13 +5,14 @@
 
 use rodio::source::SeekError;
 use rodio::Source;
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::{CodecType, Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SErr;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -52,10 +53,149 @@ impl MediaSource for MemSrc {
     }
 }
 
+/// A file's own number for its sound track picks: its length and its first 64 KiB, hashed (the same file found
+/// again under another name, moved, or downloaded again keeps its pick).
+pub fn fingerprint(b: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ b.len() as u64;
+    for x in &b[..b.len().min(65536)] {
+        h = (h ^ *x as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Which of a file's sound tracks plays (a video with more than one: OBS's mix, call and microphone, or two
+/// languages), by the file's `fingerprint`: the number of the track among its sound tracks. Every decoder of the
+/// file (the player, the waveform, stems, EXPORT) takes the same one. Saved in settings (`sound_picks`).
+static PICKS: Mutex<Option<HashMap<u64, usize>>> = Mutex::new(None);
+
+pub fn set_pick(fp: u64, k: usize) {
+    let mut g = PICKS.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    if k == 0 {
+        m.remove(&fp);
+    } else {
+        m.insert(fp, k);
+    }
+}
+
+pub fn picks() -> HashMap<u64, usize> {
+    PICKS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+fn pick_of(fp: u64) -> usize {
+    PICKS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&fp).copied()).unwrap_or(0)
+}
+
+/// The tracks of a file that hold sound (a video's picture track and any track symphonia doesn't know left out).
+fn sound_of(format: &dyn FormatReader) -> Vec<Track> {
+    format.tracks().iter().filter(|t| t.codec_params.codec != CODEC_TYPE_NULL).cloned().collect()
+}
+
+fn can_decode(t: &Track) -> bool {
+    symphonia::default::get_codecs().get_codec(t.codec_params.codec).is_some()
+}
+
+/// A sound's kind by name, for messages and the track list.
+fn codec_name(c: CodecType) -> String {
+    use symphonia::core::codecs::*;
+    let known = [
+        (CODEC_TYPE_AAC, "AAC"),
+        (CODEC_TYPE_MP3, "MP3"),
+        (CODEC_TYPE_FLAC, "FLAC"),
+        (CODEC_TYPE_ALAC, "ALAC"),
+        (CODEC_TYPE_VORBIS, "Vorbis"),
+        (CODEC_TYPE_OPUS, "Opus"),
+        (CODEC_TYPE_EAC3, "E-AC-3"),
+        (CODEC_TYPE_WMA, "WMA"),
+        (CODEC_TYPE_SPEEX, "Speex"),
+        (CODEC_TYPE_MP2, "MP2"),
+        (CODEC_TYPE_MP1, "MP1"),
+    ];
+    if let Some((_, n)) = known.iter().find(|(k, _)| *k == c) {
+        return n.to_string();
+    }
+    match symphonia::default::get_codecs().get_codec(c) {
+        Some(d) if d.short_name.starts_with("pcm") => "PCM".to_string(),
+        Some(d) => d.short_name.to_uppercase(),
+        None => "an unknown kind".to_string(),
+    }
+}
+
+/// How a sound track is named in the list: "Track 2 · English · AAC stereo".
+fn track_label(k: usize, t: &Track) -> String {
+    let lang = t.language.as_deref().filter(|l| !l.is_empty() && *l != "und").map(|l| {
+        let names = [
+            ("eng", "English"), ("en", "English"), ("spa", "Spanish"), ("es", "Spanish"), ("fra", "French"),
+            ("fre", "French"), ("fr", "French"), ("deu", "German"), ("ger", "German"), ("de", "German"),
+            ("ita", "Italian"), ("it", "Italian"), ("por", "Portuguese"), ("pt", "Portuguese"), ("jpn", "Japanese"),
+            ("ja", "Japanese"), ("kor", "Korean"), ("ko", "Korean"), ("zho", "Chinese"), ("chi", "Chinese"),
+            ("zh", "Chinese"), ("rus", "Russian"), ("ru", "Russian"),
+        ];
+        names.iter().find(|(c, _)| c.eq_ignore_ascii_case(l)).map_or(l.to_uppercase(), |(_, n)| n.to_string())
+    });
+    let ch = match t.codec_params.channels.map(|c| c.count()) {
+        Some(1) => " mono",
+        Some(2) => " stereo",
+        Some(6) => " 5.1",
+        Some(8) => " 7.1",
+        Some(_) => " surround",
+        None => "",
+    };
+    let mut parts = vec![format!("Track {}", k + 1)];
+    parts.extend(lang);
+    parts.push(format!("{}{}", codec_name(t.codec_params.codec), ch));
+    parts.join(" \u{00B7} ")
+}
+
+/// A file's sound tracks by name and the one that plays (`set_pick`), with its `fingerprint`; None when it can't
+/// be read.
+pub fn sound_tracks(bytes: Arc<Vec<u8>>) -> Option<(u64, Vec<String>, usize)> {
+    let fp = fingerprint(&bytes);
+    let len = bytes.len() as u64;
+    let mss = MediaSourceStream::new(Box::new(MemSrc { cur: Cursor::new(Bytes(bytes)), len }), Default::default());
+    let probed = symphonia::default::get_probe().format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default()).ok()?;
+    let sound = sound_of(probed.format.as_ref());
+    let labels: Vec<String> = sound.iter().enumerate().map(|(k, t)| track_label(k, t)).collect();
+    let at = chosen(&sound, fp)?;
+    Some((fp, labels, at))
+}
+
+/// The sound track that plays: the one picked for this file when it can be decoded, else the first that can.
+fn chosen(sound: &[Track], fp: u64) -> Option<usize> {
+    let want = pick_of(fp);
+    if sound.get(want).is_some_and(can_decode) {
+        return Some(want);
+    }
+    sound.iter().position(can_decode)
+}
+
+/// Sound in more than two channels (a video's 5.1) folded down to stereo, the centre and the surrounds in both
+/// sides (L R C LFE Ls Rs, symphonia's order; others: their first two).
+fn fold(samples: Vec<i16>, ch: usize) -> Vec<i16> {
+    if ch <= 2 {
+        return samples;
+    }
+    let mut out = Vec::with_capacity(samples.len() / ch * 2);
+    for f in samples.chunks_exact(ch) {
+        let (l, r) = if ch >= 6 {
+            let c = f[2] as f32 * 0.707;
+            (f[0] as f32 + c + f[4] as f32 * 0.707, f[1] as f32 + c + f[5] as f32 * 0.707)
+        } else {
+            (f[0] as f32, f[1] as f32)
+        };
+        let k = if ch >= 6 { 0.586 } else { 1.0 };
+        out.push((l * k).clamp(-32768.0, 32767.0) as i16);
+        out.push((r * k).clamp(-32768.0, 32767.0) as i16);
+    }
+    out
+}
+
 pub struct SymSource {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track_id: u32,
+    /// the file's own channels (more than two are folded to stereo: `fold`)
+    src_ch: usize,
     buf: Vec<i16>,
     idx: usize,
     rate: u32,
@@ -76,6 +216,7 @@ impl SymSource {
 
     /// A decoder over a file other decoders may be reading too.
     pub fn shared(bytes: Arc<Vec<u8>>) -> Result<SymSource, String> {
+        let fp = fingerprint(&bytes);
         let len = bytes.len() as u64;
         let mss = MediaSourceStream::new(Box::new(MemSrc { cur: Cursor::new(Bytes(bytes)), len }), Default::default());
         let hint = Hint::new();
@@ -84,12 +225,12 @@ impl SymSource {
             .map_err(|e| format!("unrecognized format: {}", e))?;
         let mut format = probed.format;
         let (track_id, params) = {
-            let t = format
-                .tracks()
-                .iter()
-                .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-                .ok_or_else(|| "no playable audio track".to_string())?;
-            (t.id, t.codec_params.clone())
+            let sound = sound_of(format.as_ref());
+            let k = chosen(&sound, fp).ok_or_else(|| match sound.first() {
+                Some(t) => format!("its sound is {}, which Backline can't play", codec_name(t.codec_params.codec)),
+                None => "it has no sound Backline can play (Opus, AC-3 and DTS can't be played)".to_string(),
+            })?;
+            (sound[k].id, sound[k].codec_params.clone())
         };
         let dur = params.time_base.zip(params.n_frames).map(|(tb, n)| {
             let t = tb.calc_time(n);
@@ -111,7 +252,8 @@ impl SymSource {
                     let spec = *d.spec();
                     let mut sb = SampleBuffer::<i16>::new(d.capacity() as u64, spec);
                     sb.copy_interleaved_ref(d);
-                    break (spec.rate, spec.channels.count() as u16, sb.samples().to_vec());
+                    let ch = spec.channels.count();
+                    break (spec.rate, ch, fold(sb.samples().to_vec(), ch));
                 }
                 Err(SErr::DecodeError(_)) => {
                     errors += 1;
@@ -126,10 +268,11 @@ impl SymSource {
             format,
             decoder,
             track_id,
+            src_ch: channels,
             buf: first,
             idx: 0,
             rate,
-            channels: channels.max(1),
+            channels: channels.clamp(1, 2) as u16,
             dur,
             tb: params.time_base,
             skip: 0,
@@ -168,7 +311,7 @@ impl Iterator for SymSource {
             match res {
                 Ok(Ok(samples)) => {
                     self.bad_run = 0;
-                    self.buf = samples;
+                    self.buf = fold(samples, self.src_ch);
                 }
                 // a damaged stretch (a download that went wrong): heard as silence its length, so the song's time
                 // stays true and it plays on past it; only a file damaged from here on (some 10 s of nothing but

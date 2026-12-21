@@ -5,13 +5,13 @@ use super::*;
 
 impl App {
     // --------------------------------------------------------------- EXPORT
-    /// EXPORT as a small pill in the practice window's title strip: opens the panel that saves WAV files.
+    /// EXPORT as a small pill in the practice window's title strip: opens the panel that saves the song or a loop.
     pub(crate) fn export_pill(&mut self, ui: &mut egui::Ui, r: Rect, acts: &mut Vec<Action>) {
         self.tm.export_pill = Some((ui.ctx().cumulative_pass_nr(), r));
         let rr = ui
             .interact(r, ui.id().with("export_pill"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .tip("Export WAV");
+            .tip("Export audio");
         let p = ui.painter().clone();
         pill_face(&p, r, self.export_open, rr.hovered());
         let icon = Rect::from_center_size(Pos2::new(r.min.x + r.height() * 0.5 + 3.0, r.center().y), Vec2::splat(r.height() * 0.5));
@@ -24,7 +24,8 @@ impl App {
     }
 
     /// The EXPORT panel: what to save (the current loop with its times, or the whole song), which version (as you
-    /// hear it, full, no vocals, or one stem), the file's name and folder, and SAVE WAV. One file a save.
+    /// hear it, full, no vocals, or one stem), the file's type (WAV, FLAC, MP3, M4A: those this computer can make),
+    /// its name and folder, and SAVE. One file a save.
     pub(crate) fn export_box(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         panel_frame().show(ui, |ui| {
             let sc = crate::font::ui_scale();
@@ -33,7 +34,7 @@ impl App {
             // title, close
             ui.horizontal(|ui| {
                 let (tr, _) = ui.allocate_exact_size(Vec2::new(160.0, bh()), Sense::hover());
-                panel_title(ui.painter(), tr, "EXPORT WAV");
+                panel_title(ui.painter(), tr, "EXPORT");
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if ibutton(ui, "close", "Close", false).clicked() {
                         acts.push(Action::ExportPanel);
@@ -106,6 +107,23 @@ impl App {
             } else {
                 dim_line(ui, "Split this song in Stems to save it without vocals, or one stem at a time.", 1.0, pal().dim);
             }
+            // TYPE: the kinds of file this computer can make
+            let kind = self.export_kind();
+            ui.horizontal_wrapped(|ui| {
+                label(ui, "TYPE", col);
+                for k in crate::encode::offered() {
+                    let tip = match k {
+                        crate::encode::Kind::Wav => "Lossless, for any app",
+                        crate::encode::Kind::Flac => "Lossless, half the size",
+                        crate::encode::Kind::Mp3 => "Small, plays anywhere",
+                        crate::encode::Kind::M4a => "Small, for phones and Apple apps",
+                    };
+                    if retro_btn_w(ui, k.name(), 0.0, kind == k).tip(tip).clicked() {
+                        self.export_type = k.index();
+                        self.dirty = true;
+                    }
+                }
+            });
             // the file and where it goes
             let plan = self.export_plan();
             ui.horizontal(|ui| {
@@ -134,7 +152,8 @@ impl App {
             });
             // save
             ui.vertical_centered(|ui| {
-                let text = if self.exporting { "SAVING..." } else { "SAVE WAV" };
+                let save = format!("SAVE {}", kind.name());
+                let text = if self.exporting { "SAVING..." } else { save.as_str() };
                 let r = ui.add_enabled_ui(plan.is_ok() && !self.exporting, |ui| retro_btn_w(ui, text, 180.0, false)).inner;
                 if r.tip("Save with current speed, pitch and EQ").clicked() {
                     acts.push(Action::Export);

@@ -685,9 +685,13 @@ app_state! {
     sel_anchor: Option<f32>,
     exporting: bool,
     /// EXPORT's panel open; what it saves (EXPORT_AS), the whole song rather than the loop, the folder (None: Saved
-    /// loops), the last file saved
+    /// loops), the last file saved; the file type (`encode::Kind::ALL`'s place)
     export_open: bool,
     export_pick: usize,
+    export_type: usize,
+    /// the playing song's sound tracks when its file has more than one (a video: OBS's mix, call and microphone,
+    /// or two languages): its id, the file's fingerprint, their names, the one playing (`decode::set_pick`)
+    sound: Option<(i64, u64, Vec<String>, usize)>,
     export_whole: bool,
     export_dir: Option<std::path::PathBuf>,
     export_last: Option<std::path::PathBuf>,

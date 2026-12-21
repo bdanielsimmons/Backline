@@ -15,7 +15,14 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
-pub const AUDIO_EXT: [&str; 9] = ["mp3", "flac", "wav", "m4a", "aac", "mp4", "ogg", "oga", "alac"];
+/// The files Backline plays: MP3 (and MP2), FLAC, WAV, AIFF, M4A/M4B/AAC (AAC or ALAC), Ogg Vorbis, and the
+/// sound of MP4, M4V and MOV videos (AAC, ALAC or MP3 in them; a video with several sound tracks plays the one
+/// picked: `decode::set_pick`). What symphonia's features in Cargo.toml read.
+pub const AUDIO_EXT: [&str; 16] =
+    ["mp3", "mp2", "flac", "wav", "aif", "aiff", "aifc", "m4a", "m4b", "aac", "alac", "ogg", "oga", "mp4", "m4v", "mov"];
+
+/// Files people drop that Backline can't play (no decoder for their sound): named when they're skipped.
+pub const NOT_PLAYED: [&str; 13] = ["opus", "webm", "mkv", "mka", "wma", "ape", "wv", "ac3", "dts", "amr", "caf", "mid", "midi"];
 
 /// Where a non-Tidal track comes from.
 #[derive(Clone)]
@@ -1506,8 +1513,14 @@ pub type WaveData = (Vec<u8>, Vec<[i8; 2]>, Vec<u8>);
 /// The song's shape: its loudness 50 times a second, the low and high of every millisecond, and how bright it sounds
 /// 50 times a second (0 all bass, 255 all treble, stretched over the song's own range: the waveform's "coloured by
 /// sound" drawing).
+#[cfg(test)]
 pub fn wave_data(bytes: Vec<u8>) -> Option<WaveData> {
-    let src = SymSource::new(bytes).ok()?;
+    wave_data_shared(std::sync::Arc::new(bytes))
+}
+
+/// `wave_data` over a file other readers share.
+pub fn wave_data_shared(bytes: std::sync::Arc<Vec<u8>>) -> Option<WaveData> {
+    let src = SymSource::shared(bytes).ok()?;
     let ch = src.channels().max(1) as usize;
     let per = (src.sample_rate() / 50).max(1) as usize;
     let rate = src.sample_rate().max(1) as u64;
@@ -1615,16 +1628,6 @@ pub fn fade_ends(data: &mut [i16], ch: u16, rate: u32) {
 }
 
 /// Write 16-bit samples as a WAV file.
-pub fn write_wav(path: &Path, ch: u16, rate: u32, data: &[i16]) -> Result<(), String> {
-    if data.is_empty() {
-        return Err("nothing to export".to_string());
-    }
-    if let Some(d) = path.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    std::fs::write(path, crate::band::wav_of(data, rate, ch)).map_err(|e| e.to_string())
-}
-
 // ------------------------------------------------------------ cover lookup
 /// Covers for a song found online (Apple's free music search, no account), only when you ask (CHOOSE A COVER): its
 /// album's when it names one, else the song's. Up to six web addresses of 600 pixel pictures, best match first.

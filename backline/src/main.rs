@@ -59,6 +59,8 @@ mod beats;
 mod metro;
 #[path = "audio/decode.rs"]
 mod decode;
+#[path = "audio/encode.rs"]
+mod encode;
 #[path = "audio/intro.rs"]
 mod intro;
 #[path = "audio/media.rs"]
