@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Dropbox in Files: browse your Dropbox, play songs and videos, download them to Files
 - Export as WAV, FLAC, MP3 or M4A, and pick which sound track of a video plays
 - Pick your instrument in Preferences: sax, trumpet, bass and more get every line, scale and chord in their own key and clef, and the Chart in their key
 - Share to Backline from your phone: YouTube videos and Instagram, TikTok and Facebook posts land on your computer
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Stems in six parts: mute the guitar or the piano and play along in its place
 - Phone app made comfier: tabs along the bottom, a Now Playing tab with big keys, Back button, text size
 - Your playlists on your phone: MY TRACKS > LISTS copies them from Backline on your computer over Wi-Fi
-- Playlists from Apple's Music app on a Mac: LIBRARY > PLAYLISTS > FROM MUSIC
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
