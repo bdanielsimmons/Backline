@@ -311,7 +311,7 @@ impl App {
                         let (n, bytes) = self.cache_stats;
                         para(
                             ui,
-                            "With SAVING on, played songs are kept on this computer. They start instantly and play offline. Your clips (YouTube, Instagram, TikTok, Facebook, SoundCloud) are always kept, from when you add them: a post can be taken down.",
+                            "With SAVING on, played songs are kept on this computer. They start instantly and play offline. Songs played from Dropbox go into Files. Your clips (YouTube, Instagram, TikTok, Facebook, SoundCloud) are always kept, from when you add them: a post can be taken down.",
                             pal().ink2,
                         );
                         ui.horizontal_wrapped(|ui| {

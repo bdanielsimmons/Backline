@@ -111,7 +111,7 @@ impl App {
         self.dirty = true;
         self.set_note(&format!("PLAYING SOUND TRACK {}", k + 1));
         let bytes: Option<Vec<u8>> = self.playing_bytes(id).map(|b| (*b).clone()).or_else(|| match self.srcmap.get(&id) {
-            Some(Src::File(p)) => std::fs::read(p).ok(),
+            Some(Src::File(p)) => crate::soundcopy::file_bytes_now(p),
             _ => cache::get(id),
         });
         let Some(bytes) = bytes else { return };

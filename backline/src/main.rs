@@ -61,6 +61,14 @@ mod metro;
 mod decode;
 #[path = "audio/encode.rs"]
 mod encode;
+#[path = "audio/m4a.rs"]
+mod m4a;
+#[path = "audio/soundcopy.rs"]
+mod soundcopy;
+#[path = "data/dropbox.rs"]
+mod dropbox;
+#[path = "ui/dropbox_ui.rs"]
+mod dropbox_ui;
 #[path = "audio/intro.rs"]
 mod intro;
 #[path = "audio/media.rs"]

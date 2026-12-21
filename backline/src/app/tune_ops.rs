@@ -134,6 +134,9 @@ impl App {
             "yt" => {
                 self.srcmap.insert(v.id, Src::Yt(v.src.clone()));
             }
+            "dbx" => {
+                self.srcmap.insert(v.id, Src::Dropbox(v.src.clone()));
+            }
             _ => {}
         }
     }
@@ -142,6 +145,7 @@ impl App {
         let (kind, src) = match self.srcmap.get(&t.id) {
             Some(Src::File(p)) => ("file", p.to_string_lossy().to_string()),
             Some(Src::Yt(v)) => ("yt", v.clone()),
+            Some(Src::Dropbox(k)) => ("dbx", k.clone()),
             None => ("tidal", String::new()),
         };
         Version {

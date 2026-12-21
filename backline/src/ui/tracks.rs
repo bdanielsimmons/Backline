@@ -281,12 +281,14 @@ pub(crate) fn table_header(ui: &mut egui::Ui, left: &str, mid: &str, last: &str,
     fill_rect(ui.painter(), rect, pal().edge);
     let cy = rect.center().y;
     let p = ui.painter();
+    // (in a colour that reads on the band, whatever the look: as the song lists' own header)
+    let head = readable_on(pal().edge, pal().accent);
     if numbered {
-        ptext(p, Pos2::new(rect.min.x + 8.0, cy), Align::Min, "#", 2.0, pal().accent);
+        ptext(p, Pos2::new(rect.min.x + 8.0, cy), Align::Min, "#", 2.0, head);
     }
-    ptext(p, Pos2::new(rect.min.x + 8.0 + if numbered { 44.0 } else { 0.0 }, cy), Align::Min, left, 2.0, pal().accent);
-    ptext(p, Pos2::new(rect.max.x - 10.0 - TBL_W2, cy), Align::Max, mid, 2.0, pal().accent);
-    ptext(p, Pos2::new(rect.max.x - 10.0, cy), Align::Max, last, 2.0, pal().accent);
+    ptext(p, Pos2::new(rect.min.x + 8.0 + if numbered { 44.0 } else { 0.0 }, cy), Align::Min, left, 2.0, head);
+    ptext(p, Pos2::new(rect.max.x - 10.0 - TBL_W2, cy), Align::Max, mid, 2.0, head);
+    ptext(p, Pos2::new(rect.max.x - 10.0, cy), Align::Max, last, 2.0, head);
 }
 
 // ------------------------------------------------------------------ list columns
@@ -432,7 +434,7 @@ pub(crate) fn sort_order(n: usize, key: impl Fn(usize, u8) -> Option<SortKey>) -
 
 /// Writing that reads on `bg`: `want` when it stands out enough, else the look's page or ink colour (whichever
 /// stands out more), else white or black.
-fn readable_on(bg: Color32, want: Color32) -> Color32 {
+pub(crate) fn readable_on(bg: Color32, want: Color32) -> Color32 {
     let lum = |c: Color32| (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0;
     let far = |c: Color32| (lum(c) - lum(bg)).abs();
     if far(want) >= 0.35 {
@@ -899,6 +901,7 @@ pub(crate) fn track_kind(src: &HashMap<i64, crate::Src>, id: i64) -> &'static st
         Some(crate::Src::Yt(v)) if crate::sources::site_of(v) == "Facebook" => "fb",
         Some(crate::Src::Yt(v)) if v.starts_with("http") => "sc",
         Some(crate::Src::Yt(_)) => "yt",
+        Some(crate::Src::Dropbox(_)) => "dbx",
         None if id > 0 => "tidal",
         None => "",
     }
@@ -925,6 +928,7 @@ pub(crate) fn source_label(kind: &str) -> &'static str {
         "tt" => "TikTok",
         "ig" => "Instagram",
         "fb" => "Facebook",
+        "dbx" => "Dropbox",
         _ => "",
     }
 }

@@ -678,6 +678,10 @@ impl App {
             }
         }
 
+        // a song coming in to play: from where, and how far along
+        if self.buffering {
+            self.load_line(ui);
+        }
         // persistent error line
         if self.status_err && !self.status.is_empty() {
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
@@ -947,5 +951,48 @@ impl App {
             }
         }
         right + 4.0
+    }
+}
+
+impl App {
+    /// The loading line: a bar filling as the song comes in (Tidal, YouTube and the like, Dropbox; a big video's
+    /// sound copy being made), with where from, how far and how big.
+    fn load_line(&mut self, ui: &mut egui::Ui) {
+        let Some(t) = self.cur_track() else { return };
+        let (done, total, took) = crate::sources::load_of(t.id).unwrap_or((0, 0, std::time::Duration::ZERO));
+        let from = match self.src_of(t.id) {
+            Some(crate::Src::Dropbox(_)) => "DROPBOX".to_string(),
+            Some(crate::Src::Yt(v)) => crate::sources::site_of(&v).to_uppercase(),
+            Some(crate::Src::File(_)) => String::new(),
+            None => "TIDAL".to_string(),
+        };
+        let mb = |b: u64| crate::dropbox::size_words(b);
+        let wait = crate::dropbox::wait_words().filter(|_| from == "DROPBOX");
+        let text = if from.is_empty() {
+            "OPENING THE FILE...".to_string()
+        } else if let Some(w) = wait {
+            // (Dropbox asked to slow down: how long till it goes on)
+            w
+        } else if total > 0 {
+            // (and how long it has to go, at the pace so far, once there's a pace to tell)
+            let secs = took.as_secs_f64();
+            let left = if done > 0 && secs > 3.0 && done < total { (total - done) as f64 * secs / done as f64 } else { 0.0 };
+            let more = if left > 0.0 { format!(" · {} LEFT", crate::dropbox::time_words(left).to_uppercase()) } else { String::new() };
+            format!("GETTING THE SONG FROM {} · {}% · {} OF {}{}", from, (done * 100 / total).min(100), mb(done.min(total)), mb(total), more)
+        } else if done > 0 {
+            format!("GETTING THE SONG FROM {} · {}", from, mb(done))
+        } else {
+            format!("GETTING THE SONG FROM {}...", from)
+        };
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+        let p = ui.painter();
+        inset(p, rect, pal().display);
+        if total > 0 {
+            let f = (done as f32 / total as f32).clamp(0.0, 1.0);
+            let fill = Rect::from_min_size(rect.min + Vec2::splat(2.0), Vec2::new((rect.width() - 4.0) * f, rect.height() - 4.0));
+            crate::fill_rect(p, fill, pal().ink2.gamma_multiply(0.35));
+        }
+        crate::font::ptext_fit(p, rect.center(), Align::Center, &text, 1.5, rect.width() - 12.0, pal().ink);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
     }
 }

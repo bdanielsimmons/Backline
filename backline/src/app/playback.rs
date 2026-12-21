@@ -50,9 +50,12 @@ pub(crate) const QUEUE_ASK_OVER: usize = 100;
 /// a YouTube clip (downloaded once with yt-dlp), or otherwise downloaded from Tidal
 /// (and then stored, unless caching is switched off).
 pub(crate) fn fetch_audio(api: &Api, id: i64, lossless: bool, keep: bool, src: Option<Src>) -> Result<Vec<u8>, String> {
+    // (how far along, for the loading line)
+    let _load = sources::Loading::new(id);
     match src {
         Some(Src::File(p)) => {
-            return std::fs::read(&p).map_err(|e| format!("can't open {}: {}", p.display(), e));
+            // (a big video: its sound copy, made the first time)
+            return crate::soundcopy::file_bytes(&p);
         }
         Some(Src::Yt(vid)) => {
             if let Some(b) = cache::get(id) {
@@ -77,13 +80,32 @@ pub(crate) fn fetch_audio(api: &Api, id: i64, lossless: bool, keep: bool, src: O
             }
             return Ok(b);
         }
+        Some(Src::Dropbox(key)) => {
+            // (kept in the song store once down, whatever that's set to: bringing it down again is slow, and saving it
+            // to Files takes it from there)
+            if let Some(b) = cache::get(id) {
+                return Ok(b);
+            }
+            let _one = cache::fetching(id);
+            if let Some(b) = cache::get(id) {
+                return Ok(b);
+            }
+            let t0 = Instant::now();
+            let b = crate::dropbox::fetch(&key)?;
+            crate::api::log(&format!("dropbox song {}: {} bytes in {:.1} s", id, b.len(), t0.elapsed().as_secs_f32()));
+            let _ = cache::put(id, &b);
+            return Ok(b);
+        }
         None => {}
     }
     if let Some(b) = cache::get(id) {
         crate::api::log(&format!("track {}: playing from disk ({} bytes)", id, b.len()));
         return Ok(b);
     }
-    let b = api.stream_url(id, lossless).and_then(|u| api.fetch(&u))?;
+    let b = api.stream_url(id, lossless).and_then(|u| {
+        let (done, total) = sources::load_counters();
+        api.fetch_counted(&u, &done, &total)
+    })?;
     if keep {
         match cache::put(id, &b) {
             Some(p) => crate::api::log(&format!("track {}: saved to {}", id, p.display())),
@@ -294,6 +316,9 @@ impl App {
         if matches!(src, Some(Src::Yt(_))) && !cache::has(t.id) {
             self.set_note("GETTING THE SONG FROM YOUTUBE...");
         }
+        if matches!(src, Some(Src::Dropbox(_))) && !cache::has(t.id) {
+            self.set_note("GETTING THE SONG FROM DROPBOX...");
+        }
         let (api, tx, ctx) = (self.api.clone(), self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let r = fetch_audio(&api, t.id, lossless, keep, src);
@@ -375,6 +400,7 @@ impl App {
                 };
                 p.exists().then_some(Src::File(p))
             }
+            "dbx" => Some(Src::Dropbox(v.src.clone())),
             _ => (!v.src.is_empty()).then(|| Src::Yt(v.src.clone())),
         }
     }

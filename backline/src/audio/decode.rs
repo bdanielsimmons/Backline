@@ -91,7 +91,7 @@ fn sound_of(format: &dyn FormatReader) -> Vec<Track> {
     format.tracks().iter().filter(|t| t.codec_params.codec != CODEC_TYPE_NULL).cloned().collect()
 }
 
-fn can_decode(t: &Track) -> bool {
+pub fn can_decode(t: &Track) -> bool {
     symphonia::default::get_codecs().get_codec(t.codec_params.codec).is_some()
 }
 
@@ -171,7 +171,7 @@ fn chosen(sound: &[Track], fp: u64) -> Option<usize> {
 
 /// Sound in more than two channels (a video's 5.1) folded down to stereo, the centre and the surrounds in both
 /// sides (L R C LFE Ls Rs, symphonia's order; others: their first two).
-fn fold(samples: Vec<i16>, ch: usize) -> Vec<i16> {
+pub fn fold(samples: Vec<i16>, ch: usize) -> Vec<i16> {
     if ch <= 2 {
         return samples;
     }
@@ -381,6 +381,28 @@ impl Source for SymSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recording's sound tracks, and how loud the first 10 seconds of each are (run by hand:
+    /// BACKLINE_TRACKS=<an MKV / MP4 / MOV>): checks a file with several tracks reads each one.
+    #[test]
+    #[ignore]
+    fn lists_and_plays_each_sound_track() {
+        let Ok(path) = std::env::var("BACKLINE_TRACKS") else { return };
+        let bytes = Arc::new(std::fs::read(&path).unwrap());
+        let (fp, names, at) = sound_tracks(bytes.clone()).expect("no sound tracks");
+        println!("{} sound tracks (playing {}): {:?}", names.len(), at + 1, names);
+        for k in 0..names.len() {
+            set_pick(fp, k);
+            let mut s = SymSource::shared(bytes.clone()).unwrap();
+            let (rate, ch) = (s.sample_rate(), s.channels());
+            let n = (rate as usize) * (ch as usize) * 10;
+            let got: Vec<i16> = s.by_ref().take(n).collect();
+            let rms = (got.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / got.len().max(1) as f64).sqrt();
+            println!("  track {}: {} Hz, {} ch, {} samples, loudness {:.0}, bad packets {}", k + 1, rate, ch, got.len(), rms, s.bad);
+            assert!(!got.is_empty());
+        }
+        set_pick(fp, 0);
+    }
 
     /// Songs from the cache decoded start to end (run by hand: BACKLINE_DECODE=<a song, a folder, or a .txt listing
     /// songs one a line>): how far each gets, and how many packets wouldn't decode (a damaged download).

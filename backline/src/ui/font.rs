@@ -800,6 +800,33 @@ pub fn ptext_fit(p: &egui::Painter, anchor: Pos2, h: Align, text: &str, px: f32,
     draw_dots(p, anchor, h, text, k, color);
 }
 
+/// `ptext_fit` that never cuts: smaller until the whole text fits (down to a quarter of its size). For chord
+/// names: "Ab..." could be any Ab chord, a small Abmaj7 still says which (owner 2026-12-21).
+pub fn ptext_whole(p: &egui::Painter, anchor: Pos2, h: Align, text: &str, px: f32, max_w: f32, color: Color32) {
+    let k = whole_px(text, px, max_w);
+    let t = &*case(text);
+    // (the look's font has a smallest size; past it, a narrower one, small as it takes, before any "...")
+    if !skinned() && !t.contains(DRAWN) && smooth(t) && mw(t, k) > max_w {
+        let mut size = 11.0 * ui_scale();
+        while size > 6.0 && smooth_w(t, size) > max_w {
+            size -= 0.25;
+        }
+        let align = egui::Align2([h, Align::Center]);
+        p.text(anchor, align, t, egui::FontId::proportional(size), color);
+        return;
+    }
+    ptext_fit(p, anchor, h, text, k, max_w, color);
+}
+
+/// The size `text` fits `max_w` at, from `px` down to a quarter of it (`ptext_whole`'s).
+pub fn whole_px(text: &str, px: f32, max_w: f32) -> f32 {
+    let mut k = px;
+    while k > px * 0.25 && text_w(text, k) > max_w {
+        k *= 0.96;
+    }
+    k
+}
+
 /// Shorten with "..." so the text fits `max_w`.
 pub fn fit(text: &str, px: f32, max_w: f32) -> String {
     if text_w(text, px) <= max_w {

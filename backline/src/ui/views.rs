@@ -724,12 +724,6 @@ impl App {
     pub(crate) fn mine_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         ui.add_space(6.0);
         title_line(ui, "MY TRACKS", 3.0, pal().ink);
-        title_line(
-            ui,
-            if self.mine_stems { "every song split into stems, liked or not" } else { "every song you liked, from every source" },
-            2.0,
-            pal().ink2,
-        );
         ui.horizontal_wrapped(|ui| {
             // the sources in a small list of ticks under one button, so the row never wraps
             let n_on = crate::SOURCES.iter().filter(|(k, _)| !self.mine_off.iter().any(|o| o == k)).count();
@@ -1255,6 +1249,17 @@ impl App {
     pub(crate) fn files_view(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         ui.add_space(6.0);
         title_line(ui, "MY FILES", 3.0, pal().ink);
+        // FILES | DROPBOX (the second only in a copy with Dropbox's key)
+        if crate::dropbox::offered() {
+            if let Some(k) = tab_row(ui, &["FILES", "DROPBOX"], self.dbx.open as usize) {
+                self.dbx.open = k == 1;
+                self.dbx.err.clear();
+            }
+            if self.dbx.open {
+                self.dropbox_box(ui);
+                return;
+            }
+        }
         // linked with another computer: its songs too, to copy the ones you want (they never come over by themselves)
         if let Some(name) = crate::peer_files::peer_name() {
             // SOURCE: this computer's songs, the linked computer's, or both in one list
@@ -1319,7 +1324,7 @@ impl App {
             let tail = if practice_tools() { " Loops and speed work on them." } else { "" };
             para(ui, &format!("Drop audio files or folders here, or use + ADD. They stay where they are.{}", tail), pal().ink2);
             // (what plays: sources::AUDIO_EXT)
-            para(ui, "Plays MP3, FLAC, WAV, AIFF, M4A, Ogg, MP4 and MOV.", pal().ink2);
+            para(ui, "Plays MP3, FLAC, WAV, AIFF, M4A, Ogg, MP4, MOV, MKV.", pal().ink2);
         }
         if !self.store.folders.is_empty() {
             section_header(ui, "WATCHED FOLDERS (CLICK TO STOP)");

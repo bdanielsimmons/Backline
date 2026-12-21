@@ -87,6 +87,8 @@ pub(crate) enum Msg {
     /// A song's sound tracks as it starts (`decode::sound_tracks`): its file's fingerprint, their names, the one
     /// playing.
     SoundTracks(i64, Option<(u64, Vec<String>, usize)>),
+    /// Dropbox: signed in, a link looked up, files brought down (`dropbox_ui`)
+    Dbx(crate::dropbox_ui::DbxMsg),
     /// a rescan of the watched folders
     Scanned(Vec<store::Ext>),
     YtAdded(Result<store::Ext, String>),
@@ -397,6 +399,12 @@ impl App {
                     if g == self.play_gen {
                         let n = bytes.len();
                         crate::api::log(&format!("downloaded {} bytes for track {}", n, id));
+                        // a song whose length isn't known yet (a Dropbox file played before it's saved): read from
+                        // its sound, so the time shows and it can be scrubbed
+                        if self.cur_track().is_some_and(|t| t.id == id && t.duration <= 0.0) {
+                            let b = bytes.clone();
+                            self.bg(move |_| Msg::ClipLen(id, crate::sources::bytes_duration(b)));
+                        }
                         self.start_wave(id, &bytes);
                         self.start_meta(id, &bytes);
                         self.start_beats(id, &bytes);
@@ -407,6 +415,14 @@ impl App {
                         self.paused = false;
                         self.stopped = false;
                         self.prefetch_next(id);
+                        // a Dropbox song, with SAVING on: added to Files too (from the copy that just came in)
+                        if self.keep_cache {
+                            if let Some(Src::Dropbox(k)) = self.srcmap.get(&id) {
+                                if let Some(it) = crate::dropbox::Item::from_key(k) {
+                                    self.dropbox_save(vec![it]);
+                                }
+                            }
+                        }
                     }
                 }
                 Msg::PlayErr(g, e) => {
@@ -440,6 +456,8 @@ impl App {
                                 "TIDAL CAN'T BE REACHED ({}). SONGS WITH LOOPS OR BOOKMARKS, AND YOUR FILES, STILL PLAY",
                                 e
                             )),
+                            // (cancelled from its row: stopped, nothing to say)
+                            None if e == crate::soundcopy::STOPPED => self.set_note("STOPPED"),
                             None => self.set_err(format!("CAN'T PLAY: {}", e)),
                         }
                     }
@@ -1128,6 +1146,7 @@ impl App {
                     }
                 }
             }
+            Msg::Dbx(m) => self.dropbox_msg(m),
             Msg::SoundTracks(id, st) => match st {
                 Some((fp, names, at)) if names.len() > 1 => {
                     // (said once a file, until a track is picked for it)

@@ -699,29 +699,32 @@ impl App {
                         fill_rect(p, Rect::from_center_size(c + Vec2::new(13.0, 9.0), Vec2::splat(4.0)), pal().ink2);
                     } else {
                         let n = bar.chords.len().max(1);
-                        let slot = (cell.width() - 24.0) / n as f32;
-                        for (k, c) in bar.chords.iter().enumerate() {
-                            let shown = chart::transpose(c, tr);
-                            let px = (if n == 1 { 3.0 } else { 2.0 }) * z;
-                            let cx = cell.min.x + 12.0 + slot * (k as f32 + 0.5);
-                            if let Some(t) = tonic {
-                                ptext_fit(
-                                    p,
-                                    Pos2::new(cx, cy + 19.0 * z),
-                                    Align::Center,
-                                    &chart::roman(c, t),
-                                    z,
-                                    slot - 4.0,
-                                    pal().ink2,
-                                );
+                        // (two or more share the bar: all of it but what the repeat signs take)
+                        let (l, r) = if n == 1 {
+                            (12.0, 12.0)
+                        } else {
+                            (if bar.start_rep { 16.0 } else { 5.0 }, if bar.end_rep { 16.0 } else { 5.0 })
+                        };
+                        let slot = (cell.width() - l - r) / n as f32;
+                        let room = slot - if n == 1 { 4.0 } else { 3.0 };
+                        let shown: Vec<String> = bar.chords.iter().map(|c| chart::transpose(c, tr)).collect();
+                        let romans: Vec<String> = tonic.map(|t| bar.chords.iter().map(|c| chart::roman(c, t)).collect()).unwrap_or_default();
+                        // whole names, smaller when long (never "Ab..."), the bar's chords all one size
+                        let base = (if n == 1 { 3.0 } else { 2.0 }) * z;
+                        let px = shown.iter().map(|s| crate::font::whole_px(s, base, room)).fold(base, f32::min);
+                        let rpx = romans.iter().map(|s| crate::font::whole_px(s, z, room)).fold(z, f32::min);
+                        for (k, name) in shown.iter().enumerate() {
+                            let cx = cell.min.x + l + slot * (k as f32 + 0.5);
+                            if let Some(rn) = romans.get(k) {
+                                crate::font::ptext_whole(p, Pos2::new(cx, cy + 19.0 * z), Align::Center, rn, rpx, room, pal().ink2);
                             }
-                            ptext_fit(
+                            crate::font::ptext_whole(
                                 p,
                                 Pos2::new(cx, cy - if tonic.is_some() { 5.0 * z } else { 0.0 }),
                                 Align::Center,
-                                &shown,
+                                name,
                                 px,
-                                slot - 4.0,
+                                room,
                                 pal().ink,
                             );
                         }

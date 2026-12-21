@@ -537,7 +537,7 @@ impl App {
                 if let (Some(i), Some(t)) = (self.cur, self.cur_track()) {
                     if !self.stopped {
                         let bytes = match self.srcmap.get(&t.id) {
-                            Some(Src::File(p)) => std::fs::read(p).ok(),
+                            Some(Src::File(p)) => crate::soundcopy::file_bytes_now(p),
                             _ => cache::get(t.id),
                         };
                         match bytes {
@@ -898,6 +898,16 @@ impl App {
                                     kind: "yt".into(),
                                     id: t.id,
                                     src: src.clone(),
+                                    title: t.title.clone(),
+                                    artist: t.artist.clone(),
+                                    album: t.album.clone(),
+                                    dur: t.duration,
+                                    cover: t.cover.clone(),
+                                }),
+                                Some(Src::Dropbox(k)) => Some(store::Ext {
+                                    kind: "dbx".into(),
+                                    id: t.id,
+                                    src: k.clone(),
                                     title: t.title.clone(),
                                     artist: t.artist.clone(),
                                     album: t.album.clone(),
@@ -1416,6 +1426,12 @@ impl App {
                         let r = sources::yt_list(&url);
                         Msg::YtList(url, r)
                     });
+                    return;
+                }
+                // a Dropbox link: Files' Dropbox box, looked up there
+                if (crate::dropbox::is_link(&self.yt_in) || crate::dropbox::home_path(&self.yt_in).is_some()) && crate::dropbox::offered() {
+                    let link = std::mem::take(&mut self.yt_in);
+                    self.dropbox_open(Some(link));
                     return;
                 }
                 // an Instagram, TikTok or Facebook link: it belongs on its own page under SOCIAL, and goes there

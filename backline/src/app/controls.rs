@@ -249,7 +249,7 @@ impl App {
                     return;
                 }
                 let bytes = match self.srcmap.get(&t.id) {
-                    Some(Src::File(p)) => std::fs::read(p).ok(),
+                    Some(Src::File(p)) => crate::soundcopy::file_bytes_now(p),
                     _ => cache::get(t.id),
                 };
                 let Some(bytes) = bytes else {

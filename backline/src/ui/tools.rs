@@ -465,7 +465,7 @@ fn pill_words(p: &egui::Painter, r: Rect, main: &str, tail: &str, col: Color32) 
 }
 
 /// A square button with a line icon (`crate::vicon::named`); its name on hover. `lit` shows it on.
-fn ibutton(ui: &mut egui::Ui, icon: &str, tip: &str, lit: bool) -> egui::Response {
+pub(crate) fn ibutton(ui: &mut egui::Ui, icon: &str, tip: &str, lit: bool) -> egui::Response {
     let s = bh();
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(s), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);

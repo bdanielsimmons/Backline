@@ -809,9 +809,33 @@ impl Api {
 
     /// Raw bytes of any URL (cover art, audio file).
     pub fn fetch(&self, url: &str) -> Res<Vec<u8>> {
+        self.fetch_counted(url, &Default::default(), &Default::default())
+    }
+
+    /// `fetch`, counting the bytes as they come (`done`) of how many (`total`, when the server says).
+    pub fn fetch_counted(
+        &self,
+        url: &str,
+        done: &std::sync::atomic::AtomicU64,
+        total: &std::sync::atomic::AtomicU64,
+    ) -> Res<Vec<u8>> {
+        use std::io::Read;
+        use std::sync::atomic::Ordering::Relaxed;
         guard()?;
-        let r = self.http.get(url).timeout(Duration::from_secs(600)).send().map_err(e2s)?.error_for_status().map_err(e2s)?;
-        r.bytes().map(|b| b.to_vec()).map_err(e2s)
+        let mut r = self.http.get(url).timeout(Duration::from_secs(600)).send().map_err(e2s)?.error_for_status().map_err(e2s)?;
+        let n = r.content_length().unwrap_or(0);
+        total.store(n, Relaxed);
+        let mut out = Vec::with_capacity(n.min(1 << 30) as usize);
+        let mut buf = vec![0u8; 256 << 10];
+        loop {
+            let k = r.read(&mut buf).map_err(e2s)?;
+            if k == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..k]);
+            done.fetch_add(k as u64, Relaxed);
+        }
+        Ok(out)
     }
 
     // ----------------------------------------------------------------- pages

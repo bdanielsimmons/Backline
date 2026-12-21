@@ -20,9 +20,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-# the files Backline plays (sources::AUDIO_EXT): MP3/MP2, AAC and ALAC in MP4/M4A/MOV, FLAC, WAV, AIFF, Ogg Vorbis
-# (no Opus, AC-3 or DTS decoder exists in symphonia)
-symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "flac", "mp1", "mp2", "mp3", "alac", "pcm", "wav", "aiff", "ogg", "vorbis"] }
+# the files Backline plays (sources::AUDIO_EXT): MP3/MP2, AAC and ALAC in MP4/M4A/MOV, MKV/MKA/WebM (OBS records MKV),
+# FLAC, WAV, AIFF, CAF (and its ADPCM), Ogg Vorbis (no Opus, AC-3 or DTS decoder exists in symphonia)
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "mkv", "caf", "adpcm", "flac", "mp1", "mp2", "mp3", "alac", "pcm", "wav", "aiff", "ogg", "vorbis"] }
 # output only: decoding is our own symphonia SymSource
 rodio = { version = "0.19", default-features = false }
 webbrowser = "1"

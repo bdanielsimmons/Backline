@@ -93,6 +93,8 @@ impl App {
                 app.more = true;
                 app.mtab = 4;
             }
+            // Files with the Dropbox box open (BACKLINE_DROPBOX_KEY gives a test copy a key)
+            Ok("dropbox") => app.dropbox_open(None),
             // Help on its last tab, ABOUT (the credits)
             Ok("about") => {
                 app.help_tab = 99;

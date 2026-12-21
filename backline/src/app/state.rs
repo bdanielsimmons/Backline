@@ -692,6 +692,8 @@ app_state! {
     /// the playing song's sound tracks when its file has more than one (a video: OBS's mix, call and microphone,
     /// or two languages): its id, the file's fingerprint, their names, the one playing (`decode::set_pick`)
     sound: Option<(i64, u64, Vec<String>, usize)>,
+    /// Files > + ADD > From Dropbox: the box's state (`dropbox_ui`)
+    dbx: crate::dropbox_ui::Dbx,
     export_whole: bool,
     export_dir: Option<std::path::PathBuf>,
     export_last: Option<std::path::PathBuf>,

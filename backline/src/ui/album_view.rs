@@ -759,7 +759,9 @@ impl App {
             rows.push(("Tuning", format!("A = {:.1} Hz", a4)));
         }
         let src = match self.ext_of(tr.id) {
+            _ if matches!(self.srcmap.get(&tr.id), Some(crate::Src::Dropbox(_))) => "Dropbox",
             None => "Tidal",
+            Some(e) if e.kind == "dbx" => "Dropbox",
             Some(e) if e.kind == "yt" => crate::sources::site_of(&e.src),
             Some(e) if e.kind == "sc" => "SoundCloud",
             _ => "A file on this computer",

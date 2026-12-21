@@ -374,7 +374,9 @@ impl App {
             (_, Some(e)) if e.kind == "sc" => "SoundCloud",
             (Some(crate::Src::Yt(v)), _) => crate::sources::site_of(v),
             (Some(crate::Src::File(_)), _) => "A file on this computer",
+            (Some(crate::Src::Dropbox(_)), _) => "Dropbox",
             (None, Some(e)) if e.kind == "yt" => "YouTube",
+            (None, Some(e)) if e.kind == "dbx" => "Dropbox",
             (None, Some(_)) => "A file on this computer",
             (None, None) => "Tidal",
         };

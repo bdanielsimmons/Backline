@@ -6,7 +6,7 @@ use crate::decode::SymSource;
 use crate::store::{hash_id, Ext};
 use rodio::Source;
 use std::path::{Path, PathBuf};
-use std::io::{BufRead, Read};
+use std::io::BufRead;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use symphonia::core::codecs::CODEC_TYPE_NULL;
@@ -18,17 +18,22 @@ use symphonia::core::probe::Hint;
 /// The files Backline plays: MP3 (and MP2), FLAC, WAV, AIFF, M4A/M4B/AAC (AAC or ALAC), Ogg Vorbis, and the
 /// sound of MP4, M4V and MOV videos (AAC, ALAC or MP3 in them; a video with several sound tracks plays the one
 /// picked: `decode::set_pick`). What symphonia's features in Cargo.toml read.
-pub const AUDIO_EXT: [&str; 16] =
-    ["mp3", "mp2", "flac", "wav", "aif", "aiff", "aifc", "m4a", "m4b", "aac", "alac", "ogg", "oga", "mp4", "m4v", "mov"];
+pub const AUDIO_EXT: [&str; 19] = [
+    "mp3", "mp2", "flac", "wav", "aif", "aiff", "aifc", "m4a", "m4b", "aac", "alac", "ogg", "oga", "mp4", "m4v", "mov", "mkv",
+    "mka", "caf",
+];
 
-/// Files people drop that Backline can't play (no decoder for their sound): named when they're skipped.
-pub const NOT_PLAYED: [&str; 13] = ["opus", "webm", "mkv", "mka", "wma", "ape", "wv", "ac3", "dts", "amr", "caf", "mid", "midi"];
+/// Files people drop that Backline can't play (no decoder for their sound): named when they're skipped. (WebM's sound
+/// is nearly always Opus.)
+pub const NOT_PLAYED: [&str; 10] = ["opus", "webm", "wma", "ape", "wv", "ac3", "dts", "amr", "mid", "midi"];
 
 /// Where a non-Tidal track comes from.
 #[derive(Clone)]
 pub enum Src {
     File(PathBuf),
     Yt(String),
+    /// a file in Dropbox, fetched when it plays (a video: only its sound): `dropbox::Item::key`
+    Dropbox(String),
 }
 
 pub fn is_audio(p: &Path) -> bool {
@@ -1428,7 +1433,8 @@ fn yt_fetch_once(src: &str) -> Result<Vec<u8>, String> {
         "140/http_mp3_1_0/http_mp3_0_0/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio"
     };
     let mut child = command(&exe)
-        .args(["--no-playlist", "--no-progress", "--no-continue", "-f", formats])
+        .args(["--no-playlist", "--newline", "--no-continue", "-f", formats])
+        .args(["--progress-template", "download:BLP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s"])
         .args(if signs_in(&url) { cookie_args() } else { Vec::new() })
         .args(if site_of(src) == "YouTube" { js_args() } else { Vec::new() })
         .arg("-o")
@@ -1439,10 +1445,18 @@ fn yt_fetch_once(src: &str) -> Result<Vec<u8>, String> {
         .spawn()
         .map_err(|e| format!("could not run yt-dlp: {}", e))?;
     // (what it says on stderr, read alongside, so a lot of it never holds yt-dlp up)
-    let errs = child.stderr.take().map(|mut e| {
+    // (its progress lines counted, for the loading line, on whichever output they come)
+    let load = load_counters();
+    let load2 = load.clone();
+    let errs = child.stderr.take().map(|e| {
         std::thread::spawn(move || {
             let mut b = Vec::new();
-            let _ = e.read_to_end(&mut b);
+            for line in std::io::BufReader::new(e).lines().map_while(Result::ok) {
+                if !progress_line(&line, &load2) {
+                    b.extend_from_slice(line.as_bytes());
+                    b.push(b'\n');
+                }
+            }
             b
         })
     });
@@ -1451,6 +1465,10 @@ fn yt_fetch_once(src: &str) -> Result<Vec<u8>, String> {
     if let Some(out) = child.stdout.take() {
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
             spoke.get_or_insert(t0.elapsed());
+            if progress_line(&line, &load) {
+                found.get_or_insert(t0.elapsed());
+                continue;
+            }
             if found.is_none() && line.starts_with("[download]") {
                 found = Some(t0.elapsed());
             }
@@ -2570,5 +2588,132 @@ mod details_tests {
             println!("DETAILS {name} | {:?}", r.map(|w| (w.writers, w.year)));
             std::thread::sleep(Duration::from_secs(4));
         }
+    }
+}
+
+// ------------------------------------------------------------------ loading
+/// A song's bytes so far and of how many (0 while that isn't known).
+pub type LoadCounters = (std::sync::Arc<std::sync::atomic::AtomicU64>, std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+/// How far each song coming in to play has got, for the loading line (`load_of`): set by the threads bringing it in
+/// (`Loading`; asked for again while it's coming, the same counters, held by both), counted by whatever downloads it
+/// (`load_counters`: Tidal, yt-dlp, Dropbox), and since when.
+struct Load {
+    id: i64,
+    c: LoadCounters,
+    held: usize,
+    since: Instant,
+    /// cancelled (`stop_load`): the download leaves the rest
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+static LOADS: std::sync::Mutex<Vec<Load>> = std::sync::Mutex::new(Vec::new());
+
+thread_local! {
+    static LOADING: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+fn counters() -> LoadCounters {
+    (std::sync::Arc::new(Default::default()), std::sync::Arc::new(Default::default()))
+}
+
+/// This thread brings song `id` in while it's held: its counters start at nothing, and go when it's dropped.
+pub struct Loading(i64);
+
+impl Loading {
+    pub fn new(id: i64) -> Loading {
+        LOADING.with(|c| c.set(id));
+        let mut l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+        match l.iter_mut().find(|x| x.id == id) {
+            Some(x) => x.held += 1,
+            None => l.push(Load { id, c: counters(), held: 1, since: Instant::now(), stop: Default::default() }),
+        }
+        Loading(id)
+    }
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        LOADING.with(|c| c.set(0));
+        let mut l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(x) = l.iter_mut().find(|x| x.id == self.0) {
+            x.held -= 1;
+        }
+        l.retain(|x| x.held > 0);
+    }
+}
+
+/// The counters of the song this thread brings in (ones nobody reads, when it isn't bringing one in).
+pub fn load_counters() -> LoadCounters {
+    let id = LOADING.with(|c| c.get());
+    let l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+    l.iter().find(|x| x.id == id && id != 0).map(|x| x.c.clone()).unwrap_or_else(counters)
+}
+
+/// The stop flag of the song this thread brings in (one nobody sets, when it isn't bringing one in).
+pub fn load_stop() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let id = LOADING.with(|c| c.get());
+    let l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+    l.iter().find(|x| x.id == id && id != 0).map(|x| x.stop.clone()).unwrap_or_default()
+}
+
+/// Cancel song `id` coming in (where its download looks: Dropbox's).
+pub fn stop_load(id: i64) {
+    let l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(x) = l.iter().find(|x| x.id == id) {
+        x.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// How far song `id` has come in: bytes so far, of how many (0: not known yet), and for how long it's been coming.
+pub fn load_of(id: i64) -> Option<(u64, u64, Duration)> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+    l.iter().find(|x| x.id == id).map(|x| (x.c.0.load(Relaxed), x.c.1.load(Relaxed), x.since.elapsed()))
+}
+
+/// A yt-dlp progress line (`--progress-template`): "BLP <bytes so far> <total> <estimated total>", any of them NA.
+fn progress_line(line: &str, c: &LoadCounters) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(rest) = line.trim().strip_prefix("BLP ") else { return false };
+    let f: Vec<u64> = rest.split_whitespace().map(|v| v.parse::<f64>().map_or(0, |x| x as u64)).collect();
+    if let Some(&d) = f.first() {
+        c.0.store(d, Relaxed);
+    }
+    if let Some(&t) = f.get(1).filter(|&&t| t > 0).or_else(|| f.get(2)) {
+        c.1.store(t, Relaxed);
+    }
+    true
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+
+    #[test]
+    fn progress_lines_count() {
+        let c = counters();
+        assert!(progress_line("BLP 1048576 4194304 NA", &c));
+        assert_eq!((c.0.load(std::sync::atomic::Ordering::Relaxed), c.1.load(std::sync::atomic::Ordering::Relaxed)), (1048576, 4194304));
+        assert!(progress_line("BLP 2097152 NA 5000000.5", &c));
+        assert_eq!(c.1.load(std::sync::atomic::Ordering::Relaxed), 5000000);
+        assert!(!progress_line("[download] Destination: x.m4a", &c));
+    }
+
+    #[test]
+    fn loads_by_song() {
+        assert!(load_of(-77).is_none());
+        {
+            let _l = Loading::new(-77);
+            load_counters().1.store(10, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(load_of(-77).map(|l| (l.0, l.1)), Some((0, 10)));
+            // asked for again while it's coming (played twice): the same counters, still there when one lets go
+            let again = std::thread::spawn(|| {
+                let _l2 = Loading::new(-77);
+                load_counters().0.store(4, std::sync::atomic::Ordering::Relaxed);
+            });
+            again.join().unwrap();
+            assert_eq!(load_of(-77).map(|l| (l.0, l.1)), Some((4, 10)));
+        }
+        assert!(load_of(-77).is_none());
     }
 }
