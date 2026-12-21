@@ -229,6 +229,36 @@ fn about_tab(ui: &mut egui::Ui) {
         "Backline is unofficial and not tied to Tidal, SoundCloud or YouTube. You need your own Tidal subscription. Using YouTube or SoundCloud through Backline may go against their terms. Personal use is at your own discretion.",
         pal().dim,
     );
-    section_header(ui, "BUILT WITH");
-    para(ui, "egui, symphonia, rodio, yt-dlp, and the HT-Demucs model for stem splitting.", pal().ink2);
+    section_header(ui, "CREDITS");
+    points(
+        ui,
+        &[
+            &format!("Code: egui, symphonia, rodio and {} more open-source libraries", libraries().saturating_sub(3)),
+            "Fonts: Geist, Silkscreen, Doto, JetBrains Mono, Sixtyfour and VT323 (SIL Open Font License)",
+            "Tour song: \"Local Forecast - Elevator\" by Kevin MacLeod (incompetech.com), Creative Commons Attribution 4.0",
+            "Playlist covers: photos from StockSnap (CC0)",
+            "Stems: the HT-Demucs model by Meta, run with ONNX Runtime",
+            "Classic visuals: wmp-legacy-visualizers by Ryan Circelli",
+            "YouTube: yt-dlp and Deno",
+        ],
+    );
+    if retro_btn(ui, "LICENSES", false).on_hover_text("Every license in full").clicked() {
+        // written next to the user's data each time, then opened in their text editor
+        let path = crate::api::config_dir().join("licenses.txt");
+        if std::fs::write(&path, LICENSES).is_ok() {
+            crate::stems::open_path(&path);
+        }
+    }
+}
+
+/// Every library, font, song and photo in Backline with its license (made by tools/licenses.py).
+const LICENSES: &str = include_str!("../../assets/LICENSES.txt");
+
+/// How many libraries LICENSES lists ("LIBRARIES (n)").
+fn libraries() -> usize {
+    LICENSES
+        .split_once("LIBRARIES (")
+        .and_then(|(_, r)| r.split_once(')'))
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or(0)
 }

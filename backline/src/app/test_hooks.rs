@@ -93,6 +93,11 @@ impl App {
                 app.more = true;
                 app.mtab = 4;
             }
+            // Help on its last tab, ABOUT (the credits)
+            Ok("about") => {
+                app.help_tab = 99;
+                app.show_help = true;
+            }
             // the practice panel's other tabs
             Ok(t @ ("trainer" | "pitch" | "stems")) => {
                 app.practice = true;
