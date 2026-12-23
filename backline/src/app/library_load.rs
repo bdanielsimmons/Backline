@@ -79,6 +79,70 @@ impl App {
     // ------------------------------------------------------------- loading
     /// Work done away from the frame: `f` runs on a thread of its own, with the API at hand, and the message it makes
     /// comes back (the window woken for it).
+    /// A song's length, measured from its sound: into every saved copy of it (its clip, a tune's recording, a list,
+    /// a playlist, the recently played) and the queue.
+    pub(crate) fn set_length(&mut self, id: i64, secs: f32) {
+        if secs <= 0.0 {
+            return;
+        }
+        let s = &mut self.store;
+        let clips = s.yt.iter_mut().chain(s.hearts.iter_mut()).chain(s.files.iter_mut()).chain(s.sc.iter_mut());
+        for e in clips.chain(s.lists.iter_mut().flat_map(|l| l.items.iter_mut())).filter(|e| e.id == id) {
+            e.dur = secs;
+        }
+        let saved =
+            s.tunes.iter_mut().flat_map(|t| t.versions.iter_mut()).chain(s.playlists.iter_mut().flat_map(|p| p.items.iter_mut()));
+        let more = s.recent.iter_mut().map(|r| &mut r.0).chain(s.songs.get_mut(&id)).chain(s.my_copies.get_mut(&id));
+        for v in saved.chain(more).filter(|v| v.id == id) {
+            v.dur = secs;
+        }
+        if self.queue.iter().any(|t| t.id == id) {
+            for t in Arc::make_mut(&mut self.queue).iter_mut().filter(|t| t.id == id) {
+                t.duration = secs;
+            }
+        }
+        self.store_dirty = true;
+    }
+
+    /// Once, at start: the songs saved without a length (a tune's recording added before its clip was measured, say):
+    /// given their clip's, or measured from their sound when it's here.
+    pub(crate) fn measure_lengths(&mut self) {
+        let s = &self.store;
+        let clips = || {
+            s.yt.iter()
+                .chain(s.hearts.iter())
+                .chain(s.files.iter())
+                .chain(s.sc.iter())
+                .chain(s.lists.iter().flat_map(|l| l.items.iter()))
+        };
+        let known: std::collections::HashMap<i64, f32> = clips().filter(|e| e.dur > 0.0).map(|e| (e.id, e.dur)).collect();
+        let saved = s.tunes.iter().flat_map(|t| t.versions.iter()).chain(s.playlists.iter().flat_map(|p| p.items.iter()));
+        let mut ids: Vec<i64> =
+            saved.filter(|v| v.dur <= 0.0).map(|v| v.id).chain(clips().filter(|e| e.dur <= 0.0).map(|e| e.id)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut far = Vec::new();
+        for id in ids {
+            match known.get(&id) {
+                Some(&d) => self.set_length(id, d),
+                None if cache::has(id) => far.push(id),
+                None => {}
+            }
+        }
+        if far.is_empty() {
+            return;
+        }
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            for id in far {
+                if let Some(p) = cache::file_of(id) {
+                    let _ = tx.send(Msg::ClipLen(id, crate::sources::probe_duration(&p)));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
     pub(crate) fn bg(&self, f: impl FnOnce(&Api) -> Msg + Send + 'static) {
         let (api, tx, ctx) = (self.api.clone(), self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {

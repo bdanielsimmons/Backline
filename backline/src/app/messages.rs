@@ -42,6 +42,8 @@ pub(crate) enum Msg {
     Lyrics(i64, Result<(Vec<(f32, String)>, bool), String>),
     Media(u8),
     LikeFailed(i64, bool, String),
+    /// a song found and liked on Tidal for you (BACKLINE_TIDAL_LIKE): into My Tracks
+    LikedOnTidal(Track),
     /// release notes for the WHAT'S NEW panel: (tag, notes), newest first
     News(Result<Vec<(String, String)>, String>),
     /// the sound outputs changed (something plugged in or out, a Bluetooth device connected or gone): the default
@@ -281,6 +283,10 @@ impl App {
                         self.liked.insert(id);
                     }
                     self.set_err(format!("LIKE FAILED: {}", e));
+                }
+                Msg::LikedOnTidal(t) => {
+                    self.liked.insert(t.id);
+                    self.sync_library_like(&t, true);
                 }
                 Msg::LibraryWhole(p) => {
                     self.lib_looking = false;
@@ -975,22 +981,7 @@ impl App {
                 api::log(&format!("youtube: no sound for {}: {}", title, why));
                 self.yt_msg = format!("ERROR: {} ({})", api::plain(&why), title);
             }
-            Msg::ClipLen(id, secs) => {
-                if secs > 0.0 {
-                    for e in self.store.yt.iter_mut().chain(self.store.hearts.iter_mut()).filter(|e| e.id == id) {
-                        e.dur = secs;
-                    }
-                    if let Some(v) = self.store.songs.get_mut(&id) {
-                        v.dur = secs;
-                    }
-                    if self.queue.iter().any(|t| t.id == id) {
-                        for t in std::sync::Arc::make_mut(&mut self.queue).iter_mut().filter(|t| t.id == id) {
-                            t.duration = secs;
-                        }
-                    }
-                    self.store_dirty = true;
-                }
-            }
+            Msg::ClipLen(id, secs) => self.set_length(id, secs),
             Msg::YtFound(q, r) => {
                 self.yt_busy = false;
                 match r {

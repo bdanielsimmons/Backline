@@ -51,6 +51,44 @@ impl App {
                 _ => crate::api::log(&format!("BACKLINE_TIDAL_SAVE: no Backline playlist {:?} of Tidal songs, or not logged in", name)),
             }
         }
+        // (BACKLINE_TIDAL_LIKE=<Title - Artist|...>: each song found on Tidal, as FIND SONGS finds it, and liked; what
+        // it matched written to the log. For your own copy, started on your behalf. Once, like BACKLINE_TIDAL_SAVE)
+        if let Ok(list) = std::env::var("BACKLINE_TIDAL_LIKE") {
+            std::env::remove_var("BACKLINE_TIDAL_LIKE");
+            let songs: Vec<crate::playlist_link::Song> = list
+                .split('|')
+                .filter_map(|s| {
+                    let (title, artist) = s.trim().rsplit_once(" - ")?;
+                    Some(crate::playlist_link::Song {
+                        title: title.trim().to_string(),
+                        artists: vec![artist.trim().to_string()],
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            if app.api.has_token() {
+                let (api, tx, ctx) = (app.api.clone(), app.tx.clone(), app.ctx.clone());
+                std::thread::spawn(move || {
+                    for s in songs {
+                        let Some((t, None)) = crate::playlist_link::find_one(&api, &s) else {
+                            crate::api::log(&format!("BACKLINE_TIDAL_LIKE: {} not found", s.label()));
+                            continue;
+                        };
+                        let what = format!("{} -> {} - {} ({}, {})", s.label(), t.title, t.artist, t.album, t.id);
+                        match api.set_liked(t.id, true) {
+                            Ok(()) => {
+                                crate::api::log(&format!("BACKLINE_TIDAL_LIKE: {} liked", what));
+                                let _ = tx.send(Msg::LikedOnTidal(t));
+                                ctx.request_repaint();
+                            }
+                            Err(e) => crate::api::log(&format!("BACKLINE_TIDAL_LIKE: {} failed: {}", what, e)),
+                        }
+                    }
+                });
+            } else {
+                crate::api::log("BACKLINE_TIDAL_LIKE: not logged in to Tidal");
+            }
+        }
         // (BACKLINE_SOC_ADD=<links>: those Instagram, TikTok or Facebook posts added under SOCIAL and hearted, as
         // pasting each and pressing the heart do; a YouTube video's link added under YOUTUBE, as pasting it does
         // (`link_tick`). For your own copy, started on your behalf. Once, like BACKLINE_TIDAL_SAVE)

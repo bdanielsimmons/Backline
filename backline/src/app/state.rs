@@ -1464,6 +1464,7 @@ impl App {
                 ctx.request_repaint();
             });
         }
+        app.measure_lengths();
         app.open_for_test();
         app
     }
