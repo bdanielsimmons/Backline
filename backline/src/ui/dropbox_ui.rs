@@ -9,7 +9,7 @@ use crate::dropbox::{self, Browser, Folder, Item};
 use crate::{choice_line, dim_line, menu_item, pal, retro_btn, Action, Msg, RowState, Tip};
 use eframe::egui::{self, Sense, Vec2};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -87,6 +87,58 @@ fn folder() -> PathBuf {
         Some(d) if d.is_dir() || std::fs::create_dir_all(&d).is_ok() => d,
         _ => dirs::audio_dir().unwrap_or_else(crate::api::config_dir).join("From Dropbox"),
     }
+}
+
+/// Where Dropbox's songs are on this computer, to compare with (`inside`): Backline's "From Dropbox" (beside it and
+/// in Music) and the Dropbox app's own folders (its info.json says where; else Dropbox in your home folder).
+fn dropbox_places() -> &'static [String] {
+    static PLACES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    PLACES.get_or_init(|| {
+        let mut places: Vec<PathBuf> =
+            std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("From Dropbox"))).into_iter().collect();
+        places.push(dirs::audio_dir().unwrap_or_else(crate::api::config_dir).join("From Dropbox"));
+        let mut infos: Vec<PathBuf> = [dirs::config_dir(), dirs::data_local_dir()]
+            .into_iter()
+            .flatten()
+            .map(|d| d.join("Dropbox").join("info.json"))
+            .collect();
+        if let Some(h) = dirs::home_dir() {
+            infos.push(h.join(".dropbox").join("info.json"));
+            places.push(h.join("Dropbox"));
+        }
+        for f in infos {
+            let Some(v) = std::fs::read_to_string(f).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else {
+                continue;
+            };
+            // ("personal" and "business", each with its "path")
+            if let Some(o) = v.as_object() {
+                places.extend(o.values().filter_map(|a| a["path"].as_str()).map(PathBuf::from));
+            }
+        }
+        places.iter().map(|p| compared(p)).collect()
+    })
+}
+
+/// A path as it's compared: "/" between folders, no "/" at the end, and on Windows lower case.
+fn compared(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s.trim_end_matches('/');
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+/// `p` inside one of `places` (compared paths).
+fn inside(p: &Path, places: &[String]) -> bool {
+    let s = compared(p);
+    places.iter().any(|d| !d.is_empty() && s.len() > d.len() && s.starts_with(d.as_str()) && s.as_bytes()[d.len()] == b'/')
+}
+
+/// A file that came from Dropbox: saved from it here, or in the Dropbox app's folder (SOURCE says Dropbox).
+pub(crate) fn from_dropbox(p: &Path) -> bool {
+    inside(p, dropbox_places())
 }
 
 impl crate::App {
@@ -170,7 +222,14 @@ impl crate::App {
             };
             self.srcmap.insert(id, src);
             let title = std::path::Path::new(&it.name).file_stem().and_then(|s| s.to_str()).unwrap_or(&it.name).to_string();
-            out.push(crate::Track { id, title, artist: "Dropbox".into(), album: album.clone(), duration: it.length as f32, ..Default::default() });
+            out.push(crate::Track {
+                id,
+                title,
+                artist: "Dropbox".into(),
+                album: album.clone(),
+                duration: it.length as f32,
+                ..Default::default()
+            });
         }
         out
     }
@@ -179,7 +238,8 @@ impl crate::App {
     /// from what's in the song store, not brought down again).
     pub(crate) fn dropbox_save(&mut self, items: Vec<Item>) {
         let saved = self.saved_map().clone();
-        let items: Vec<Item> = items.into_iter().filter(|i| !saved.contains_key(&i.key()) && !self.dbx.saving.contains_key(&i.key())).collect();
+        let items: Vec<Item> =
+            items.into_iter().filter(|i| !saved.contains_key(&i.key()) && !self.dbx.saving.contains_key(&i.key())).collect();
         if items.is_empty() {
             return;
         }
@@ -201,7 +261,12 @@ impl crate::App {
                     }
                 };
                 match &r {
-                    Ok(p) => crate::api::log(&format!("dropbox: saved {} -> {} in {:.1} s", it.name, p.display(), t0.elapsed().as_secs_f32())),
+                    Ok(p) => crate::api::log(&format!(
+                        "dropbox: saved {} -> {} in {:.1} s",
+                        it.name,
+                        p.display(),
+                        t0.elapsed().as_secs_f32()
+                    )),
                     Err(e) => crate::api::log(&format!("dropbox: saving {} failed: {}", it.name, e)),
                 }
                 let _ = tx.send(Msg::Dbx(DbxMsg::Saved(it.key(), it.name.clone(), r)));
@@ -223,7 +288,11 @@ impl crate::App {
                         self.dbx.path = None;
                         self.dbx.found.clear();
                         self.dbx.folders.clear();
-                        self.set_note(&if name.is_empty() { "DROPBOX CONNECTED".to_string() } else { format!("DROPBOX CONNECTED: {}", name) });
+                        self.set_note(&if name.is_empty() {
+                            "DROPBOX CONNECTED".to_string()
+                        } else {
+                            format!("DROPBOX CONNECTED: {}", name)
+                        });
                         if dropbox::is_link(&self.dbx.link) {
                             self.dropbox_look();
                         }
@@ -311,7 +380,11 @@ impl crate::App {
             }
             Some(name) => {
                 ui.horizontal_wrapped(|ui| {
-                    crate::label(ui, &if name.is_empty() { "Connected".to_string() } else { format!("Connected: {}", name) }, 0.0);
+                    crate::label(
+                        ui,
+                        &if name.is_empty() { "Connected".to_string() } else { format!("Connected: {}", name) },
+                        0.0,
+                    );
                     if retro_btn(ui, "DISCONNECT", false).tip("Sign out of Dropbox").clicked() {
                         std::thread::spawn(dropbox::sign_out);
                         // (gone from the screen now; the sign-out finishes in the background)
@@ -343,7 +416,9 @@ impl crate::App {
         if busy == Busy::SignIn {
             dim_line(ui, "SAY YES ON DROPBOX'S PAGE IN THE BROWSER...", 2.0, pal().ink2);
             ui.horizontal_wrapped(|ui| {
-                if !self.dbx.url.is_empty() && retro_btn(ui, "COPY LINK", false).tip("Sign-in page, for another browser").clicked() {
+                if !self.dbx.url.is_empty()
+                    && retro_btn(ui, "COPY LINK", false).tip("Sign-in page, for another browser").clicked()
+                {
                     ui.ctx().copy_text(self.dbx.url.clone());
                     self.set_note("SIGN-IN LINK COPIED");
                 }
@@ -410,7 +485,9 @@ impl crate::App {
                             crate::label(ui, "/", 0.0);
                         }
                         let name = if k == 0 { "Dropbox" } else { names[k - 1] };
-                        if retro_btn(ui, name, k == n).tip(if k == n { "This folder" } else { "Go to this folder" }).clicked() && k < n {
+                        if retro_btn(ui, name, k == n).tip(if k == n { "This folder" } else { "Go to this folder" }).clicked()
+                            && k < n
+                        {
                             let at = |v: &[&str]| v[..k].iter().map(|s| format!("/{}", s)).collect::<String>();
                             go = Some((at(&lows), at(&names)));
                         }
@@ -446,7 +523,8 @@ impl crate::App {
             head_band(ui, full, None);
         }
         for f in &self.dbx.folders {
-            if let Some(r) = crate::list_row(ui, n, None, || format!("{}/", f.name), String::new, RowState::Normal, false, false) {
+            if let Some(r) = crate::list_row(ui, n, None, || format!("{}/", f.name), String::new, RowState::Normal, false, false)
+            {
                 if r.clicked() {
                     go = Some((f.path.clone(), f.shown.clone()));
                 }
@@ -483,11 +561,8 @@ impl crate::App {
         let (mut play, mut save) = (None, None);
         for (k, it) in self.dbx.found.iter().enumerate() {
             let key = it.key();
-            let size = if it.sound_only {
-                format!("{} SOUND", dropbox::size_words(it.down))
-            } else {
-                dropbox::size_words(it.down)
-            };
+            let size =
+                if it.sound_only { format!("{} SOUND", dropbox::size_words(it.down)) } else { dropbox::size_words(it.down) };
             // how long it plays, then the size; the tempo by the name, where the file says it
             let size = if it.length > 0.0 { format!("{} · {}", long_time(it.length), size) } else { size };
             let name = if it.bpm > 0.0 { format!("{}  ·  {} BPM", it.name, it.bpm) } else { it.name.clone() };
@@ -566,7 +641,8 @@ impl crate::App {
             self.dropbox_save(vec![it]);
         }
         // the rest of them into Files: what that downloads first
-        let left: Vec<&Item> = self.dbx.found.iter().filter(|i| !saved.contains_key(&i.key()) && !self.dbx.saving.contains_key(&i.key())).collect();
+        let left: Vec<&Item> =
+            self.dbx.found.iter().filter(|i| !saved.contains_key(&i.key()) && !self.dbx.saving.contains_key(&i.key())).collect();
         ui.add_space(4.0);
         if !self.dbx.saving.is_empty() {
             let n = self.dbx.saving.len();
@@ -581,7 +657,8 @@ impl crate::App {
         let all: Vec<Item> = left.into_iter().cloned().collect();
         let secs: f64 = all.iter().map(|i| i.time()).sum();
         // (wrapped, one size: never squeezed)
-        let mut line = format!("{} not saved · {} to download, {}.", all.len(), dropbox::size_words(down), dropbox::time_words(secs));
+        let mut line =
+            format!("{} not saved · {} to download, {}.", all.len(), dropbox::size_words(down), dropbox::time_words(secs));
         if whole > down + (1 << 20) {
             line.push_str(&format!(" The files are {}: only the videos' sound comes.", dropbox::size_words(whole)));
         }
@@ -642,10 +719,12 @@ fn ring_button(ui: &mut egui::Ui, r: egui::Rect, id: (&str, usize), done: u64, t
         (ui.input(|i| i.time) as f32 * 4.0, std::f32::consts::FRAC_PI_2)
     };
     let n = 32;
-    let pts: Vec<egui::Pos2> = (0..=n).map(|i| {
-        let a = from + span * i as f32 / n as f32;
-        c + egui::vec2(a.cos(), a.sin()) * rad
-    }).collect();
+    let pts: Vec<egui::Pos2> = (0..=n)
+        .map(|i| {
+            let a = from + span * i as f32 / n as f32;
+            c + egui::vec2(a.cos(), a.sin()) * rad
+        })
+        .collect();
     if span > 0.01 {
         p.add(egui::Shape::line(pts, egui::Stroke::new(w, pal().ink)));
     }
@@ -670,4 +749,22 @@ fn row_button(ui: &mut egui::Ui, r: egui::Rect, id: (&str, usize), icon: &str, t
 fn cap(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_in_dropbox_folders_are_told_apart() {
+        let places = vec![compared(Path::new("C:/Users/me/Dropbox")), compared(Path::new("D:/Music/From Dropbox/"))];
+        assert!(inside(Path::new("C:/Users/me/Dropbox/tingly and numb.mp3"), &places));
+        assert!(inside(Path::new("D:/Music/From Dropbox/Week 1/a.m4a"), &places));
+        assert!(!inside(Path::new("C:/Users/me/Dropbox Old/a.mp3"), &places), "a folder that only starts the same");
+        assert!(!inside(Path::new("C:/Users/me/Dropbox"), &places), "the folder itself");
+        assert!(!inside(Path::new("C:/Users/me/Downloads/a.mp3"), &places));
+        if cfg!(windows) {
+            assert!(inside(Path::new(r"c:\users\ME\dropbox\b.wav"), &places), "Windows paths: either slash, any case");
+        }
+    }
 }

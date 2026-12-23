@@ -86,6 +86,10 @@ impl App {
         let date = store::today_str();
         let done: Vec<u8> = self.store.routine_done.get(&date).cloned().unwrap_or_default();
         for (k, (what, how)) in SUGGESTIONS.iter().enumerate() {
+            // (the steps that record you, hidden while RECORD is unplugged; the others keep their numbers)
+            if !crate::record_ui::RECORD_ON && (k == 4 || k == 5) {
+                continue;
+            }
             let ticked = done.contains(&(k as u8));
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 34.0;

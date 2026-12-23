@@ -166,11 +166,14 @@ impl App {
         self.passes = 0;
         if self.trainer_keys {
             // up a 4th each time, kept within half an octave either way; the cycle comes home after 12
+            if self.keys_done == 0 {
+                self.keys_home = self.semis;
+            }
             self.keys_done += 1;
             if self.keys_done >= 12 {
                 self.keys_done = 0;
                 self.trainer = false;
-                self.semis = 0;
+                self.semis = self.keys_home;
                 self.sync_loop();
                 self.set_note("ALL 12 KEYS DONE. NICE WORK");
             } else {
@@ -193,6 +196,15 @@ impl App {
                 self.set_note(&format!("SPEED UP: {}%", self.speed));
             }
         }
+    }
+
+    /// UP A 4TH stopped part way (the trainer off, or FASTER picked): the song back in the key it started in.
+    pub(crate) fn keys_home_again(&mut self) {
+        if self.keys_done > 0 {
+            self.semis = self.keys_home;
+            self.sync_loop();
+        }
+        self.keys_done = 0;
     }
 
     pub(crate) fn capture_last(&mut self) {

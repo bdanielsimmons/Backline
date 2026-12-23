@@ -5,6 +5,10 @@
 use super::*;
 use crate::record;
 
+/// RECORD is unplugged for now (owner, 2026-12-23): its practice tab and the ROUTINE steps that use it are hidden,
+/// the rest is kept. `true` brings them back.
+pub(crate) const RECORD_ON: bool = false;
+
 impl App {
     pub(crate) fn record_tab(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         let on = self.rec_buf.is_some();

@@ -441,9 +441,10 @@ impl Sec {
 /// The sources Backline plays from: (key, name). A song's source is "tidal" for Tidal, otherwise its kind
 /// ("file", "sc", "yt"; an Instagram, TikTok or Facebook clip, kept as "yt", is "ig" / "tt" / "fb": `tracks::ext_kind`).
 /// Adding a source is one more line here.
-pub(crate) const SOURCES: [(&str, &str); 7] = [
+pub(crate) const SOURCES: [(&str, &str); 8] = [
     ("tidal", "TIDAL"),
     ("file", "FILES"),
+    ("dbx", "DROPBOX"),
     ("sc", "SOUNDCLOUD"),
     ("yt", "YOUTUBE"),
     ("ig", "INSTAGRAM"),

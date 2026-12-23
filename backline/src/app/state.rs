@@ -1108,9 +1108,11 @@ app_state! {
     listen_guitar: bool,
     preview_tune: Option<String>,
     listen_gospel: bool,
-    /// TRAINER: after the passes, up a 4th (through 12 keys) rather than faster; keys done so far
+    /// TRAINER: after the passes, up a 4th (through 12 keys) rather than faster; keys done so far; the pitch it
+    /// started from (put back when it stops)
     trainer_keys: bool,
     keys_done: u32,
+    keys_home: i32,
     /// ALL TAKES open; a take asked about before it is deleted
     takes_open: bool,
     take_ask: Option<i64>,

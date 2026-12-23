@@ -1032,16 +1032,24 @@ impl App {
         let cur = if self.more { self.mtab as usize + 1 } else { 0 };
         // (short names, so the six fit on one row; centred over the tools under them, which are centred too)
         const TABS: [&str; 6] = ["LOOP", "TRAINER", "PITCH", "STEMS", "BOOKMARKS", "RECORD"];
-        let tw = TABS.iter().map(|n| text_w(n, 2.0) + 22.0).sum::<f32>() + 8.0;
+        // (RECORD unplugged: its tab hidden, and a panel left on it opens on LOOP)
+        let tabs: &[&str] = if crate::record_ui::RECORD_ON { &TABS } else { &TABS[..5] };
+        let cur = if cur < tabs.len() {
+            cur
+        } else {
+            self.more = false;
+            0
+        };
+        let tw = tabs.iter().map(|n| text_w(n, 2.0) + 22.0).sum::<f32>() + 8.0;
         let room = ui.available_width();
         let picked = if crate::winamp_ui::chrome_on() && tw < room {
             ui.horizontal(|ui| {
                 ui.add_space(((room - tw) / 2.0).floor());
-                ui.allocate_ui(Vec2::new(tw, 40.0), |ui| tab_row(ui, &TABS, cur)).inner
+                ui.allocate_ui(Vec2::new(tw, 40.0), |ui| tab_row(ui, tabs, cur)).inner
             })
             .inner
         } else {
-            tab_row(ui, &TABS, cur)
+            tab_row(ui, tabs, cur)
         };
         if let Some(i) = picked {
             self.more = i > 0;

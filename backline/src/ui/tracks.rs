@@ -890,11 +890,12 @@ pub(crate) fn track_cells(id: i64, title: &str, artist: &str, album: &str, kind:
     format!("{}\t{}\t{}\t{}|{}\t{}", title, artist, album, key, bpm, source_label(kind))
 }
 
-/// Where a track comes from ("tidal", "file", "yt", "sc", "tt" TikTok, "ig" Instagram, "fb" Facebook), by what it plays
+/// Where a track comes from ("tidal", "file", "dbx" Dropbox, "yt", "sc", "tt" TikTok, "ig" Instagram, "fb" Facebook), by what it plays
 /// from: a song
 /// not on Tidal is in `src`; one that isn't (and isn't a Tidal song) says nothing.
 pub(crate) fn track_kind(src: &HashMap<i64, crate::Src>, id: i64) -> &'static str {
     match src.get(&id) {
+        Some(crate::Src::File(p)) if crate::dropbox_ui::from_dropbox(p) => "dbx",
         Some(crate::Src::File(_)) => "file",
         Some(crate::Src::Yt(v)) if v.contains("tiktok.com") => "tt",
         Some(crate::Src::Yt(v)) if v.contains("instagram.com") => "ig",
@@ -908,8 +909,11 @@ pub(crate) fn track_kind(src: &HashMap<i64, crate::Src>, id: i64) -> &'static st
 }
 
 /// A saved song's source for the SOURCE column, from its kind and source: a clip ("yt") from TikTok, Instagram or
-/// Facebook says so.
+/// Facebook says so, and a file from Dropbox.
 pub(crate) fn ext_kind<'a>(kind: &'a str, src: &str) -> &'a str {
+    if kind == "file" && crate::dropbox_ui::from_dropbox(std::path::Path::new(src)) {
+        return "dbx";
+    }
     match (kind, crate::sources::site_of(src)) {
         ("yt", "TikTok") => "tt",
         ("yt", "Instagram") => "ig",

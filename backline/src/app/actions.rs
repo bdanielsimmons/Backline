@@ -1280,8 +1280,8 @@ impl App {
     pub(crate) fn apply_extra(&mut self, a: Action) {
         match a {
             Action::TrainerKeys(on) => {
+                self.keys_home_again();
                 self.trainer_keys = on;
-                self.keys_done = 0;
                 self.passes = 0;
                 if on && !self.trainer {
                     self.trainer = true;
@@ -2625,6 +2625,9 @@ impl App {
             Action::Trainer => {
                 self.trainer = !self.trainer;
                 self.passes = 0;
+                if !self.trainer {
+                    self.keys_home_again();
+                }
                 if self.trainer {
                     self.practice = true;
                     self.set_note(&format!("EVERY {} PASSES THE SPEED GOES UP {}%", self.trainer_n, self.trainer_step));
