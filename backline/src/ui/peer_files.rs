@@ -360,7 +360,8 @@ impl App {
                 _ => ("find", String::new(), 0),
             };
             let (title, artist) = (v.title.clone(), v.artist.clone());
-            sync::PhoneSong { kind: kind.to_string(), src, title, artist, dur: v.dur, size: 0, id, loops, marks, tid: item.id }
+            let vid = if v.kind == "yt" && kind == "file" { v.src.clone() } else { String::new() };
+            sync::PhoneSong { kind: kind.to_string(), src, title, artist, dur: v.dur, size: 0, id, loops, marks, tid: item.id, vid }
         };
         let lists = self
             .store

@@ -2008,15 +2008,14 @@ impl App {
         if let Some(n) = env("PHONE_NOTE") {
             self.note = n;
         }
-        // (My Tracks > Lists: a code typed, PHONE_PICKUP=<code>; PHONE_PICKUP_COPY: the playlists copied once they're in;
-        // PHONE_LIST=<n>: that playlist open)
+        // (My Tracks > Lists: a code typed, PHONE_PICKUP=<code>; PHONE_PICKUP_COPY: every song saved from the computer
+        // once the playlists are in; PHONE_LIST=<n>: that playlist open)
         if let Some(code) = env("PHONE_PICKUP") {
             self.view = 3;
             self.mine_tab = 4;
             self.pick.link(&code);
-            self.pick.auto_copy = env("PHONE_PICKUP_COPY").is_some();
-            self.pick.auto_pick = env("PHONE_PICK_ALL").is_some();
         }
+        self.pick.auto_copy = env("PHONE_PICKUP_COPY").is_some();
         // (Share > Backline, PHONE_SHARE=<what was shared>: sent as Android's Share sends it; what it says in the log)
         if let Some(t) = env("PHONE_SHARE") {
             std::thread::spawn(move || crate::pickup::share(&t));

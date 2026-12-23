@@ -147,6 +147,9 @@ pub(crate) struct PhoneSong {
     pub marks: Vec<PhoneMark>,
     /// the song's number here (the one its loops are kept under): the phone's loops on it come back by it (`Marks`)
     pub tid: i64,
+    /// a YouTube song sent as its file (saved here): its video, so a phone that doesn't copy it plays the same one
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub vid: String,
 }
 
 /// A song's loops and bookmarks from a phone (`Wire::Marks`, by `tid`): ones made or renamed there (the same spot

@@ -1,7 +1,8 @@
-//! MY TRACKS > LISTS: your playlists from Backline on your computer (pickup.rs copies them over Wi-Fi). The playlists
-//! on the phone first (tap one for its songs), then FROM YOUR COMPUTER: the code to type the first time, then the
-//! computer's playlists to pick from and COPY TO PHONE. Once on the phone they keep up with the computer by themselves
-//! (`pickup_tick`), the loops and bookmarks on their songs too.
+//! MY TRACKS > LISTS: your playlists from Backline on your computer (pickup.rs keeps them over Wi-Fi). The playlists
+//! on the phone first (tap one for its songs), then FROM YOUR COMPUTER: the code to type the first time, then how
+//! it's going. Every playlist there is here and keeps up with it by itself (`pickup_tick`), the loops and bookmarks
+//! on its songs too; nothing is downloaded until you SAVE (in a playlist: from the computer while it's near, else
+//! from YouTube).
 
 use crate::*;
 
@@ -27,13 +28,25 @@ impl App {
         if !marks.is_empty() {
             self.put_computer_marks(marks);
         }
+        // (whether the computer is near: looked at every few seconds, nothing sent)
+        if self.pick.near_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(5)) {
+            self.pick.near_at = Some(Instant::now());
+            self.pick.near = self.pick.near_now();
+        }
         if self.pick.busy() {
             // (what it's doing shows, and what it brings is put in place, without a touch)
             self.ctx.request_repaint_after(Duration::from_millis(500));
-        } else if self.pick.comp.linked() && self.pick.checked.map_or(true, |t| t.elapsed() >= crate::pickup::CHECK_EVERY) {
+        } else if self.pick.auto_copy && self.pick.progress().there.is_some() {
+            // (a test copy: every song saved from the computer)
+            self.pick.auto_copy = false;
+            let keys = self.pick.lists.iter().flat_map(|l| l.ckeys.iter().cloned()).collect();
+            self.pick.save(keys);
+        } else if self.pick.comp.linked() && (self.pick.soon || self.pick.checked.map_or(true, |t| t.elapsed() >= crate::pickup::CHECK_EVERY)) {
+            // (SAVE from the computer, SHOW THEM: a look said out loud, what goes wrong shown)
+            let quiet = !std::mem::take(&mut self.pick.soon);
             self.pick.checked = Some(Instant::now());
             let mine = self.marks_for_computer();
-            self.pick.refresh(mine);
+            self.pick.sync(quiet, mine);
         }
     }
 
@@ -157,27 +170,16 @@ impl App {
         });
     }
 
-    /// Your computer: the code to type the first time (Preferences > SYNC on the computer shows it), then its
-    /// playlists to pick from and COPY TO PHONE; what it's doing and what went wrong. In LISTS and in Settings.
+    /// Your computer: the code to type the first time (Preferences > SYNC on the computer shows it), then how the
+    /// playlists from it are, what it's doing and what went wrong. In LISTS and in Settings.
     pub(crate) fn computer_ui(&mut self, ui: &mut egui::Ui) {
         self.pick.take();
         let pr = self.pick.progress();
         if pr.busy {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
-        // (linked: the computer's playlists looked at once a run, without being asked)
-        if self.pick.comp.linked() && pr.there.is_none() && !pr.busy && pr.err.is_empty() && !self.pick.asked {
-            self.pick.asked = true;
-            self.pick.look();
-        }
-        if self.pick.auto_copy && pr.there.is_some() && !pr.busy {
-            // (a test copy: every playlist picked)
-            self.pick.auto_copy = false;
-            self.pick.chosen = pr.there.as_ref().map(|t| t.iter().map(|l| l.name.clone()).collect());
-            self.pick.copy();
-        }
         if !self.pick.comp.linked() {
-            crate::mine::hint(ui, "Copy your playlists from Backline on your computer, over Wi-Fi. On the computer, open Preferences and turn SYNC on. Then type the code it shows:");
+            crate::mine::hint(ui, "Your playlists from Backline on your computer, over Wi-Fi. On the computer, open Preferences and turn SYNC on. Then type the code it shows:");
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 80.0).min(180.0);
                 let r = crate::songs::text_box(ui, &mut self.pick.code, w, "6-digit code", "pick_code");
@@ -190,126 +192,44 @@ impl App {
                 }
             });
         } else {
+            let name = self.pick.comp.name.clone();
             // (the playlists here keep up with it by themselves: when they last were seen to)
             let ago = now_secs().saturating_sub(self.pick.comp.checked);
             let when = match ago {
-                _ if self.pick.comp.checked == 0 || !self.pick.lists.iter().any(|l| l.from == self.pick.comp.name) => String::new(),
+                _ if self.pick.comp.checked == 0 => String::new(),
                 0..=89 => " · up to date".to_string(),
                 90..=5399 => format!(" · up to date {} min ago", (ago + 30) / 60),
                 5400..=129_599 => format!(" · up to date {} h ago", (ago + 1800) / 3600),
                 _ => format!(" · up to date {} days ago", (ago + 43_200) / 86_400),
             };
-            dim_line(ui, &format!("Linked with {}{}", self.pick.comp.name, when), 1.0, pal().ink2);
+            dim_line(ui, &format!("Linked with {}{}", name, when), 1.0, pal().ink2);
             // (links shared to Backline that haven't gone yet)
             let waiting = crate::pickup::waiting_links().len();
             if waiting > 0 {
                 let what = if waiting == 1 { "1 shared link".to_string() } else { format!("{} shared links", waiting) };
-                dim_line(ui, &format!("{} waiting to go to {}", what, self.pick.comp.name), 1.0, pal().ink2);
+                dim_line(ui, &format!("{} waiting to go to {}", what, name), 1.0, pal().ink2);
             } else if cfg!(target_os = "android") {
-                crate::mine::hint(ui, &format!("Share a YouTube video or a post to Backline from its app, and it's added on {}.", self.pick.comp.name));
+                crate::mine::hint(ui, &format!("Share a YouTube video or a post to Backline from its app, and it's added on {}.", name));
             }
-            match &pr.there {
-                Some(there) if there.is_empty() => crate::mine::hint(ui, "No playlists in Backline on your computer yet."),
-                Some(there) => {
-                    // (the first look: nothing picked but the playlists already here from this computer, so COPY
-                    // brings their new songs; a phone fills up fast, so the rest wait to be picked)
-                    if self.pick.chosen.is_none() {
-                        let from = self.pick.comp.name.clone();
-                        let here: std::collections::BTreeSet<String> =
-                            self.pick.lists.iter().filter(|l| l.from == from && there.iter().any(|t| t.name == l.name)).map(|l| l.name.clone()).collect();
-                        self.pick.chosen = Some(here);
-                        if self.pick.auto_pick {
-                            self.pick.chosen = Some(there.iter().map(|l| l.name.clone()).collect());
-                        }
+            crate::mine::hint(ui, &format!("Playlists from {} stay up to date here, with their loops and bookmarks. Nothing downloads until you save it in a playlist.", name));
+            let hidden = self.pick.comp.hidden.len();
+            if hidden > 0 {
+                let what = if hidden == 1 { "1 playlist".to_string() } else { format!("{} playlists", hidden) };
+                ui.horizontal_wrapped(|ui| {
+                    dim_line_short(ui, &format!("{} taken off the phone", what));
+                    if retro_btn(ui, "SHOW THEM", false).clicked() && !pr.busy {
+                        self.pick.show_hidden();
                     }
-                    let chosen = self.pick.chosen.clone().unwrap_or_default();
-                    crate::mine::hint(ui, "Pick playlists and press COPY TO PHONE. After that they keep up with your computer by themselves, loops and bookmarks too.");
-                    // each of the computer's playlists: its name, how many songs, and how much room they take
-                    let mut flip = None;
-                    for l in there.iter() {
-                        let n = l.songs.len();
-                        let size = self.pick.new_bytes(std::iter::once(l));
-                        let room = if size > 0 { format!(" · {}", fmt_size(size)) } else { String::new() };
-                        let sub = format!("{} {}{}", n, if n == 1 { "song" } else { "songs" }, room);
-                        if pick_row(ui, &l.name, &sub, chosen.contains(&l.name)).clicked() {
-                            flip = Some(l.name.clone());
-                        }
-                    }
-                    if let (Some(n), Some(c)) = (flip, self.pick.chosen.as_mut()) {
-                        if !c.remove(&n) {
-                            c.insert(n);
-                        }
-                    }
-                    let chosen = self.pick.chosen.clone().unwrap_or_default();
-                    // the songs: copied, Tidal and YouTube ones too (they play with no connection), or found on
-                    // YouTube by name (almost no room)
-                    ui.add_space(4.0);
-                    label(ui, "THE SONGS", 0.0);
-                    if let Some(i) = segments(ui, &["Copy Them", "Use YouTube"], self.pick.comp.youtube_only as usize) {
-                        self.pick.comp.youtube_only = i == 1;
-                        save_json("computer.json", &self.pick.comp);
-                    }
-                    crate::mine::hint(
-                        ui,
-                        if self.pick.comp.youtube_only {
-                            "Each song is found on YouTube by its name: almost no room on the phone, but it needs a connection to play."
-                        } else {
-                            "The songs are copied to the phone, Tidal and YouTube ones too: they play with no connection, and take room. A song the computer hasn't saved, it gets first."
-                        },
-                    );
-                    // what's picked, how much it takes, and the room the phone has (too much: COPY waits)
-                    let picked: Vec<&crate::pickup::PhoneList> = there.iter().filter(|l| chosen.contains(&l.name)).collect();
-                    let bytes = self.pick.new_bytes(picked.iter().copied());
-                    let songs: usize = picked.iter().map(|l| l.songs.len()).sum();
-                    let free = crate::pickup::free_space();
-                    let too_big = free.is_some_and(|f| bytes > f.saturating_sub(crate::pickup::ROOM));
-                    let mut line = String::new();
-                    if !picked.is_empty() {
-                        line = format!(
-                            "Picked: {} {}, {} {}",
-                            picked.len(),
-                            if picked.len() == 1 { "playlist" } else { "playlists" },
-                            songs,
-                            if songs == 1 { "song" } else { "songs" }
-                        );
-                        if bytes > 0 {
-                            line += &format!(", {} to copy", fmt_size(bytes));
-                        }
-                        line.push_str(". ");
-                    }
-                    if let Some(f) = free {
-                        line += &format!("This phone has {} free.", fmt_size(f));
-                    }
-                    if !line.is_empty() {
-                        crate::mine::hint(ui, line.trim());
-                    }
-                    if too_big {
-                        para(ui, "That's more than this phone has room for. Pick fewer playlists, or Use YouTube.", pal().red);
-                    }
-                    let ready = !picked.is_empty() && !too_big;
-                    ui.horizontal_wrapped(|ui| {
-                        let label = if bytes > 0 { format!("COPY TO PHONE ({})", fmt_size(bytes)) } else { "COPY TO PHONE".to_string() };
-                        if retro_btn(ui, &label, ready).clicked() && ready && !pr.busy {
-                            self.pick.copy();
-                        }
-                        if !chosen.is_empty() && retro_btn(ui, "PICK NONE", false).clicked() {
-                            self.pick.chosen = Some(Default::default());
-                        }
-                        if retro_btn(ui, "LOOK AGAIN", false).clicked() && !pr.busy {
-                            self.pick.look();
-                        }
-                    });
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                if retro_btn(ui, "LOOK AGAIN", false).clicked() && !pr.busy {
+                    self.pick.soon = true;
                 }
-                None if !pr.busy => {
-                    if retro_btn(ui, "SEE YOUR PLAYLISTS", false).clicked() {
-                        self.pick.look();
-                    }
+                if !pr.busy && retro_btn(ui, "UNLINK", false).clicked() {
+                    self.pick.unlink();
                 }
-                None => {}
-            }
-            if !pr.busy && retro_btn(ui, "UNLINK", false).clicked() {
-                self.pick.unlink();
-            }
+            });
         }
         // ---- what it's doing, and what went wrong
         if pr.busy {
@@ -329,7 +249,10 @@ impl App {
         }
     }
 
-    /// One playlist's songs: tap one to practise it (Previous and Next go through the playlist).
+    /// One playlist's songs: tap one to practise it (Previous and Next go through the playlist). One from the
+    /// computer: SAVE on a song (and SAVE ALL) puts it on the phone, from the computer while it's near (or YouTube,
+    /// picked; a song the computer couldn't send, from YouTube), else from YouTube; a song copied from it says SAVED,
+    /// one asked for and on its way "...".
     fn list_open_ui(&mut self, ui: &mut egui::Ui, i: usize) {
         let l = self.pick.lists[i].clone();
         ui.horizontal(|ui| {
@@ -350,35 +273,110 @@ impl App {
             return;
         }
         if l.songs.is_empty() {
-            crate::mine::hint(ui, "None of this playlist's songs could be brought over.");
+            crate::mine::hint(ui, "None of this playlist's songs could be found yet.");
             return;
         }
-        self.song_rows(ui, l.songs, ("list_songs", i), true);
+        let comp = self.pick.comp.clone();
+        let theirs = comp.linked() && l.from == comp.name && l.ckeys.len() == l.songs.len();
+        let pc = theirs && self.pick.near && self.pick.from_pc;
+        let busy = self.pick.busy();
+        // what's not on the phone yet: the songs to save (from the computer: by its keys; asked for already, left out)
+        let ckey = |j: usize| if theirs { l.ckeys.get(j).cloned().unwrap_or_default() } else { String::new() };
+        let by_pc = |j: usize| pc && !ckey(j).is_empty() && !comp.no.contains(&ckey(j));
+        let unsaved: Vec<usize> = (0..l.songs.len()).filter(|&j| !device::is_file(&l.songs[j].vid) && !saved(&l.songs[j].vid)).collect();
+        if !unsaved.is_empty() {
+            if theirs && self.pick.near {
+                ui.horizontal_wrapped(|ui| {
+                    dim_line_short(ui, "SAVE FROM");
+                    if let Some(k) = segments(ui, &[comp.name.as_str(), "YouTube"], (!self.pick.from_pc) as usize) {
+                        self.pick.from_pc = k == 0;
+                    }
+                });
+            }
+            let todo: Vec<usize> = unsaved.iter().copied().filter(|&j| !(pc && comp.want.contains(&ckey(j)))).collect();
+            ui.horizontal_wrapped(|ui| {
+                let size = if pc { self.pick.list_bytes(&l.name).filter(|b| *b > 0).map(|b| format!(" ({})", fmt_size(b))).unwrap_or_default() } else { String::new() };
+                let label = format!("SAVE ALL {}{}", todo.len(), size);
+                if !todo.is_empty() && retro_btn(ui, &label, false).clicked() {
+                    let (here, yt): (Vec<usize>, Vec<usize>) = todo.iter().partition(|&&j| by_pc(j));
+                    if !here.is_empty() {
+                        self.pick.save(here.iter().map(|&j| ckey(j)).collect());
+                    }
+                    for &j in &yt {
+                        self.save_song(&l.songs[j]);
+                    }
+                    self.set_note(&format!("Saving {} songs on this phone", todo.len()));
+                }
+            });
+            crate::mine::hint(
+                ui,
+                &if pc {
+                    format!("SAVE copies a song from {} as it has it: it plays with no connection, and its loops line up.", comp.name)
+                } else if theirs && !self.pick.near {
+                    format!("SAVE gets a song from YouTube. On the same Wi-Fi as {}, it can come from there.", comp.name)
+                } else {
+                    "SAVE gets a song from YouTube: it plays with no connection.".to_string()
+                },
+            );
+        }
+        // (songs on their way from the computer: how it's going, and what went wrong)
+        let pr = self.pick.progress();
+        if theirs && (pr.busy && l.ckeys.iter().any(|k| comp.want.contains(k)) || !pr.err.is_empty() || !pr.note.is_empty()) {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+            for t in [if pr.busy { pr.step.as_str() } else { "" }, pr.err.as_str(), pr.note.as_str()] {
+                if !t.is_empty() {
+                    crate::mine::hint(ui, t);
+                }
+            }
+        }
+        // the songs: SAVE on each that isn't here (from the computer: ... while it's on its way, SAVED once here)
+        let cur = self.cur.as_ref().map(|c| c.vid.clone());
+        let (mut tapped, mut hearted, mut saving) = (None, None, None);
+        egui::ScrollArea::vertical().id_salt(("list_songs", i)).auto_shrink([false, false]).show_rows(ui, 46.0, l.songs.len(), |ui, rows| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
+            for j in rows {
+                let s = &l.songs[j];
+                let copied = device::is_file(&s.vid);
+                let coming = theirs && !copied && comp.want.contains(&ckey(j));
+                let side = if copied && theirs { "SAVED" } else if coming { if busy { "..." } else { "WAITING" } } else { "" };
+                let hit = self.song_row(ui, s, cur.as_deref() == Some(s.vid.as_str()), side, true, !copied && !coming);
+                if hit.heart {
+                    hearted = Some(s.clone());
+                } else if hit.save {
+                    saving = Some(j);
+                } else if hit.tap {
+                    tapped = Some(s.clone());
+                }
+            }
+        });
+        if let Some(s) = hearted {
+            self.toggle_like(&s);
+        }
+        if let Some(j) = saving {
+            let k = ckey(j);
+            if by_pc(j) {
+                self.pick.save(vec![k]);
+                self.set_note(&format!("Copying {} from {}", l.songs[j].title, comp.name));
+            } else {
+                self.save_song(&l.songs[j]);
+            }
+        }
+        if let Some(s) = tapped {
+            self.play_list = l.songs.clone();
+            self.load(s, true);
+            self.save_settings();
+        }
     }
+}
+
+/// A short dim line, as wide as its words.
+fn dim_line_short(ui: &mut egui::Ui, text: &str) {
+    let w = (text_w(text, 1.3) + 10.0).min(ui.available_width() - 4.0).max(40.0);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
+    ptext_fit(ui.painter(), Pos2::new(r.min.x + 2.0, r.center().y), Align::Min, text, 1.3, w - 4.0, pal().ink2);
 }
 
 /// A playlist as a row: its name, and a dim line under it. True when tapped.
-/// One of the computer's playlists to pick: a box, its name, and under it its songs and the room they take (each
-/// cut to fit: never past the screen's edge).
-fn pick_row(ui: &mut egui::Ui, name: &str, sub: &str, on: bool) -> egui::Response {
-    let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 42.0), Sense::click());
-    let p = ui.painter();
-    if resp.is_pointer_button_down_on() {
-        p.rect_filled(r, 0.0, pal().row_alt);
-    }
-    let b = Rect::from_center_size(Pos2::new(r.min.x + 11.0, r.center().y), Vec2::splat(16.0));
-    inset(p, b, pal().display);
-    if on {
-        pixmap(p, Pos2::new(b.min.x + 3.0, b.min.y + 4.0), 2.0, &CHECK[..], pal().ink);
-    }
-    let tx = r.min.x + 30.0;
-    let tw = r.max.x - tx - 4.0;
-    ptext(p, Pos2::new(tx, r.min.y + 13.0), Align::Min, &fit(name, 1.35, tw), 1.35, pal().ink);
-    ptext(p, Pos2::new(tx, r.min.y + 31.0), Align::Min, &fit(sub, 1.1, tw), 1.1, pal().dim);
-    resp
-}
-
 fn list_row(ui: &mut egui::Ui, name: &str, sub: &str, id: impl std::hash::Hash) -> bool {
     let w = ui.available_width();
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 46.0), Sense::click());
