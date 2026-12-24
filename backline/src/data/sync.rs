@@ -338,9 +338,10 @@ pub(crate) fn start(sink: Sink) {
     }
 }
 
-/// A test copy's sync stays on this computer (BACKLINE_SYNC_LOCAL): nothing on the network, so no firewall question.
+/// A test copy's sync stays on this computer (BACKLINE_SYNC_LOCAL), and so do the tests: nothing on the network,
+/// so no firewall question (each new test program would ask again).
 fn local_only() -> bool {
-    std::env::var_os("BACKLINE_SYNC_LOCAL").is_some()
+    cfg!(test) || std::env::var_os("BACKLINE_SYNC_LOCAL").is_some()
 }
 
 fn any_addr() -> Ipv4Addr {
