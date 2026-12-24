@@ -155,6 +155,8 @@ app_state! {
     /// Minutes idle (music playing) before the screensaver; 0 off.
     vis_idle: u32 = 5,
     vis_idle_since: Instant = Instant::now(),
+    /// The Terrain's land options picked (bits of `terrain::land`).
+    vis_land: u8 = 0,
     vis_last: f64,
     vis_cache: Option<(u64, visuals::Frame, f32)>,
     vis_pipes: visuals::Pipes,

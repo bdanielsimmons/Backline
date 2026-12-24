@@ -6,7 +6,7 @@
 //! and trail passes are the Terrain's own (they already match).
 
 use super::sets::{k, BASE, GROUPS, SETS};
-use super::{lk, Look, Sheet, COLS, ROWS};
+use super::{land, land_on, lk, Look, Sheet, COLS, ROWS, SIDE};
 
 /// The far edge the sheet is cut at, past the travel point.
 const CLIP: f32 = 126.9;
@@ -29,6 +29,8 @@ pub(super) struct Exact {
     /// where the camera looks (it turns toward its target a tenth of the way a frame)
     fwd: [f32; 3],
     seed: u64,
+    /// when it started (a test copy's BACKLINE_3D_FILL and BACKLINE_3D_NEXT count from it)
+    t0: f64,
 }
 
 impl Exact {
@@ -48,9 +50,10 @@ impl Exact {
             vel: [0.0; 128],
             fwd: [0.0, 0.0, 1.0],
             seed: 0x9e3779b97f4a7c15 ^ song.wrapping_mul(0x2545f4914f6cdd1d),
+            t0: t,
         };
         let g = (e.rnd01() * GROUPS as f32) as usize % GROUPS;
-        e.set = e.random_in(g);
+        e.set = pinned().unwrap_or_else(|| e.random_in(g));
         sheet.next = 2;
         let flat = [0.0; COLS];
         for _ in 0..ROWS {
@@ -74,10 +77,22 @@ impl Exact {
         members[(self.rnd01() * members.len() as f32) as usize % members.len()]
     }
 
+    /// How far along the blend to the set showing is at `t` (0 to 1, eased).
+    fn weight(&self, t: f64) -> f32 {
+        let a = (((t - self.t_from) / self.blend.max(0.01) as f64) as f32).clamp(0.0, 1.0);
+        a * a * (3.0 - 2.0 * a)
+    }
+
+    /// The two ends of the blend at `t` (the settings it started from, the set showing) and how far along it is: Night
+    /// turns each end's colours on their own and blends those, so a blend between a light set and a dark one doesn't
+    /// pass through a grey that's neither.
+    pub(super) fn ends(&self, t: f64) -> ([f32; k::N], [f32; k::N], f32) {
+        (self.from, SETS[self.set].v, self.weight(t))
+    }
+
     /// The settings at `t`: partway from where the last change started to the set showing.
     fn values(&self, t: f64) -> [f32; k::N] {
-        let a = (((t - self.t_from) / self.blend.max(0.01) as f64) as f32).clamp(0.0, 1.0);
-        let a = a * a * (3.0 - 2.0 * a);
+        let a = self.weight(t);
         let to = &SETS[self.set].v;
         let mut v = [0.0; k::N];
         for i in 0..k::N {
@@ -89,6 +104,9 @@ impl Exact {
     /// Over to another set at `t` (a random group other than this one, or the next set of this group), blending from
     /// where things are now.
     fn change(&mut self, t: f64, new_group: bool) {
+        if pinned().is_some() {
+            return;
+        }
         self.from = self.values(t);
         self.t_from = t;
         let g = SETS[self.set].group;
@@ -110,14 +128,23 @@ impl Exact {
     /// One frame: `dt` seconds on, `spec` the music now (128 columns, edge to edge, see `columns`). New rows go into
     /// `sheet`; returns the look to draw, the line's place (the sheet's front) and the colour table (512 colours).
     pub(super) fn step(&mut self, t: f64, dt: f64, song: u64, spec: &[f32; 128], sheet: &mut Sheet) -> (Look, f64, Vec<f32>) {
-        if song != self.song {
+        if let Some((b, _)) = test_next().filter(|&(b, at)| self.set != b && t - self.t0 > at) {
+            // (a test copy's one blend, from the pinned set to another at a set time)
+            self.from = self.values(t);
+            self.t_from = t;
+            self.set = b;
+            self.blend = SETS[b].blend;
+            self.t_set = t;
+        } else if song != self.song {
             self.song = song;
             self.change(t, true);
         } else if t - self.t_set > SETS[self.set].hold as f64 {
             self.change(t, false);
         }
         let v = self.values(t);
-        self.z += dt * v[k::POS_SPEED].max(0.0) as f64;
+        // (a test copy's land filled in its first seconds: BACKLINE_3D_FILL)
+        let boost = if test_fill() && t - self.t0 < 4.0 { 40.0 } else { 1.0 };
+        self.z += dt * v[k::POS_SPEED].max(0.0) as f64 * boost;
         // a row each unit travelled, as many as sixty frames a second would make
         let cap = ((dt * 60.0).ceil() as usize).max(1);
         let mut made = 0;
@@ -140,12 +167,15 @@ impl Exact {
     /// middle, slow at the edges), then smoothed across five times; drawn one unit past the newest.
     fn row(&mut self, v: &[f32; k::N], spec: &[f32; 128], sheet: &mut Sheet) {
         let (vh, vc, vw, vs) = (v[k::VALLEY_HEIGHT], v[k::VALLEY_CENTRE], v[k::VALLEY_WIDTH], v[k::VALLEY_SHARP]);
-        let mut y = [0.0f32; COLS];
-        let mut w = [0.0f32; COLS];
+        let valley = |xn: f32| {
+            let s = (((xn - vc).abs() - vw) * vs).clamp(0.0, 1.0);
+            vh * s * s * (3.0 - 2.0 * s)
+        };
+        let mut y = [0.0f32; 128];
+        let mut w = [0.0f32; 128];
         for i in 0..128 {
             let xn = i as f32 / 64.0 - 1.0;
-            let s = (((xn - vc).abs() - vw) * vs).clamp(0.0, 1.0);
-            let h = vh * s * s * (3.0 - 2.0 * s) + spec[i] + 0.02 * self.rnd01();
+            let h = valley(xn) + spec[i] + 0.02 * self.rnd01();
             let kk = 0.7 + 0.295 * xn.abs();
             self.vel[i] += (h - self.prev[i]) * (1.0 - kk);
             y[i] = self.prev[i] + self.vel[i];
@@ -157,11 +187,46 @@ impl Exact {
                 y[i] += 0.25 * (y[i.saturating_sub(1)] + y[(i + 1).min(127)] - 2.0 * y[i]);
             }
         }
-        self.prev.copy_from_slice(&y[..128]);
-        y[128] = y[127];
-        w[128] = w[127];
+        self.prev.copy_from_slice(&y);
+        // (the Walls about twice the camera's height above the land, whatever the set's scale: a set with tall land
+        // would make them mountains, one with low land a kerb)
+        let tall = (2.2 * v[k::POS_Y] / (0.3 * v[k::TERRAIN_HEIGHT]).max(0.1)).clamp(1.2, 4.0);
+        let (y, w) = self.across(&y, &w, valley, tall);
         sheet.next = self.threshold as i64 + 129;
         sheet.push_row(&y, &w, -0.25 * v[k::TERRAIN_SLIDE]);
+    }
+
+    /// The whole row across: the music's 128 columns in the middle and SIDE more each side (worked out whether shown or
+    /// not: the drawing picks how many). Past the music the land echoes it, calmer the farther out, on the valley's rim
+    /// (Wider Land); with Walls on it climbs into cliffs whose height wanders along the way.
+    fn across(&self, y: &[f32; 128], w: &[f32; 128], valley: impl Fn(f32) -> f32, tall: f32) -> ([f32; COLS], [f32; COLS]) {
+        let mut py = [0.0f32; COLS];
+        let mut pw = [0.0f32; COLS];
+        py[SIDE..SIDE + 128].copy_from_slice(y);
+        pw[SIDE..SIDE + 128].copy_from_slice(w);
+        let walls = land_on(land::WALLS);
+        // (the walls rise just past the music, or past a strip of foothills when those are shown too: any further out
+        // and the fog hides them)
+        let (start, climb) = if land_on(land::WIDE) { (30.0, 34.0) } else { (2.0, 34.0) };
+        let row = self.threshold as f32;
+        for side in 0..2 {
+            let rim = valley(if side == 0 { -1.0 } else { 1.0 });
+            let tall = tall * (0.85 + 0.3 * wave(row * 0.045 + side as f32 * 17.0) + 0.08 * wave(row * 0.31 + side as f32 * 5.0));
+            for j in 0..SIDE {
+                // the music mirrored at its edge, minus its valley, fading toward a low rumble
+                let m = if side == 0 { j.min(127) } else { 127 - j.min(127) };
+                let fall = 0.15 + 0.85 * (-(j as f32) / 22.0).exp();
+                let mut h = rim + (y[m] - valley(m as f32 / 64.0 - 1.0)) * fall;
+                if walls {
+                    let s = ((j as f32 - start) / climb).clamp(0.0, 1.0);
+                    h += tall * s * s * (3.0 - 2.0 * s);
+                }
+                let c = if side == 0 { SIDE - 1 - j } else { SIDE + 128 + j };
+                py[c] = h;
+                pw[c] = h;
+            }
+        }
+        (py, pw)
     }
 
     /// The settings as the Terrain's look: the eye and the swell's band measured from the line (the sheet's front).
@@ -208,6 +273,39 @@ fn target(v: &[f32; k::N], z: f64) -> [f32; 3] {
     [v[k::TARGET_X], v[k::TARGET_Y], (z + v[k::TARGET_Z] as f64) as f32]
 }
 
+/// A test copy's one set, kept on (the test switch BACKLINE_3D_SET=<number in SETS>).
+fn pinned() -> Option<usize> {
+    static SET: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| std::env::var("BACKLINE_3D_SET").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&i| i < SETS.len()))
+}
+
+/// A test copy's blend to another set (BACKLINE_3D_NEXT=<set>@<seconds in>), with BACKLINE_3D_SET.
+fn test_next() -> Option<(usize, f64)> {
+    static NEXT: std::sync::OnceLock<Option<(usize, f64)>> = std::sync::OnceLock::new();
+    *NEXT.get_or_init(|| {
+        let v = std::env::var("BACKLINE_3D_NEXT").ok()?;
+        let (s, at) = v.split_once('@')?;
+        Some((s.parse::<usize>().ok().filter(|&i| i < SETS.len())?, at.parse().ok()?))
+    })
+}
+
+/// A test copy's land filled in its first seconds, so a picture needn't wait for it to come in (BACKLINE_3D_FILL=1).
+fn test_fill() -> bool {
+    static FILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FILL.get_or_init(|| std::env::var_os("BACKLINE_3D_FILL").is_some())
+}
+
+/// Smooth wandering between 0 and 1 (value noise, one bump about every unit).
+fn wave(x: f32) -> f32 {
+    let hash = |n: f32| {
+        let s = (n * 127.1 + 311.7).sin() * 43758.547;
+        s - s.floor()
+    };
+    let (i, f) = (x.floor(), x - x.floor());
+    let u = f * f * (3.0 - 2.0 * f);
+    hash(i) * (1.0 - u) + hash(i + 1.0) * u
+}
+
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -217,9 +315,19 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
+/// The fog's colour (the sky's, and the sides' the land fades to).
+pub(super) fn fog(v: &[f32; k::N]) -> [f32; 3] {
+    [0, 1, 2].map(|c| v[k::FOG_R + c] * v[k::FADE_COLOUR])
+}
+
+/// The glow's colour (the music's line, near the front).
+pub(super) fn glow(v: &[f32; k::N]) -> [f32; 3] {
+    [0, 1, 2].map(|c| v[k::LINE_R + c] * v[k::FADE_COLOUR])
+}
+
 /// The colour by how squarely a spot faces the camera, 512 steps from edge-on to face-on:
 /// ((1 - u) ^ (R, G, B) x scale + bias) x fade.
-fn ramp(v: &[f32; k::N]) -> Vec<f32> {
+pub(super) fn ramp(v: &[f32; k::N]) -> Vec<f32> {
     let mut out = Vec::with_capacity(512 * 3);
     for i in 0..512 {
         let u = 1.0 - i as f32 / 511.0;

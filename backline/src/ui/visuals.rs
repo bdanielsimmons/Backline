@@ -610,6 +610,20 @@ impl App {
             });
         }
         self.retro_menu(ui);
+        // the Terrain's land, while it is showing (each a switch: the menu stays open to try another)
+        if self.vis_preset < PRESETS.len() && PRESETS[self.vis_preset].kind == Kind::Terrain {
+            ui.separator();
+            crate::views::dim_line(ui, "TERRAIN", 1.0, crate::pal().ink2);
+            use crate::terrain::land;
+            for (bit, name) in [(land::WIDE, "Wider Land"), (land::WALLS, "Walls"), (land::SKY, "Horizon"), (land::CLOSER, "Closer"), (land::NIGHT, "Night")] {
+                let mark = if self.vis_land & bit != 0 { "* " } else { "  " };
+                if crate::menu_item(ui, &format!("{}{}", mark, name)) {
+                    self.vis_land ^= bit;
+                    crate::terrain::LAND.store(self.vis_land, std::sync::atomic::Ordering::Relaxed);
+                    self.dirty = true;
+                }
+            }
+        }
         ui.separator();
         if crate::menu_item(ui, &format!("  {}", self.bound_tip("Full screen", &[crate::prefs::Cmd::Visuals]))) {
             self.vis_set_full(!self.vis_full, false);

@@ -14,11 +14,36 @@ mod exact;
 #[allow(dead_code)]
 mod sets;
 
-/// Columns across the sheet (the last repeats the one before it) and slots in its ring of rows
-/// (one always empty: the next to fill).
-const COLS: usize = 129;
+/// Columns of land past the music on each side (shown for Wider Land and Walls), the columns across (the side ones,
+/// the music's 128, the side ones) and slots in the ring of rows (one always empty: the next to fill).
+const SIDE: usize = 128;
+const COLS: usize = 2 * SIDE + 128;
 const RING: usize = 129;
 const ROWS: usize = 128;
+/// Columns across a reference frame's file (BACKLINE_TERRAIN_FRAME): the music's, and the last again.
+const DUMP_COLS: usize = 129;
+/// Side columns drawn for Walls alone.
+const WALL_SIDE: usize = 48;
+
+/// The land's options, picked in the visuals' right-click menu: bits of `LAND`.
+pub(crate) mod land {
+    /// calm foothills out to both edges
+    pub const WIDE: u8 = 1;
+    /// cliffs on both sides that change along the way
+    pub const WALLS: u8 = 2;
+    /// far hills and a sun past the land's far edge
+    pub const SKY: u8 = 4;
+    /// the camera lower, nearer the land
+    pub const CLOSER: u8 = 8;
+    /// light looks turned dark
+    pub const NIGHT: u8 = 16;
+}
+pub(crate) static LAND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether the land option `bit` (`land::*`) is on.
+pub(crate) fn land_on(bit: u8) -> bool {
+    LAND.load(std::sync::atomic::Ordering::Relaxed) & bit != 0
+}
 /// Colours kept of each look's ramp.
 pub(crate) const RAMP_N: usize = 16;
 
@@ -172,8 +197,19 @@ impl Sheet {
 
 // ------------------------------------------------------------------------------------------------ the GPU side
 // the row the sheet's places are counted from (shared by the sheet and its depth of field)
+// and which columns are drawn: the first and how many tiles across; and the side fade's span (its first column and
+// 1 / its width)
 const PLACE: &str = r#"
 uniform float zbase;
+uniform ivec2 cols;
+uniform vec2 fade;
+const float SIDE = 128.;
+// (the land past the music's edges - Wider Land, Walls - comes down to nothing over the last rows before the far end
+// `far`, so a wall's cut end never stands against the sky)
+float tail(float cx, float pz, float far){
+  float outer = clamp((abs(cx) - 64.) / 10., 0., 1.);
+  return 1. - outer * (1. - clamp((far - pz) / 28., 0., 1.));
+}
 "#;
 
 const SHEET_VS: &str = r#"
@@ -186,27 +222,29 @@ uniform vec3 fogp;
 uniform vec3 c12;
 uniform vec4 c13;
 out vec2 tc0; out vec2 tc1; out vec2 tc2; out vec3 tc3; out vec3 tc4; out vec3 tc5; out vec3 tc6; out float tc7;
+out float tc8;
 // the tangent: across the sheet, or along it when the normal points down the sheet
 vec3 side(vec3 n){ return n.z < .99 ? normalize(vec3(n.y, -n.x, 0.)) : normalize(vec3(-n.z, 0., n.x)); }
 float near(float z){ float a = clamp(abs(c12.x - z) / c13.x, 0., 1.); return 1. - a * a * (3. - 2. * a); }
 void main(){
   // the sheet is separate tiles, four corners each, so tiles can settle in one by one
   int q = gl_VertexID / 4, corner = gl_VertexID % 4;
-  int qc = q % 128, qk = q / 128;
+  int qc = cols.x + q % cols.y, qk = q / cols.y;
   int c = qc + int(corner == 1 || corner == 2), k = qk + int(corner >= 2);
   int slot = (oldest + k) % 129, qslot = (oldest + qk) % 129;
   vec4 A = texelFetch(rowA, ivec2(c, slot), 0);
   vec4 B = texelFetch(rowB, ivec2(c, slot), 0);
   vec4 Q = texelFetch(rowA, ivec2(qc, qslot), 0);
-  float cx = float(min(c, 127)) - 64., qx = float(qc) - 64.;
+  float cx = float(c) - SIDE - 64., qx = clamp(float(qc) - SIDE - 64., -64., 64.);
   float px = cx + B.w, pz = A.w - zbase;
   vec3 n = normalize(B.xyz);
-  tc0 = vec2(float(c), float(slot)) / 127.;
-  tc1 = tc0 * fogp.z;
+  tc0 = vec2((float(c) - fade.x) * fade.y, float(slot) / 127.);
+  tc8 = clamp((abs(cx) - 64.) / 10., 0., 1.);
+  tc1 = vec2(float(c) - SIDE, float(slot)) / 127. * fogp.z;
   // tiles past the lift line settle in from a random height (one per tile), the middle of the sheet first
   float tz = Q.w - zbase + 1. - 50. * (qx / 64.) * (qx / 64.);
   float lift = max((tz - c12.y) * .01, 0.);
-  float h0 = A.x + Q.z * lift * lift;
+  float h0 = (A.x + Q.z * lift * lift) * tail(cx, pz, c12.z);
   vec3 P0 = vec3(px * c8.x, h0, pz);
   vec3 a = side(n), b = cross(n, a);
   vec3 P1 = P0 + a, P2 = P0 + b;
@@ -235,17 +273,35 @@ uniform sampler2D bump, ramp;
 uniform float bumpk;
 uniform vec2 rampfix;
 uniform vec3 glow, fogc, sidec;
+uniform float veil; // 1: a backdrop goes in behind afterwards, so fade into it (how much shows, premultiplied)
+uniform float haze; // the land past the music's edges toward the fog this much (Walls)
+uniform float dark; // how far Night has made the look dark: the near glow then goes no further than its own colour
 in vec2 tc0; in vec2 tc1; in vec2 tc2; in vec3 tc3; in vec3 tc4; in vec3 tc5; in vec3 tc6; in float tc7;
+in float tc8;
 void main(){
   if (tc7 > 0.) discard;
   vec3 b = texture(bump, tc1).xyz - .5;
   vec3 n = tc3 * (b.x * bumpk) + tc4 * (b.y * bumpk) + tc5 * b.z;
   float ndv = abs(dot(tc6, n) / length(n));
+  // (the land past the music's edges lit more as facing you: walls run along the view, and lit edge-on - a look's
+  // brightest - they'd glare)
+  ndv = mix(ndv, max(ndv, .45), haze > 0. ? tc8 : 0.);
   vec3 col = texture(ramp, vec2(ndv * rampfix.x + rampfix.y, .5)).rgb;
-  col = mix(col, glow, tc2.y);
-  col = mix(fogc, col, tc2.x);
+  // (the glow grows with the land's height: past the music's edges, where Walls stand tall, only a touch of it; and
+  // at Night it never overshoots its colour, a blend in or out of Night going between the two smoothly)
+  float g = mix(tc2.y, min(tc2.y, .3), tc8);
+  col = mix(mix(col, glow, g), mix(col, glow, min(g, 1.)), dark);
+  col = mix(col, sidec, haze * tc8);
   float e = abs(tc0.x - .5);
-  col = mix(col, sidec, clamp(8. * e * e * e, 0., 1.));
+  float s = clamp(8. * e * e * e, 0., 1.);
+  if (veil > .5) {
+    // (and over its last stretch before the far end, so where the land stops isn't a straight line across the hills)
+    float v = tc2.x * (1. - s) * clamp(-tc7 / 18., 0., 1.);
+    o = vec4(col * v, v);
+    return;
+  }
+  col = mix(fogc, col, tc2.x);
+  col = mix(col, sidec, s);
   o = vec4(col, 1.);
 }
 "#;
@@ -263,18 +319,18 @@ uniform vec2 focus;
 out float coc; out float tc7;
 void main(){
   int q = gl_VertexID / 4, corner = gl_VertexID % 4;
-  int qc = q % 128, qk = q / 128;
+  int qc = cols.x + q % cols.y, qk = q / cols.y;
   int c = qc + int(corner == 1 || corner == 2), k = qk + int(corner >= 2);
   int slot = (oldest + k) % 129, qslot = (oldest + qk) % 129;
   vec4 A = texelFetch(rowA, ivec2(c, slot), 0);
   vec4 B = texelFetch(rowB, ivec2(c, slot), 0);
   vec4 Q = texelFetch(rowA, ivec2(qc, qslot), 0);
-  float cx = float(min(c, 127)) - 64., qx = float(qc) - 64.;
+  float cx = float(c) - SIDE - 64., qx = clamp(float(qc) - SIDE - 64., -64., 64.);
   float px = cx + B.w, pz = A.w - zbase;
   vec3 n = normalize(B.xyz);
   float tz = Q.w - zbase + 1. - 50. * (qx / 64.) * (qx / 64.);
   float lift = max((tz - c12.y) * .01, 0.);
-  float h0 = A.x + Q.z * lift * lift;
+  float h0 = (A.x + Q.z * lift * lift) * tail(cx, pz, c12.z);
   float a0 = clamp(abs(pz - c12.x) / c13.x, 0., 1.), e0 = 1. - a0 * a0 * (3. - 2. * a0);
   float az = n.z < .99 ? 0. : normalize(vec3(-n.z, 0., n.x)).z;
   float Hs = h0 * (c8.y + c13.y * cos(abs(c12.x - (pz + az)) * c13.z) * (c13.w + e0));
@@ -300,6 +356,58 @@ void main(){ vec2 a = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)
 const FILL_FS: &str = r#"
 uniform vec4 val;
 void main(){ o = val; }
+"#;
+
+// Horizon: a backdrop standing just past the land's far edge (it keeps its distance as the camera travels), met by
+// each pixel's ray: two ranges of hills (the far one paler), each hiding what is behind it, and a striped sun; drawn
+// in the colour the land's ridges take, on the sky's
+const SKY_FS: &str = r#"
+in vec2 v;
+uniform vec3 cr, cu, cf, eye, fogc, inkc, landc;
+uniform vec2 cs;
+uniform float dist;
+uniform vec2 hill;
+uniform vec3 sun; // drawn flat on the picture: centre (half-heights from the middle) and radius
+uniform float drift; // seconds: the hills slide along very slowly
+float hash(float n){ return fract(sin(n) * 43758.5453); }
+float wave(float x){ float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.), f * f * (3. - 2. * f)); }
+float edge(float d, float aa){ return 1. - smoothstep(aa * .5, aa * 1.5, abs(d)); }
+void main(){
+  vec2 ndc = v * 2. - 1.;
+  vec3 d = cf + cr * (ndc.x / cs.x) + cu * (ndc.y / cs.y);
+  vec3 col = fogc;
+  float hz = dot(d.xz, normalize(cf.xz));
+  if (hz > 1e-4) {
+    // the height where the ray meets an upright wall `dist` ahead, facing the camera whichever way it turns (its
+    // level lines stay level across the picture)
+    float py = eye.y + dist / hz * d.y;
+    float aa = max(fwidth(py), 1e-4);
+    float xs = ndc.x * cs.y / cs.x;
+    vec2 q = vec2(xs, ndc.y) - sun.xy;
+    float r = length(q);
+    // the sun in the set's own colours, its stripes closer at the top, its rim soft
+    float sa = max(fwidth(ndc.y), 1e-4);
+    vec3 sunc = mix(fogc, inkc, .55);
+    if (r < sun.z) {
+      float k = (q.y + sun.z) / (2. * sun.z);
+      col = mix(col, sunc, .75 * step(fract(k * 9.), .2 + .55 * (1. - k)));
+    }
+    col = mix(col, sunc, .5 * edge(r - sun.z, sa));
+    // two ranges of hills as soft shapes in the land's colour, the far one paler (no outline: a thin line read as
+    // lightning, not hills)
+    // (only down to about where the land ends: below that the land fades into the backdrop, and should fade to fog as
+    // it always does, not into the hills)
+    float foot = smoothstep(hill.x - .35 * (hill.y - hill.x), hill.x, py);
+    for (int i = 0; i < 2; i++) {
+      float fi = float(i);
+      float u = xs + drift * (.012 + .012 * fi);
+      float top = mix(hill.x, hill.y, wave(u * (1.6 + 1.1 * fi) + 7. * fi) * .75 + wave(u * (4. + 1.5 * fi) + 3. * fi) * .25);
+      top -= fi * (hill.y - hill.x) * .3;
+      col = mix(col, mix(fogc, landc, .3 + .25 * fi), smoothstep(-aa, aa, top - py) * foot);
+    }
+  }
+  o = vec4(col, 1.);
+}
 "#;
 
 // the depth-of-field map softened: four taps half a texel off on the diagonals
@@ -473,6 +581,7 @@ struct Progs {
     stack: Option<glow::Program>,
     comp: Option<glow::Program>,
     copy: Option<glow::Program>,
+    sky: Option<glow::Program>,
 }
 
 pub(crate) unsafe fn program(gl: &glow::Context, version: &str, vs: &str, fs: &str) -> Option<glow::Program> {
@@ -546,6 +655,8 @@ pub(crate) struct Terrain {
     /// is heard)
     exact: Option<Box<exact::Exact>>,
     exact_ramp: Vec<f32>,
+    /// how far Night has turned the look dark (0 off or a dark look, 1 a light one made dark)
+    dark: f32,
     ahead: crate::player::Ahead,
     /// how far the front has moved (rows), the last frame's time and the look now
     front: f64,
@@ -573,6 +684,7 @@ impl Default for Terrain {
             sheet: Sheet::new(),
             exact: None,
             exact_ramp: Vec::new(),
+            dark: 0.0,
             ahead: Default::default(),
             front: 0.0,
             t_last: -1.0,
@@ -597,6 +709,39 @@ impl Default for Terrain {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// Night: a light look made dark. The sky goes nearly black, its tint kept, and every colour is as bright as it stood
+/// out from the sky (paper and ink become ink and paper; grey land with white ridges, dark land with grey ones), but
+/// never past a soft grey, and its tint kept without spilling into white: a pale, bright look turns to dim land, not a
+/// white glare. A dark look stays as it is.
+fn night(l: &mut Look, ramp: &mut [f32]) -> f32 {
+    let lum = |c: &[f32]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let sky = lum(&l[lk::FOG..lk::FOG + 3]);
+    let f = smooth((sky - 0.3) / 0.15);
+    if f <= 0.0 {
+        return 0.0;
+    }
+    // (the brightness set, the tint around it kept as it was at most: brightening a deep colour never washes it out)
+    let to = |c: &mut [f32], want: f32| {
+        let was = lum(c);
+        let want = was + f * (want - was);
+        let k = (want / was.max(1e-3)).min(1.0);
+        for v in c.iter_mut() {
+            *v = (want + (*v - was) * k).clamp(0.0, 1.0);
+        }
+    };
+    for o in [lk::FOG, lk::SIDE] {
+        to(&mut l[o..o + 3], 0.035);
+    }
+    // (the music's glow stays lit, but soft: over land this dark a bright one blew out to white)
+    to(&mut l[lk::GLOW..lk::GLOW + 3], 0.4);
+    for c in ramp.chunks_mut(3) {
+        let was = lum(c);
+        let want = 0.04 + if was < sky { ((sky - was) * 1.25).min(0.55) } else { ((was - sky) * 1.25).min(0.45) };
+        to(c, want);
+    }
+    f
 }
 
 /// The shape the looks are made for. A narrower spot (a window made thin or tall) keeps all of this width in view and
@@ -662,6 +807,30 @@ impl Terrain {
         self.look = look;
         self.front = front;
         self.exact_ramp = ramp;
+        self.dark = 0.0;
+        if land_on(land::NIGHT) {
+            // (each end of a blend turned on its own, then blended: see `Exact::ends`)
+            let (from, to, a) = e.ends(inp.t);
+            let [(l0, r0, d0), (l1, r1, d1)] = [from, to].map(|v| {
+                let mut l = self.look;
+                let f = exact::fog(&v);
+                l[lk::FOG..lk::FOG + 3].copy_from_slice(&f);
+                l[lk::SIDE..lk::SIDE + 3].copy_from_slice(&f);
+                l[lk::GLOW..lk::GLOW + 3].copy_from_slice(&exact::glow(&v));
+                let mut r = exact::ramp(&v);
+                let d = night(&mut l, &mut r);
+                (l, r, d)
+            });
+            self.dark = d0 + (d1 - d0) * a;
+            for o in [lk::FOG, lk::SIDE, lk::GLOW] {
+                for c in o..o + 3 {
+                    self.look[c] = l0[c] + (l1[c] - l0[c]) * a;
+                }
+            }
+            for (i, v) in self.exact_ramp.iter_mut().enumerate() {
+                *v = r0[i] + (r1[i] - r0[i]) * a;
+            }
+        }
     }
 
     unsafe fn init(&mut self, gl: &glow::Context) -> bool {
@@ -682,16 +851,17 @@ impl Terrain {
             stack: program(gl, &h, QUAD_VS, STACK_FS),
             comp: program(gl, &h, QUAD_VS, COMP_FS),
             copy: program(gl, &h, QUAD_VS, COPY_FS),
+            sky: program(gl, &h, QUAD_VS, SKY_FS),
         };
         let p = &self.progs;
-        if [p.sheet, p.coc, p.fill, p.blur4, p.shrink, p.stack, p.comp, p.copy].iter().any(|x| x.is_none()) {
+        if [p.sheet, p.coc, p.fill, p.blur4, p.shrink, p.stack, p.comp, p.copy, p.sky].iter().any(|x| x.is_none()) {
             self.failed = true;
             return false;
         }
         // the sheet's triangles: two per tile, each tile between neighbouring rows with four corners of its own
-        let mut idx: Vec<u16> = Vec::with_capacity((ROWS - 1) * (COLS - 1) * 6);
+        let mut idx: Vec<u32> = Vec::with_capacity((ROWS - 1) * (COLS - 1) * 6);
         for q in 0..(ROWS - 1) * (COLS - 1) {
-            let a = (q * 4) as u16;
+            let a = (q * 4) as u32;
             idx.extend_from_slice(&[a, a + 1, a + 2, a, a + 2, a + 3]);
         }
         let vao = gl.create_vertex_array().unwrap();
@@ -726,10 +896,15 @@ impl Terrain {
         if let Ok(path) = std::env::var("BACKLINE_TERRAIN_FRAME") {
             self.dump = load_dump(&path);
             if let Some((_, _, _, _)) = &self.dump {
+                // (its 128 columns into the middle of ours)
                 let (a, b) = read_dump_rows(&path).unwrap_or_default();
-                if a.len() == self.sheet.a.len() {
-                    self.sheet.a = a;
-                    self.sheet.b = b;
+                if a.len() == DUMP_COLS * RING {
+                    for slot in 0..RING {
+                        for c in 0..128 {
+                            self.sheet.a[slot * COLS + SIDE + c] = a[slot * DUMP_COLS + c];
+                            self.sheet.b[slot * COLS + SIDE + c] = b[slot * DUMP_COLS + c];
+                        }
+                    }
                 }
             }
         }
@@ -808,10 +983,25 @@ impl Terrain {
         let t = &self.slots[&slot];
         let zbase = zfront.floor();
         let front = (zfront - zbase) as f32;
-        let eye = [look[lk::EYE], look[lk::EYE + 1], front - look[lk::EYE + 2]];
-        let fwd = [look[lk::FWD], look[lk::FWD + 1], look[lk::FWD + 2]];
-        let mvp = camera(eye, unit(fwd), look[lk::FOV], w as f32 / h as f32, 0.0);
+        // (Closer: the camera nearer the land, looking the same way, a little zoomed)
+        // (a camera already low comes down less, so it doesn't end up in the ground)
+        let (lower, zoom) = if land_on(land::CLOSER) { (1.0 - 0.45 * smooth((look[lk::EYE + 1] - 12.0) / 18.0), 0.9) } else { (1.0, 1.0) };
+        let eye = [look[lk::EYE], look[lk::EYE + 1] * lower, front - look[lk::EYE + 2]];
+        let fwd = unit([look[lk::FWD], look[lk::FWD + 1], look[lk::FWD + 2]]);
+        let aspect = w as f32 / h as f32;
+        let mvp = camera(eye, fwd, look[lk::FOV] * zoom, aspect, 0.0);
         let c12 = [front, front + look[lk::LIFT], front + look[lk::CLIP]];
+        // the columns drawn: the music's, and the side ones for Wider Land (all) or Walls
+        let side = if land_on(land::WIDE) {
+            SIDE
+        } else if land_on(land::WALLS) {
+            WALL_SIDE
+        } else {
+            0
+        };
+        let tiles = 127 + 2 * side;
+        let span = (((SIDE - side) as i32, tiles as i32), ((SIDE - side) as f32, 1.0 / tiles as f32));
+        let count = ((ROWS - 1) * tiles * 6) as i32;
         let p = &self.progs;
         let (ta, tb) = self.rows.unwrap();
         let oldest_slot = oldest.rem_euclid(RING as i64) as i32;
@@ -826,14 +1016,20 @@ impl Terrain {
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.main.0));
         gl.viewport(0, 0, t.w, t.h);
         let fog = &look[lk::FOG..lk::FOG + 3];
-        gl.clear_color(fog[0], fog[1], fog[2], 1.0);
+        let sky = land_on(land::SKY);
+        // (with Horizon, nothing yet: the land says how much of it shows and the backdrop goes in behind it)
+        if sky {
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+        } else {
+            gl.clear_color(fog[0], fog[1], fog[2], 1.0);
+        }
         gl.clear_depth_f32(1.0);
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
         gl.enable(glow::DEPTH_TEST);
         gl.depth_func(glow::LEQUAL);
         gl.use_program(Some(sp));
         let u = |n: &str| gl.get_uniform_location(sp, n);
-        sheet_uniforms(gl, sp, ta, tb, oldest_slot, zbase as f32, &mvp, eye, &look, c12);
+        sheet_uniforms(gl, sp, ta, tb, oldest_slot, zbase as f32, &mvp, eye, &look, c12, span);
         gl.uniform_3_f32(u("fogp").as_ref(), 1.0 / look[lk::FOG_RANGE].max(0.01), look[lk::FOG_START], look[lk::TILE]);
         gl.uniform_1_f32(u("bumpk").as_ref(), look[lk::BUMP]);
         // a reference frame's ramp has 512 colours; ours keeps a few, each at its texel's centre
@@ -845,6 +1041,9 @@ impl Terrain {
         gl.uniform_3_f32_slice(u("glow").as_ref(), &look[lk::GLOW..lk::GLOW + 3]);
         gl.uniform_3_f32_slice(u("fogc").as_ref(), fog);
         gl.uniform_3_f32_slice(u("sidec").as_ref(), &look[lk::SIDE..lk::SIDE + 3]);
+        gl.uniform_1_f32(u("veil").as_ref(), if sky { 1.0 } else { 0.0 });
+        gl.uniform_1_f32(u("haze").as_ref(), if land_on(land::WALLS) { 0.45 } else { 0.0 });
+        gl.uniform_1_f32(u("dark").as_ref(), self.dark);
         gl.uniform_1_i32(u("bump").as_ref(), 2);
         gl.uniform_1_i32(u("ramp").as_ref(), 3);
         gl.active_texture(glow::TEXTURE2);
@@ -852,7 +1051,34 @@ impl Terrain {
         gl.active_texture(glow::TEXTURE3);
         gl.bind_texture(glow::TEXTURE_2D, self.ramp);
         gl.bind_vertex_array(self.vao);
-        gl.draw_elements(glow::TRIANGLES, ((ROWS - 1) * (COLS - 1) * 6) as i32, glow::UNSIGNED_SHORT, 0);
+        gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
+        if sky {
+            // the backdrop behind what shows of the land, the land's fog fading into it (the ridges' colour: the
+            // ramp's edge-on end)
+            let ink = if self.exact_ramp.len() >= 3 { [self.exact_ramp[0], self.exact_ramp[1], self.exact_ramp[2]] } else { [look[lk::RAMP], look[lk::RAMP + 1], look[lk::RAMP + 2]] };
+            // (the hills in the land's own colour: the ramp's middle, averaged)
+            let land = if self.exact_ramp.len() == 512 * 3 {
+                let mut s = [0.0f32; 3];
+                for c in self.exact_ramp[64 * 3..448 * 3].chunks(3) {
+                    for i in 0..3 {
+                        s[i] += c[i] / 384.0;
+                    }
+                }
+                s
+            } else {
+                ink
+            };
+            // (never the sky's own shade: a little darker under a light sky, lighter under a dark one)
+            let lum = |c: &[f32]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            let (lf, ll) = (lum(fog), lum(&land));
+            let want = if lf > 0.5 { ll.min(lf - 0.22) } else { ll.max(lf + 0.12) };
+            let k = want / ll.max(1e-3);
+            let land = land.map(|v| (v * k).clamp(0.0, 1.0));
+            gl.enable(glow::BLEND);
+            gl.blend_func_separate(glow::ONE_MINUS_DST_ALPHA, glow::ONE, glow::ONE, glow::ONE);
+            self.backdrop(gl, eye, fwd, look[lk::FOV] * zoom, aspect, c12[2], fog, ink, land, inp.t);
+            gl.disable(glow::BLEND);
+        }
 
         // 2. depth of field: the sky's blur, then the sheet's
         let (cw, ch) = t.sizes[0];
@@ -862,14 +1088,16 @@ impl Terrain {
         gl.disable(glow::DEPTH_TEST);
         let fp = p.fill.unwrap();
         gl.use_program(Some(fp));
-        gl.uniform_4_f32(gl.get_uniform_location(fp, "val").as_ref(), look[lk::SKY], 1.0, 1.0, 1.0);
+        // (the backdrop's hills stay readable however blurred the look's sky)
+        let sky_blur = look[lk::SKY];
+        gl.uniform_4_f32(gl.get_uniform_location(fp, "val").as_ref(), sky_blur, 1.0, 1.0, 1.0);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
         gl.enable(glow::DEPTH_TEST);
         let cp = p.coc.unwrap();
         gl.use_program(Some(cp));
-        sheet_uniforms(gl, cp, ta, tb, oldest_slot, zbase as f32, &mvp, eye, &look, c12);
+        sheet_uniforms(gl, cp, ta, tb, oldest_slot, zbase as f32, &mvp, eye, &look, c12, span);
         gl.uniform_2_f32(gl.get_uniform_location(cp, "focus").as_ref(), look[lk::FOCUS], look[lk::COC]);
-        gl.draw_elements(glow::TRIANGLES, ((ROWS - 1) * (COLS - 1) * 6) as i32, glow::UNSIGNED_SHORT, 0);
+        gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
         gl.disable(glow::DEPTH_TEST);
         gl.bind_vertex_array(self.vao);
         // softened five times
@@ -979,6 +1207,60 @@ impl Terrain {
     }
 }
 
+impl Terrain {
+    /// Horizon's backdrop (SKY_FS), blended in behind the land (see SHEET_FS's veil): an upright wall facing the
+    /// camera, as far out as 25 units past the land's far edge (`clip`), its hills reaching up to three quarters of
+    /// what the camera sees of it (or a seventh of the picture over the eye, when it sees the sky) and the sun over
+    /// them on the right.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn backdrop(&self, gl: &glow::Context, eye: [f32; 3], f: [f32; 3], fov: f32, aspect: f32, clip: f32, fog: &[f32], ink: [f32; 3], land: [f32; 3], t: f64) {
+        let Some(p) = self.progs.sky else { return };
+        // the camera's right and up, and how far a unit of each goes across the picture (as `camera` works them out)
+        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let r = unit(cross(f, [0.0, 1.0, 0.0]));
+        let up = cross(r, f);
+        let sy = 1.0 / (fov.to_radians() * 0.5).tan() * (aspect / WIDE).min(1.0);
+        let sx = sy / aspect;
+        let dist = (clip + 25.0 - eye[2]).max(5.0);
+        // what the camera sees of the backdrop: from below the land's edge up to where the top of the picture meets it;
+        // the hills take the lower three quarters of that, but when the camera sees over the horizon they rise only a
+        // little over it, measured in the picture (`lift`: half the picture's height out on the backdrop at eye level,
+        // so they take about a seventh of a wide view or a narrow one alike)
+        let top = [0, 1, 2].map(|i| f[i] + up[i] / sy);
+        let level = f[0].hypot(f[2]).max(0.01);
+        let across = (top[0] * f[0] + top[2] * f[2]) / level;
+        let seen = if across > 0.05 { eye[1] + dist / across * top[1] } else { eye[1] + dist };
+        let lift = dist / sy;
+        let low = -5.0f32;
+        let band = (seen - low).max(4.0);
+        let high = (low + band * 0.75).min(eye[1] + 0.3 * lift);
+        // the sun: up over the hills, past the middle to the right, round on the picture
+        let sun_y = (low + band * 0.8).min(eye[1] + 0.5 * lift);
+        let rel = [f[0] / level * dist, sun_y - eye[1], f[2] / level * dist];
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let sun = [0.55 * aspect, (sy * dot(rel, up) / dot(rel, f).max(0.01)).min(0.78), 0.11];
+        gl.disable(glow::DEPTH_TEST);
+        gl.use_program(Some(p));
+        let u = |n: &str| gl.get_uniform_location(p, n);
+        gl.uniform_3_f32_slice(u("cr").as_ref(), &r);
+        gl.uniform_3_f32_slice(u("cu").as_ref(), &up);
+        gl.uniform_3_f32_slice(u("cf").as_ref(), &f);
+        gl.uniform_3_f32_slice(u("eye").as_ref(), &eye);
+        gl.uniform_3_f32_slice(u("fogc").as_ref(), fog);
+        gl.uniform_3_f32_slice(u("inkc").as_ref(), &ink);
+        gl.uniform_3_f32_slice(u("landc").as_ref(), &land);
+        gl.uniform_2_f32(u("cs").as_ref(), sx, sy);
+        gl.uniform_1_f32(u("dist").as_ref(), dist);
+        // (the lowest tops no lower than where the land's far edge meets the backdrop: the fill ends just under them)
+        let edge = eye[1] - eye[1] * dist / (clip - eye[2]).max(1.0);
+        gl.uniform_2_f32(u("hill").as_ref(), (low + (high - low) * 0.45).max(edge).min(high - 0.5), high);
+        gl.uniform_3_f32_slice(u("sun").as_ref(), &sun);
+        gl.uniform_1_f32(u("drift").as_ref(), (t % 100_000.0) as f32);
+        gl.bind_vertex_array(self.vao);
+        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn sheet_uniforms(
     gl: &glow::Context,
@@ -991,8 +1273,11 @@ unsafe fn sheet_uniforms(
     eye: [f32; 3],
     l: &Look,
     c12: [f32; 3],
+    span: ((i32, i32), (f32, f32)),
 ) {
     let u = |n: &str| gl.get_uniform_location(p, n);
+    gl.uniform_2_i32(u("cols").as_ref(), span.0 .0, span.0 .1);
+    gl.uniform_2_f32(u("fade").as_ref(), span.1 .0, span.1 .1);
     gl.active_texture(glow::TEXTURE0);
     gl.bind_texture(glow::TEXTURE_2D, Some(ta));
     gl.active_texture(glow::TEXTURE1);
@@ -1054,7 +1339,7 @@ fn load_dump(path: &str) -> Option<(Look, Vec<f32>, f64, i64)> {
     let oldest = i32_at(4) as i64;
     let nl = i32_at(8) as usize;
     let front = f32_at(12) as f64;
-    let mut o = 16 + 2 * COLS * RING * 16;
+    let mut o = 16 + 2 * DUMP_COLS * RING * 16;
     let mut l = [0f32; lk::N];
     for v in l.iter_mut().take(nl.min(lk::RAMP)) {
         *v = f32_at(o);
@@ -1067,14 +1352,14 @@ fn load_dump(path: &str) -> Option<(Look, Vec<f32>, f64, i64)> {
 fn read_dump_rows(path: &str) -> Option<(Vec<[f32; 4]>, Vec<[f32; 4]>)> {
     let b = std::fs::read(path).ok()?;
     let f32_at = |o: usize| f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-    let mut a = Vec::with_capacity(COLS * RING);
-    let mut bb = Vec::with_capacity(COLS * RING);
+    let mut a = Vec::with_capacity(DUMP_COLS * RING);
+    let mut bb = Vec::with_capacity(DUMP_COLS * RING);
     let mut o = 16;
-    for _ in 0..COLS * RING {
+    for _ in 0..DUMP_COLS * RING {
         a.push([f32_at(o), f32_at(o + 4), f32_at(o + 8), f32_at(o + 12)]);
         o += 16;
     }
-    for _ in 0..COLS * RING {
+    for _ in 0..DUMP_COLS * RING {
         bb.push([f32_at(o), f32_at(o + 4), f32_at(o + 8), f32_at(o + 12)]);
         o += 16;
     }
