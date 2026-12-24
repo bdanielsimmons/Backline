@@ -338,6 +338,9 @@ impl App {
         let p = ui.painter().clone();
         let prac = practice_tools() && self.practice;
         let r = area.shrink2(Vec2::new(4.0, 10.0));
+        // (the terrain at Night: the screen dark while it's in sight, its frame, keys and card too)
+        let night = !prac && self.studio_np == 5 && self.studio_vis == 2 && self.studio_terr_land & land::NIGHT != 0;
+        crate::studio::NIGHT.store(night, std::sync::atomic::Ordering::Relaxed);
         frame(&p, r, if prac { "Practice" } else { "Now Playing" });
         if prac {
             self.studio_practice(ui, r.shrink(14.0), acts);
@@ -370,6 +373,7 @@ impl App {
             5 => self.studio_visuals(ui, inner),
             _ => self.studio_np_main(ui, inner, acts),
         }
+        crate::studio::NIGHT.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The main view: the cover, the song big, the rest small.
@@ -668,10 +672,23 @@ impl App {
             }
         }
         ui.separator();
+        crate::views::dim_line(ui, "LAND", 1.0, crate::pal().ink2);
         if crate::menu_item(ui, &format!("{}Rolling Ground", mark(self.studio_terr_swell))) {
             self.studio_terr_swell = !self.studio_terr_swell;
             self.dirty = true;
             ui.close_menu();
+        }
+        let mut opts = vec![(land::WIDE, "Wider Land"), (land::WALLS, "Walls"), (land::SKY, "Horizon"), (land::CLOSER, "Closer")];
+        // (Night only for a light screen: a dark one is already)
+        if crate::studio::light_screen() {
+            opts.push((land::NIGHT, "Night"));
+        }
+        for (bit, n) in opts {
+            if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_land & bit != 0), n)) {
+                self.studio_terr_land ^= bit;
+                self.dirty = true;
+                ui.close_menu();
+            }
         }
         ui.separator();
         crate::sub_menu(ui, "Bands Across", |ui| {
@@ -761,6 +778,16 @@ impl App {
         cam.roll += lx * 0.06;
         cam.hz = (cam.hz - ly * 0.22).clamp(0.0, 0.5);
         cam.lift *= 1.0 + ly * 0.4;
+        let opt = self.studio_terr_land;
+        // Closer: the camera down near the land, so it fills the frame (the far rows go off the top)
+        if opt & land::CLOSER != 0 {
+            cam.hz -= 0.24;
+            cam.spread *= 1.25;
+            cam.lift *= 1.1;
+        } else if opt & land::SKY != 0 {
+            // (Horizon: a little more sky for its hills)
+            cam.hz += 0.07;
+        }
 
         let c = r.center();
         let (sn, cs) = cam.roll.sin_cos();
@@ -825,14 +852,40 @@ impl App {
         // (with the camera moving, the land runs on past its edges - the spectrum mirrored - so its sides stay out of
         // sight)
         let moving = self.studio_terr_cam != 0 || lx.abs() + ly.abs() > 0.002;
-        let ext = if moving { (n_cols / 3) as i32 } else { 0 };
+        let (wide, walls) = (opt & land::WIDE != 0, opt & land::WALLS != 0);
         let n = n_cols as i32;
-        let cols: Vec<(f32, usize)> = (-ext..n + ext)
+        // (how far past the music's edges the land runs, of its width: Wider Land out to the screen's sides at the back,
+        // Walls to their tops, a moving camera a third; the music mirrored there - Wider Land's foothills and the
+        // Walls' floor quieter, the farther out the quieter)
+        let reach = if wide { 1.5 } else if walls { 0.4 } else if moving { 0.34 } else { 0.0 };
+        let ext = (reach * (n - 1) as f32).ceil() as i32;
+        let cols: Vec<(f32, usize, f32)> = (-ext..n + ext)
             .map(|i| {
-                let src = if i < 0 { -i } else if i >= n { 2 * n - 2 - i } else { i };
-                (i as f32 / (n - 1) as f32 - 0.5, src.clamp(0, n - 1) as usize)
+                let u = i as f32 / (n - 1) as f32 - 0.5;
+                let over = (u.abs() - 0.5).max(0.0);
+                let k = if wide {
+                    0.08 + 0.55 * (-0.9 * over).exp() + 0.37 * (-10.0 * over).exp()
+                } else if walls {
+                    0.25 + 0.75 * (-10.0 * over).exp()
+                } else {
+                    1.0
+                };
+                (u, mirror(i, n), k)
             })
             .collect();
+        // Walls: cliffs rising on both sides, each row its own height, so they run back with the land
+        let pushed = self.studio_terr_pushed;
+        let (w0, w1) = if wide { (1.0, 1.5) } else { (0.47, 0.88) };
+        let wall = |u: f32, j: usize| -> f32 {
+            let s = ((u.abs() - w0) / (w1 - w0)).clamp(0.0, 1.0);
+            if !walls || s <= 0.0 {
+                return 0.0;
+            }
+            let id = (pushed.saturating_sub(j as u64) % 1_000_000) as f32;
+            let side = if u < 0.0 { 0.0 } else { 500.0 };
+            s * s * (3.0 - 2.0 * s) * (1.05 + 0.35 * vnoise(id * 0.08 + side) + 0.08 * vnoise(id * 0.6 + u * 6.0))
+        };
+        let margin = 0.25 * (r.width() + r.height());
         let cp = p.with_clip_rect(r);
         let rows = &self.studio_terr;
         let feather = 1.0 / p.ctx().pixels_per_point().max(0.1);
@@ -849,14 +902,21 @@ impl App {
             // out and the waves changed shape as they went back; always the ends, and every 8th from the land's own
             // edge, where the lines run back)
             let z = 1.0 - d / (n_rows - 1) as f32;
-            let gap = r.width() * 1.05 * cam.spread * (0.28 + 0.72 * z) / (n - 1) as f32 / feather;
+            let span = r.width() * 1.05 * cam.spread * (0.28 + 0.72 * z);
+            let gap = span / (n - 1) as f32 / feather;
             let step = if gap * 4.0 <= 1.5 { 4 } else if gap * 2.0 <= 1.5 { 2 } else { 1 };
-            let idx: Vec<usize> = (0..cols.len()).filter(|&i| i == 0 || i == last || (i as i32 - ext).rem_euclid(step) == 0).collect();
+            // (only the columns on the screen, with room for the roll: wide land runs far past its sides near the front)
+            let toff = cam.turn * (1.0 - z) * r.width() * 0.3;
+            let u_lo = (r.min.x - margin - c.x - toff) / span + cam.pan;
+            let u_hi = (r.max.x + margin - c.x - toff) / span + cam.pan;
+            let a = cols.partition_point(|q| q.0 < u_lo).saturating_sub(1);
+            let b = cols.partition_point(|q| q.0 <= u_hi).min(last);
+            let idx: Vec<usize> = (a..=b).filter(|&i| a < b && (i == a || i == b || (i as i32 - ext).rem_euclid(step) == 0)).collect();
             let flats: Vec<Pos2> = idx
                 .iter()
                 .map(|&i| {
-                    let (u, s) = cols[i];
-                    flat(u, d, height(u, d, row.get(s).copied().unwrap_or(0.0)))
+                    let (u, s, k) = cols[i];
+                    flat(u, d, height(u, d, row.get(s).copied().unwrap_or(0.0) * k) + wall(u, j))
                 })
                 .collect();
             land.push((d, idx, flats));
@@ -865,7 +925,6 @@ impl App {
         // kept for each pixel across, a skyline - so nothing hidden is drawn and no ground is filled in under the rows:
         // half the triangles, kinder to a laptop with no graphics card of its own; the skyline before the roll, wide
         // enough for the turned corners)
-        let margin = 0.25 * (r.width() + r.height());
         let mut sky = Sky::new(r.min.x - margin, r.max.x + margin, feather);
         // (room for it all at once: grown a bit at a time, the mesh was copied over and over)
         let pts_n: usize = land.iter().map(|l| l.2.len()).sum();
@@ -902,6 +961,52 @@ impl App {
             }
             // (this row now hides what's behind it)
             sky.settle();
+        }
+        // Horizon: two ranges of far hills and a striped sun past the land, drifting slowly; drawn after it, only where
+        // they show above it (the near range hides the far one, both hide the sun)
+        let band = r.height() * cam.hz;
+        if opt & land::SKY != 0 && band > 12.0 {
+            let hy = r.min.y + band;
+            let shift = (cam.turn - cam.pan) * r.width() * 0.3;
+            let (x0, x1) = (r.min.x - margin, r.max.x + margin);
+            // (the horizon itself, faintly, for the hills to stand on)
+            sky.clip(&[Pos2::new(x0, hy), Pos2::new(x1, hy)], false, &mut runs);
+            line(&mut m, &mut runs, 0.8, ink().gamma_multiply(0.3));
+            // (the near range lower, the far one taller and paler; the low ground between their hills on the horizon)
+            for (k, low, amp, drift, a) in [(1.0f32, 0.0f32, 0.5f32, 0.008f32, 0.65f32), (0.0, 0.08, 0.6, 0.004, 0.4)] {
+                let pts: Vec<Pos2> = (0..=((x1 - x0) / 4.0) as i32)
+                    .map(|i| {
+                        let x = x0 + i as f32 * 4.0;
+                        let u = (x - shift - r.min.x) / r.width() + mc * drift;
+                        let n = 0.7 * vnoise(u * 6.0 + k * 9.0) + 0.3 * vnoise(u * 19.0 + k * 3.0);
+                        let n = ((n - 0.38) / 0.5).max(0.0);
+                        Pos2::new(x, hy - band * (low * n.sqrt() + amp * n))
+                    })
+                    .collect();
+                sky.clip(&pts, true, &mut runs);
+                line(&mut m, &mut runs, 1.0, ink().gamma_multiply(a));
+                // (a few strokes down the slopes)
+                for (i, q) in pts.iter().enumerate().step_by(3) {
+                    let len = ((hy - q.y) * 0.5).min(band * 0.12) * (0.5 + vnoise(i as f32 * 0.7 + k * 20.0));
+                    sky.clip(&[*q + Vec2::new(0.0, 2.0), *q + Vec2::new(-3.0, 2.0 + len)], false, &mut runs);
+                }
+                line(&mut m, &mut runs, 0.7, ink().gamma_multiply(a * 0.45));
+                sky.settle();
+            }
+            // the sun, high at the right, its stripes closer at the top
+            let sr = band * 0.2;
+            let o = Pos2::new(r.min.x + r.width() * 0.8 + shift * 0.5, r.min.y + band * 0.32);
+            let (mut y, mut i) = (o.y - sr, 0.0f32);
+            while y < o.y + sr {
+                let hw = (sr * sr - (y - o.y).powi(2)).max(0.0).sqrt();
+                sky.clip(&[Pos2::new(o.x - hw, y), Pos2::new(o.x + hw, y)], false, &mut runs);
+                y += (sr * (0.05 + 0.013 * i)).max(1.5);
+                i += 1.0;
+            }
+            line(&mut m, &mut runs, 0.8, ink().gamma_multiply(0.7));
+            let ring: Vec<Pos2> = (0..=64).map(|i| o + Vec2::angled(i as f32 / 64.0 * std::f32::consts::TAU) * sr).collect();
+            sky.clip(&ring, false, &mut runs);
+            line(&mut m, &mut runs, 1.0, ink().gamma_multiply(0.75));
         }
         cp.add(m);
         // (at most 60 frames a second, paused or playing; a computer slow to work it out draws fewer, down to 30, each
@@ -980,6 +1085,36 @@ impl App {
         let body = Rect::from_min_max(Pos2::new(r.min.x, head.max.y + 12.0), r.max);
         self.practice_stack(ui, body, acts, true);
     }
+}
+
+/// Studio's terrain's right-click choices (`studio_terr_land`).
+pub(crate) mod land {
+    pub(crate) const WIDE: u8 = 1;
+    pub(crate) const WALLS: u8 = 2;
+    pub(crate) const SKY: u8 = 4;
+    pub(crate) const CLOSER: u8 = 8;
+    pub(crate) const NIGHT: u8 = 16;
+}
+
+/// Column `i` of the land from a spectrum of `n`: past either edge, mirrored back (and back again, wide land).
+fn mirror(i: i32, n: i32) -> usize {
+    let p = 2 * (n - 1).max(1);
+    let m = i.rem_euclid(p);
+    (if m >= n { p - m } else { m }).clamp(0, n - 1) as usize
+}
+
+/// Smooth noise along a line, 0 to 1 (the Walls' heights, the Horizon's hills).
+fn vnoise(x: f32) -> f32 {
+    let h = |i: f32| {
+        let mut z = (i as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z ^= z >> 29;
+        z = z.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z ^= z >> 32;
+        (z >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let (i, f) = (x.floor(), x - x.floor());
+    let u = f * f * (3.0 - 2.0 * f);
+    h(i) * (1.0 - u) + h(i + 1.0) * u
 }
 
 /// Where the terrain's camera stands: `pan` sideways (the land's widths), `hz` how far down the far rows sit (of the

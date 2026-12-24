@@ -93,6 +93,7 @@ plain_settings! {
     studio_terr_cam: u8 => min(2),
     studio_terr_mouse: u8 => min(3),
     studio_terr_swell: bool,
+    studio_terr_land: u8 => min(31),
     style_col_w: f32,
     style_deck_h: f32,
     style_prac_col_w: f32,

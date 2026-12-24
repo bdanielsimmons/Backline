@@ -21,9 +21,26 @@ pub(crate) fn on() -> bool {
     crate::skin::style() == crate::skin::STYLE_STUDIO
 }
 
+/// Studio's terrain at Night: while it's on screen, a light screen goes dark with its ink lit (`cols`).
+pub(crate) static NIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the screen is light, its ink dark (Night has something to turn).
+pub(crate) fn light_screen() -> bool {
+    let s = crate::skin::studio_screen();
+    let lum = |c: Color32| c.r() as u32 * 3 + c.g() as u32 * 6 + c.b() as u32;
+    lum(s.1) > lum(s.3)
+}
+
 /// The screens' colours now: (the glass, the keys, the ink, the names on the frames).
 fn cols() -> (Color32, Color32, Color32, Color32) {
     let s = crate::skin::studio_screen();
+    if NIGHT.load(std::sync::atomic::Ordering::Relaxed) && light_screen() {
+        // (the glass the ink's own dark, nearly black; the ink the glass, a little brighter)
+        let k = |v: u8| (v as f32 * 0.45) as u8;
+        let glass = Color32::from_rgb(k(s.3.r()), k(s.3.g()), k(s.3.b()));
+        let ink = s.1.lerp_to_gamma(Color32::WHITE, 0.3);
+        return (glass, glass.lerp_to_gamma(ink, 0.06), ink, s.4);
+    }
     (s.1, s.2, s.3, s.4)
 }
 pub(crate) fn scr() -> Color32 {
