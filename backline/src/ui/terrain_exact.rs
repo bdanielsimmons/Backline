@@ -2,8 +2,9 @@
 //! travels, made from the music's spectrum (lows at both edges and highs in the middle, the left channel on the left
 //! half, the right on the right) on a valley, each column following on a spring and the row smoothed across; the
 //! camera at a set offset from the travel point, its view turning a tenth of the way each frame; and seven groups of
-//! settings sets (`super::sets`), a group's sets played in turn, each blending in from the last. The shading, focus
-//! and trail passes are the Terrain's own (they already match).
+//! settings sets (`super::sets`), a group's sets played in turn, each blending in from the last; once round, on to a
+//! group not seen lately (the reference waits for the next song, so a long one showed the same few over and over).
+//! The shading, focus and trail passes are the Terrain's own (they already match).
 
 use super::sets::{k, BASE, GROUPS, SETS};
 use super::{land, land_on, lk, Look, Sheet, COLS, ROWS, SIDE};
@@ -20,6 +21,9 @@ pub(super) struct Exact {
     set: usize,
     t_set: f64,
     song: u64,
+    /// how many of this group's sets have shown since it came in, and the groups seen lately (bits)
+    shown: usize,
+    seen: u32,
     /// how far the camera has travelled, and where the next row is due
     z: f64,
     threshold: f64,
@@ -44,6 +48,8 @@ impl Exact {
             set: 0,
             t_set: t,
             song,
+            shown: 1,
+            seen: 0,
             z: -10.0,
             threshold: 0.0,
             prev: [0.0; 128],
@@ -54,6 +60,7 @@ impl Exact {
         };
         let g = (e.rnd01() * GROUPS as f32) as usize % GROUPS;
         e.set = pinned().unwrap_or_else(|| e.random_in(g));
+        e.seen = 1 << SETS[e.set].group;
         sheet.next = 2;
         let flat = [0.0; COLS];
         for _ in 0..ROWS {
@@ -101,8 +108,8 @@ impl Exact {
         v
     }
 
-    /// Over to another set at `t` (a random group other than this one, or the next set of this group), blending from
-    /// where things are now.
+    /// Over to another set at `t`, blending from where things are now: the next set of this group, or once all of it
+    /// has shown (or a new song starts) a random group not seen lately, every group coming round before any again.
     fn change(&mut self, t: f64, new_group: bool) {
         if pinned().is_some() {
             return;
@@ -110,15 +117,20 @@ impl Exact {
         self.from = self.values(t);
         self.t_from = t;
         let g = SETS[self.set].group;
-        self.set = if new_group {
-            let mut r = (self.rnd01() * (GROUPS - 1) as f32) as usize % (GROUPS - 1);
-            if r >= g {
-                r += 1;
+        let members: Vec<usize> = (0..SETS.len()).filter(|&i| SETS[i].group == g).collect();
+        self.set = if new_group || self.shown >= members.len() {
+            // (a new round once all have shown, this one coming back somewhere later in it, never right away)
+            if self.seen == (1u32 << GROUPS) - 1 {
+                self.seen = 0;
             }
+            let left: Vec<usize> = (0..GROUPS).filter(|&i| i != g && self.seen & (1 << i) == 0).collect();
+            let r = left[(self.rnd01() * left.len() as f32) as usize % left.len()];
+            self.seen |= 1 << r;
+            self.shown = 1;
             self.random_in(r)
         } else {
-            let members: Vec<usize> = (0..SETS.len()).filter(|&i| SETS[i].group == g).collect();
             let at = members.iter().position(|&i| i == self.set).unwrap_or(0);
+            self.shown += 1;
             members[(at + 1) % members.len()]
         };
         self.blend = SETS[self.set].blend;
@@ -435,6 +447,36 @@ fn bell(n: usize) -> (Vec<f32>, f32) {
 #[cfg(test)]
 mod tests {
     use super::spectra;
+
+    /// A long song goes round every group, each one's sets all shown in turn before moving on, and no group comes
+    /// back until all have shown.
+    #[test]
+    fn every_group_comes_round() {
+        use super::super::sets::{GROUPS, SETS};
+        let mut sheet = super::Sheet::new();
+        let mut e = super::Exact::new(0.0, 7, &mut sheet);
+        let size = |g: usize| SETS.iter().filter(|s| s.group == g).count();
+        let mut order = vec![SETS[e.set].group];
+        let mut run = 1;
+        for i in 1..400 {
+            let g0 = SETS[e.set].group;
+            e.change(i as f64, false);
+            let g = SETS[e.set].group;
+            if g == g0 {
+                run += 1;
+            } else {
+                assert_eq!(run, size(g0), "group {} left after {} of its {} sets", g0, run, size(g0));
+                order.push(g);
+                run = 1;
+            }
+        }
+        for lap in order.chunks(GROUPS).filter(|c| c.len() == GROUPS) {
+            let mut l = lap.to_vec();
+            l.sort();
+            l.dedup();
+            assert_eq!(l.len(), GROUPS, "a group came back before all had shown: {:?}", order);
+        }
+    }
 
     /// Test tones read as the reference analysis reads them (a full-scale 1 kHz sine peaks at 1.824 in place 45).
     #[test]
