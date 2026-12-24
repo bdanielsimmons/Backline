@@ -37,18 +37,22 @@ impl App {
     pub(crate) fn practice_ui(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         let inner = ui.max_rect();
         window_deco(ui, inner, "PRACTICE");
-        // the focus timer and the metronome: a pill each in the title strip (click the dot to start or stop, the words
-        // to open its panel)
+        // the focus timer, the tuner and the metronome: a pill each in the title strip (click the dot or the mic to
+        // start or stop, the words to open its panel)
         let sc = crate::font::ui_scale();
         // (the timer's pill as wide waiting as running, so starting it moves nothing; short while it waits only in a
         // narrow window, to keep room for the window's name)
         let tw = if self.pomo == 0 && inner.width() < 640.0 * sc { 100.0 } else { 170.0 };
-        let (tw, mw, ew, h) = (tw * sc, 140.0 * sc, 104.0 * sc, 24.0);
+        // (the tuner's: just its two icons in a narrow window)
+        let nw = if inner.width() < 640.0 * sc { 52.0 } else { 104.0 };
+        let (tw, mw, ew, nw, h) = (tw * sc, 140.0 * sc, 104.0 * sc, nw * sc, 24.0);
         let mr = crate::title_slot(inner, crate::title_right(inner), mw, h);
-        let tr = crate::title_slot(inner, mr.min.x - 8.0, tw, h);
+        let nr = crate::title_slot(inner, mr.min.x - 8.0, nw, h);
+        let tr = crate::title_slot(inner, nr.min.x - 8.0, tw, h);
         let er = crate::title_slot(inner, tr.min.x - 8.0, ew, h);
         self.export_pill(ui, er, acts);
         self.timer_pill(ui, tr, acts);
+        self.tuner_pill(ui, nr, acts);
         self.metro_pill(ui, mr, acts);
         // the panel's contents scroll when the panel is short, rather than running past its edge
         // (no drag-to-scroll: dragging on the waveform sets loops)

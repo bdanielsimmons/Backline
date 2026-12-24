@@ -40,6 +40,7 @@ const ITEMS: &[(&str, &str, bool)] = &[
     ("Speed up 5 percent", "speed_up", false),
     ("Slow down 5 percent", "speed_down", false),
     ("Metronome", "metro", true),
+    ("Tuner", "tuner", true),
     ("Focus timer (pomodoro)", "timer", true),
 ];
 
@@ -200,6 +201,7 @@ impl App {
                 self.tour_start(0);
             }
             "metro" if practice_tools() => self.apply(Action::MetroPanel),
+            "tuner" if practice_tools() => self.apply(Action::TunerPanel),
             "timer" if practice_tools() => self.apply(Action::TimerPanel),
             "update_check" => {
                 if matches!(self.upd_state, 0 | 3) {

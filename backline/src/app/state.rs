@@ -616,6 +616,9 @@ app_state! {
     pomo_flash: Option<Instant>,
     timer_open: bool,
     metro_open: bool,
+    /// the tuner's panel, and the tuner as it runs (the mic, the note held)
+    tuner_open: bool,
+    tn: tools::Tuner,
     bpm: u32,
     count_in: u32,
     taps: Vec<Instant>,

@@ -304,6 +304,8 @@ pub(crate) enum Action {
     FindChart(usize, Option<String>),
     LiveChart(String, Option<String>),
     MetroPanel,
+    /// open or shut the tuner (opening it starts listening)
+    TunerPanel,
     PlayAlong(String),
     SaveLive,
     Opt(Opt),
@@ -1138,6 +1140,7 @@ impl App {
                     self.timer_open = false;
                     self.metro_open = false;
                     self.export_open = false;
+                    self.tuner_open = false;
                 }
                 crate::SIMPLE.store(simple, std::sync::atomic::Ordering::Relaxed);
                 self.dirty = true;
@@ -2862,6 +2865,12 @@ impl App {
                 self.set_note("OPENED YOUTUBE IN YOUR BROWSER");
             }
             Action::MetroPanel => self.metro_open = !self.metro_open,
+            Action::TunerPanel => {
+                self.tuner_open = !self.tuner_open;
+                if self.tuner_open {
+                    self.tuner_listen(true, true);
+                }
+            }
             Action::ImportIreal(target) => {
                 let text = self.ireal_in.trim().to_string();
                 match crate::chart::parse_ireal_url(&text) {

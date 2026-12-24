@@ -1,5 +1,5 @@
 //! Floating tools and the typed number boxes (`F_*`, `entry`, `num_step`), with the helpers their files share:
-//! focus_timer.rs, metro_ui.rs, export_ui.rs and lead_sheet.rs (CHART) are declared here.
+//! focus_timer.rs, metro_ui.rs, tuner_ui.rs, export_ui.rs and lead_sheet.rs (CHART) are declared here.
 
 use crate::Within;
 use crate::band;
@@ -17,6 +17,9 @@ mod focus_timer;
 mod export_ui;
 #[path = "metro_ui.rs"]
 mod metro_ui;
+#[path = "tuner_ui.rs"]
+mod tuner_ui;
+pub(crate) use tuner_ui::Tuner;
 #[path = "lead_sheet.rs"]
 mod lead_sheet;
 
@@ -147,6 +150,8 @@ pub const F_LAB_CUSTOM: u32 = 110;
 pub const F_COUNT_IN: u32 = 111;
 /// PITCH: the fine tuning, in cents (the key is F_PITCH, in half steps)
 pub const F_PITCH_FINE: u32 = 112;
+/// TUNER: the A you tune to (the same A as PITCH's)
+pub const F_TUNER_A: u32 = 113;
 
 impl App {
     /// A box you can type into. Shows `shown`; returns the typed text when you press Enter or click away.
@@ -231,8 +236,10 @@ impl App {
     }
 
     // ---------------------------------------------------------------- TIMER
-    /// Flash border, the focus timer and the metronome (each opens from its pill; one big panel at a time).
+    /// Flash border, the focus timer, the metronome and the tuner (each opens from its pill; one big panel at a time).
     pub(crate) fn floating_tools(&mut self, ctx: &egui::Context, acts: &mut Vec<Action>) {
+        // (the tuner lets go of the mic and its note when it can't be seen, so before anything)
+        self.tuner_tick(ctx);
         if !crate::practice_tools() {
             return;
         }
@@ -246,8 +253,8 @@ impl App {
                 outline(&p, ctx.screen_rect(), 6.0, pal().ink);
             }
         }
-        // one big panel open at a time (timer, metronome, export): the one opened last stays
-        let mut open = [self.timer_open, self.metro_open, self.export_open];
+        // one big panel open at a time (timer, metronome, export, tuner): the one opened last stays
+        let mut open = [self.timer_open, self.metro_open, self.export_open, self.tuner_open];
         if open.iter().filter(|o| **o).count() > 1 {
             for (o, was) in open.iter_mut().zip(self.tm.was_open) {
                 *o &= !was;
@@ -256,7 +263,7 @@ impl App {
             if let Some(k) = open.iter().position(|o| *o) {
                 open.iter_mut().skip(k + 1).for_each(|o| *o = false);
             }
-            [self.timer_open, self.metro_open, self.export_open] = open;
+            [self.timer_open, self.metro_open, self.export_open, self.tuner_open] = open;
         }
         self.tm.was_open = open;
         // the pills drawn this frame or the last (the practice window's title strip)
@@ -265,6 +272,7 @@ impl App {
         let tpill = fresh(self.tm.timer_pill);
         let mpill = fresh(self.tm.metro_pill);
         let epill = fresh(self.tm.export_pill);
+        let npill = fresh(self.tn.pill);
         let screen = ctx.screen_rect();
         // no pill on show (the practice window shut): a running timer keeps a pill in the corner
         let corner = if tpill.is_none() && (self.pomo != 0 || self.timer_open) {
@@ -290,6 +298,9 @@ impl App {
         } else if self.metro_open {
             let area = place(egui::Area::new(egui::Id::new("metro")).order(egui::Order::Foreground).constrain(true), mpill);
             panel = Some(area.show(ctx, |ui| self.metro_box(ui, acts)).response.rect);
+        } else if self.tuner_open {
+            let area = place(egui::Area::new(egui::Id::new("tuner")).order(egui::Order::Foreground).constrain(true), npill);
+            panel = Some(area.show(ctx, |ui| self.tuner_box(ui, acts)).response.rect);
         } else if let Some(ep) = epill.filter(|_| self.export_open) {
             // (export only under its pill: it saves from the practice window)
             let area = place(egui::Area::new(egui::Id::new("export")).order(egui::Order::Foreground).constrain(true), Some(ep));
@@ -304,6 +315,8 @@ impl App {
                     Action::TimerPanel
                 } else if self.metro_open {
                     Action::MetroPanel
+                } else if self.tuner_open {
+                    Action::TunerPanel
                 } else {
                     Action::ExportPanel
                 });
@@ -375,7 +388,7 @@ pub(crate) struct TimerMore {
     #[serde(skip)]
     pub show_set: bool,
     #[serde(skip)]
-    pub was_open: [bool; 3],
+    pub was_open: [bool; 4],
     /// where the pills were drawn, and in which frame
     #[serde(skip)]
     pub timer_pill: Option<(u64, Rect)>,
@@ -400,7 +413,7 @@ impl Default for TimerMore {
             was_playing: false,
             paused_by_us: false,
             show_set: false,
-            was_open: [false; 3],
+            was_open: [false; 4],
             timer_pill: None,
             metro_pill: None,
             export_pill: None,

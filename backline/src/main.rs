@@ -83,6 +83,8 @@ mod record;
 mod stems;
 #[path = "audio/pitch.rs"]
 mod pitch;
+#[path = "audio/tuner.rs"]
+mod tuner;
 #[path = "audio/esp_sound.rs"]
 mod esp_sound;
 #[path = "audio/tour_song.rs"]

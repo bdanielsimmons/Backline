@@ -551,6 +551,14 @@ Second line: comp lighter here.", m.1.note);
                 app.practice = true;
                 app.metro_open = true;
             }
+            Ok("tuner") => {
+                app.practice = true;
+                app.tuner_open = true;
+                // BACKLINE_TUNER=<MIDI, like 40.97>: that note heard (no mic)
+                if let Some(m) = std::env::var("BACKLINE_TUNER").ok().and_then(|s| s.parse::<f32>().ok()) {
+                    app.tuner_demo(m);
+                }
+            }
             Ok("chart") => {
                 app.practice = true;
                 app.sec = Sec::Chart;
