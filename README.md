@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Right-click the 3D Terrain: Wider Land, Walls, a Horizon with hills and a sun, Closer and Night
 - Right-click Studio's terrain: Wider Land, Walls, a Horizon with hills and a sun, Closer and Night
 - Dropbox in Files: browse your Dropbox, play songs and videos, download them to Files
 - Export as WAV, FLAC, MP3 or M4A, and pick which sound track of a video plays
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Social, under Music: Instagram and TikTok tabs; paste a post's link to keep its sound for practice, no account needed
 - Ear and Voice drills: name and sing intervals, chords and scales, hear a harmony drone, sing pitches with a live tuner
 - Stems in six parts: mute the guitar or the piano and play along in its place
-- Phone app made comfier: tabs along the bottom, a Now Playing tab with big keys, Back button, text size
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
