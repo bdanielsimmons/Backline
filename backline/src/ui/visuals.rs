@@ -615,7 +615,7 @@ impl App {
             ui.separator();
             crate::views::dim_line(ui, "TERRAIN", 1.0, crate::pal().ink2);
             use crate::terrain::land;
-            for (bit, name) in [(land::WIDE, "Wider Land"), (land::WALLS, "Walls"), (land::SKY, "Horizon"), (land::CLOSER, "Closer"), (land::NIGHT, "Night")] {
+            for (bit, name) in [(land::WIDE, "Wider Land"), (land::WALLS, "Walls"), (land::SKY, "Horizon"), (land::NIGHT, "Night")] {
                 let mark = if self.vis_land & bit != 0 { "* " } else { "  " };
                 if crate::menu_item(ui, &format!("{}{}", mark, name)) {
                     self.vis_land ^= bit;

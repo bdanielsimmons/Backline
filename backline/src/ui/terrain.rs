@@ -33,8 +33,7 @@ pub(crate) mod land {
     pub const WALLS: u8 = 2;
     /// far hills and a sun past the land's far edge
     pub const SKY: u8 = 4;
-    /// the camera lower, nearer the land
-    pub const CLOSER: u8 = 8;
+    // (8 was Closer, the camera lower: taken out, the owner didn't want it; an old setting with it on is ignored)
     /// light looks turned dark
     pub const NIGHT: u8 = 16;
 }
@@ -983,13 +982,10 @@ impl Terrain {
         let t = &self.slots[&slot];
         let zbase = zfront.floor();
         let front = (zfront - zbase) as f32;
-        // (Closer: the camera nearer the land, looking the same way, a little zoomed)
-        // (a camera already low comes down less, so it doesn't end up in the ground)
-        let (lower, zoom) = if land_on(land::CLOSER) { (1.0 - 0.45 * smooth((look[lk::EYE + 1] - 12.0) / 18.0), 0.9) } else { (1.0, 1.0) };
-        let eye = [look[lk::EYE], look[lk::EYE + 1] * lower, front - look[lk::EYE + 2]];
+        let eye = [look[lk::EYE], look[lk::EYE + 1], front - look[lk::EYE + 2]];
         let fwd = unit([look[lk::FWD], look[lk::FWD + 1], look[lk::FWD + 2]]);
         let aspect = w as f32 / h as f32;
-        let mvp = camera(eye, fwd, look[lk::FOV] * zoom, aspect, 0.0);
+        let mvp = camera(eye, fwd, look[lk::FOV], aspect, 0.0);
         let c12 = [front, front + look[lk::LIFT], front + look[lk::CLIP]];
         // the columns drawn: the music's, and the side ones for Wider Land (all) or Walls
         let side = if land_on(land::WIDE) {
@@ -1076,7 +1072,7 @@ impl Terrain {
             let land = land.map(|v| (v * k).clamp(0.0, 1.0));
             gl.enable(glow::BLEND);
             gl.blend_func_separate(glow::ONE_MINUS_DST_ALPHA, glow::ONE, glow::ONE, glow::ONE);
-            self.backdrop(gl, eye, fwd, look[lk::FOV] * zoom, aspect, c12[2], fog, ink, land, inp.t);
+            self.backdrop(gl, eye, fwd, look[lk::FOV], aspect, c12[2], fog, ink, land, inp.t);
             gl.disable(glow::BLEND);
         }
 

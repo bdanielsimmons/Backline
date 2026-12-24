@@ -634,10 +634,14 @@ impl App {
                 // (no tip once the mouse plays with it: it would sit over the ripples)
                 let resp = if self.studio_terr_mouse == 0 { resp.on_hover_text("Right-click for terrain settings") } else { resp };
                 self.studio_terrain(&p, body, resp.hover_pos(), resp.clicked());
-                // (right-click: its settings, with the terrain drawn small in them, `studio_terr_panel`)
-                if resp.secondary_clicked() {
-                    self.studio_terr_panel = true;
-                }
+                // (right-click: Visualizer Settings, its settings in a pop-up with the terrain drawn small in them,
+                // `studio_terr_panel`)
+                resp.context_menu(|ui| {
+                    if crate::menu_item(ui, "Visualizer Settings...") {
+                        self.studio_terr_panel = true;
+                        ui.close_menu();
+                    }
+                });
             }
             3 => {
                 // the 3D visuals, as the other looks show them (right-click: pick another)
