@@ -803,7 +803,7 @@ impl Terrain {
         let (a, _) = exact::spectra(last, rate);
         let (b, _) = if first.len() == last.len() { exact::spectra(first, rate) } else { (a, a) };
         let spec = exact::columns(&a, &b, e.tilt(inp.t));
-        let (look, front, ramp) = e.step(inp.t, dt, inp.song, &spec, &mut self.sheet);
+        let (look, front, ramp) = e.step(inp.t, dt, &spec, &mut self.sheet);
         self.look = look;
         self.front = front;
         self.exact_ramp = ramp;

@@ -3,7 +3,8 @@
 //! half, the right on the right) on a valley, each column following on a spring and the row smoothed across; the
 //! camera at a set offset from the travel point, its view turning a tenth of the way each frame; and seven groups of
 //! settings sets (`super::sets`), a group's sets played in turn, each blending in from the last; once round, on to a
-//! group not seen lately (the reference waits for the next song, so a long one showed the same few over and over).
+//! group not seen lately, on the clock whatever is playing (the reference waited for the next song, so a long one
+//! showed the same few over and over).
 //! The shading, focus and trail passes are the Terrain's own (they already match).
 
 use super::sets::{k, BASE, GROUPS, SETS};
@@ -20,7 +21,6 @@ pub(super) struct Exact {
     blend: f32,
     set: usize,
     t_set: f64,
-    song: u64,
     /// how many of this group's sets have shown since it came in, and the groups seen lately (bits)
     shown: usize,
     seen: u32,
@@ -47,7 +47,6 @@ impl Exact {
             blend: 2.0,
             set: 0,
             t_set: t,
-            song,
             shown: 1,
             seen: 0,
             z: -10.0,
@@ -109,8 +108,8 @@ impl Exact {
     }
 
     /// Over to another set at `t`, blending from where things are now: the next set of this group, or once all of it
-    /// has shown (or a new song starts) a random group not seen lately, every group coming round before any again.
-    fn change(&mut self, t: f64, new_group: bool) {
+    /// has shown a random group not seen lately, every group coming round before any again.
+    fn change(&mut self, t: f64) {
         if pinned().is_some() {
             return;
         }
@@ -118,7 +117,7 @@ impl Exact {
         self.t_from = t;
         let g = SETS[self.set].group;
         let members: Vec<usize> = (0..SETS.len()).filter(|&i| SETS[i].group == g).collect();
-        self.set = if new_group || self.shown >= members.len() {
+        self.set = if self.shown >= members.len() {
             // (a new round once all have shown, this one coming back somewhere later in it, never right away)
             if self.seen == (1u32 << GROUPS) - 1 {
                 self.seen = 0;
@@ -139,7 +138,7 @@ impl Exact {
 
     /// One frame: `dt` seconds on, `spec` the music now (128 columns, edge to edge, see `columns`). New rows go into
     /// `sheet`; returns the look to draw, the line's place (the sheet's front) and the colour table (512 colours).
-    pub(super) fn step(&mut self, t: f64, dt: f64, song: u64, spec: &[f32; 128], sheet: &mut Sheet) -> (Look, f64, Vec<f32>) {
+    pub(super) fn step(&mut self, t: f64, dt: f64, spec: &[f32; 128], sheet: &mut Sheet) -> (Look, f64, Vec<f32>) {
         if let Some((b, _)) = test_next().filter(|&(b, at)| self.set != b && t - self.t0 > at) {
             // (a test copy's one blend, from the pinned set to another at a set time)
             self.from = self.values(t);
@@ -147,11 +146,8 @@ impl Exact {
             self.set = b;
             self.blend = SETS[b].blend;
             self.t_set = t;
-        } else if song != self.song {
-            self.song = song;
-            self.change(t, true);
         } else if t - self.t_set > SETS[self.set].hold as f64 {
-            self.change(t, false);
+            self.change(t);
         }
         let v = self.values(t);
         // (a test copy's land filled in its first seconds: BACKLINE_3D_FILL)
@@ -460,7 +456,7 @@ mod tests {
         let mut run = 1;
         for i in 1..400 {
             let g0 = SETS[e.set].group;
-            e.change(i as f64, false);
+            e.change(i as f64);
             let g = SETS[e.set].group;
             if g == g0 {
                 run += 1;
