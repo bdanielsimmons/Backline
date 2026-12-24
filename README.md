@@ -18,7 +18,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
-- Right-click the 3D Terrain: Wider Land, Walls, a Horizon with hills and a sun, a Closer camera and Night
 - Dropbox in Files: browse your Dropbox, play songs and videos, download them to Files
 - Export as WAV, FLAC, MP3 or M4A, and pick which sound track of a video plays
 - Pick your instrument in Preferences: sax, trumpet, bass and more get every line, scale and chord in their own key and clef, and the Chart in their key

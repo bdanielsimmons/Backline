@@ -6,7 +6,7 @@
 //! and trail passes are the Terrain's own (they already match).
 
 use super::sets::{k, BASE, GROUPS, SETS};
-use super::{land, land_on, lk, Look, Sheet, COLS, ROWS, SIDE};
+use super::{lk, Look, Sheet, COLS, ROWS};
 
 /// The far edge the sheet is cut at, past the travel point.
 const CLIP: f32 = 126.9;
@@ -50,7 +50,7 @@ impl Exact {
             seed: 0x9e3779b97f4a7c15 ^ song.wrapping_mul(0x2545f4914f6cdd1d),
         };
         let g = (e.rnd01() * GROUPS as f32) as usize % GROUPS;
-        e.set = pinned().unwrap_or_else(|| e.random_in(g));
+        e.set = e.random_in(g);
         sheet.next = 2;
         let flat = [0.0; COLS];
         for _ in 0..ROWS {
@@ -89,9 +89,6 @@ impl Exact {
     /// Over to another set at `t` (a random group other than this one, or the next set of this group), blending from
     /// where things are now.
     fn change(&mut self, t: f64, new_group: bool) {
-        if pinned().is_some() {
-            return;
-        }
         self.from = self.values(t);
         self.t_from = t;
         let g = SETS[self.set].group;
@@ -143,15 +140,12 @@ impl Exact {
     /// middle, slow at the edges), then smoothed across five times; drawn one unit past the newest.
     fn row(&mut self, v: &[f32; k::N], spec: &[f32; 128], sheet: &mut Sheet) {
         let (vh, vc, vw, vs) = (v[k::VALLEY_HEIGHT], v[k::VALLEY_CENTRE], v[k::VALLEY_WIDTH], v[k::VALLEY_SHARP]);
-        let valley = |xn: f32| {
-            let s = (((xn - vc).abs() - vw) * vs).clamp(0.0, 1.0);
-            vh * s * s * (3.0 - 2.0 * s)
-        };
-        let mut y = [0.0f32; 128];
-        let mut w = [0.0f32; 128];
+        let mut y = [0.0f32; COLS];
+        let mut w = [0.0f32; COLS];
         for i in 0..128 {
             let xn = i as f32 / 64.0 - 1.0;
-            let h = valley(xn) + spec[i] + 0.02 * self.rnd01();
+            let s = (((xn - vc).abs() - vw) * vs).clamp(0.0, 1.0);
+            let h = vh * s * s * (3.0 - 2.0 * s) + spec[i] + 0.02 * self.rnd01();
             let kk = 0.7 + 0.295 * xn.abs();
             self.vel[i] += (h - self.prev[i]) * (1.0 - kk);
             y[i] = self.prev[i] + self.vel[i];
@@ -163,43 +157,11 @@ impl Exact {
                 y[i] += 0.25 * (y[i.saturating_sub(1)] + y[(i + 1).min(127)] - 2.0 * y[i]);
             }
         }
-        self.prev.copy_from_slice(&y);
-        let (y, w) = self.across(&y, &w, valley);
+        self.prev.copy_from_slice(&y[..128]);
+        y[128] = y[127];
+        w[128] = w[127];
         sheet.next = self.threshold as i64 + 129;
         sheet.push_row(&y, &w, -0.25 * v[k::TERRAIN_SLIDE]);
-    }
-
-    /// The whole row across: the music's 128 columns in the middle and SIDE more each side (worked out whether shown or
-    /// not: the drawing picks how many). Past the music the land echoes it, calmer the farther out, on the valley's rim
-    /// (Wider Land); with Walls on it climbs into cliffs whose height wanders along the way.
-    fn across(&self, y: &[f32; 128], w: &[f32; 128], valley: impl Fn(f32) -> f32) -> ([f32; COLS], [f32; COLS]) {
-        let mut py = [0.0f32; COLS];
-        let mut pw = [0.0f32; COLS];
-        py[SIDE..SIDE + 128].copy_from_slice(y);
-        pw[SIDE..SIDE + 128].copy_from_slice(w);
-        let walls = land_on(land::WALLS);
-        // (the walls rise just past the music, or past a strip of foothills when those are shown too: any further out
-        // and the fog hides them)
-        let (start, climb) = if land_on(land::WIDE) { (30.0, 34.0) } else { (2.0, 34.0) };
-        let row = self.threshold as f32;
-        for side in 0..2 {
-            let rim = valley(if side == 0 { -1.0 } else { 1.0 });
-            let tall = 2.6 * (0.85 + 0.3 * wave(row * 0.045 + side as f32 * 17.0) + 0.08 * wave(row * 0.31 + side as f32 * 5.0));
-            for j in 0..SIDE {
-                // the music mirrored at its edge, minus its valley, fading toward a low rumble
-                let m = if side == 0 { j.min(127) } else { 127 - j.min(127) };
-                let fall = 0.15 + 0.85 * (-(j as f32) / 22.0).exp();
-                let mut h = rim + (y[m] - valley(m as f32 / 64.0 - 1.0)) * fall;
-                if walls {
-                    let s = ((j as f32 - start) / climb).clamp(0.0, 1.0);
-                    h += tall * s * s * (3.0 - 2.0 * s);
-                }
-                let c = if side == 0 { SIDE - 1 - j } else { SIDE + 128 + j };
-                py[c] = h;
-                pw[c] = h;
-            }
-        }
-        (py, pw)
     }
 
     /// The settings as the Terrain's look: the eye and the swell's band measured from the line (the sheet's front).
@@ -244,23 +206,6 @@ fn eye(v: &[f32; k::N], z: f64) -> [f32; 3] {
 
 fn target(v: &[f32; k::N], z: f64) -> [f32; 3] {
     [v[k::TARGET_X], v[k::TARGET_Y], (z + v[k::TARGET_Z] as f64) as f32]
-}
-
-/// A test copy's one set, kept on (the test switch BACKLINE_3D_SET=<number in SETS>).
-fn pinned() -> Option<usize> {
-    static SET: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-    *SET.get_or_init(|| std::env::var("BACKLINE_3D_SET").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&i| i < SETS.len()))
-}
-
-/// Smooth wandering between 0 and 1 (value noise, one bump about every unit).
-fn wave(x: f32) -> f32 {
-    let hash = |n: f32| {
-        let s = (n * 127.1 + 311.7).sin() * 43758.547;
-        s - s.floor()
-    };
-    let (i, f) = (x.floor(), x - x.floor());
-    let u = f * f * (3.0 - 2.0 * f);
-    hash(i) * (1.0 - u) + hash(i + 1.0) * u
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {

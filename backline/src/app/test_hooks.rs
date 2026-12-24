@@ -329,11 +329,6 @@ Second line: comp lighter here.", m.1.note);
                 if let Ok(v) = std::env::var("BACKLINE_VIS") {
                     app.vis_preset = visuals::find(&v);
                 }
-                // (BACKLINE_LAND=<n>: the Terrain's land options, as the bits of terrain::land)
-                if let Some(n) = std::env::var("BACKLINE_LAND").ok().and_then(|n| n.parse::<u8>().ok()) {
-                    app.vis_land = n;
-                    crate::terrain::LAND.store(n, std::sync::atomic::Ordering::Relaxed);
-                }
                 let song = std::env::var_os("BACKLINE_SONG").map(std::path::PathBuf::from).or_else(tour_song::ready);
                 if let Some(p) = song {
                     let t = sources::ext_for_file(&p).to_track();
