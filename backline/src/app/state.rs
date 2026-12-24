@@ -297,8 +297,10 @@ app_state! {
     studio_terr_cam: u8,
     studio_terr_mouse: u8,
     studio_terr_swell: bool,
-    /// Studio's terrain, right-click: Wider Land, Walls, Horizon, Closer, Night (`studio_app::land` bits)
+    /// Studio's terrain, right-click: Wider Land, Walls, Horizon, Night (`studio_app::land` bits)
     studio_terr_land: u8,
+    /// Studio's terrain's settings open (right-click it), with the terrain drawn small in them
+    studio_terr_panel: bool,
     /// the terrain's motion: its own clock (runs while the song plays), when its last frame was, rows slid in so far,
     /// the view's lean toward the mouse, the ripples in the ground (across, rows deep, rows slid in then, born, height),
     /// and where and when the mouse last made one

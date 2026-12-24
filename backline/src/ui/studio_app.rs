@@ -634,7 +634,10 @@ impl App {
                 // (no tip once the mouse plays with it: it would sit over the ripples)
                 let resp = if self.studio_terr_mouse == 0 { resp.on_hover_text("Right-click for terrain settings") } else { resp };
                 self.studio_terrain(&p, body, resp.hover_pos(), resp.clicked());
-                resp.context_menu(|ui| self.studio_terr_menu(ui));
+                // (right-click: its settings, with the terrain drawn small in them, `studio_terr_panel`)
+                if resp.secondary_clicked() {
+                    self.studio_terr_panel = true;
+                }
             }
             3 => {
                 // the 3D visuals, as the other looks show them (right-click: pick another)
@@ -650,67 +653,106 @@ impl App {
         self.studio_vis_card(ui, body);
     }
 
-    /// The terrain's right-click menu: the camera, the mouse, the rolling ground, and how fine it's drawn.
-    fn studio_terr_menu(&mut self, ui: &mut egui::Ui) {
-        let mark = |on: bool| if on { "> " } else { "   " };
-        crate::views::dim_line(ui, "CAMERA", 1.0, crate::pal().ink2);
-        for (i, n) in ["Still", "Sway", "Change Angles"].iter().enumerate() {
-            if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_cam == i as u8), n)) {
+    /// The terrain's settings (right-click it), with the terrain itself drawn small at their top so each change shows
+    /// at once: the camera, the mouse, the land, and how fine it's drawn. Esc or Close shuts them.
+    pub(crate) fn studio_terr_panel(&mut self, ctx: &egui::Context) {
+        if !self.studio_terr_panel {
+            return;
+        }
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        crate::credits::panel(ctx, "studio_terr_panel", 780.0, |ui| {
+            // (Close first, from the right: a heading takes all the room it's given)
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if retro_btn(ui, "CLOSE  (ESC)", false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        crate::widgets::title_line(ui, "TERRAIN", 3.0, crate::pal().ink);
+                    });
+                });
+            });
+            ui.add_space(6.0);
+            // the preview: the terrain as it's drawn behind, with the same music and motion
+            let (pv, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 260.0), Sense::hover());
+            ui.painter().rect_filled(pv, 0.0, scr());
+            ui.painter().rect_stroke(pv, 0.0, Stroke::new(1.0_f32, ink()));
+            self.studio_terrain(&ui.painter().with_clip_rect(pv.shrink(1.0)), pv.shrink(1.0), None, false);
+            ui.add_space(8.0);
+            let row = |ui: &mut egui::Ui, what: &str, names: &[(&str, bool, &str)]| -> Option<usize> {
+                let mut out = None;
+                ui.horizontal_wrapped(|ui| {
+                    crate::views::label(ui, what, 150.0);
+                    for (i, (n, on, tip)) in names.iter().enumerate() {
+                        let b = retro_btn(ui, n, *on);
+                        let b = if tip.is_empty() { b } else { b.tip(*tip) };
+                        if b.clicked() {
+                            out = Some(i);
+                        }
+                    }
+                });
+                out
+            };
+            let cam = self.studio_terr_cam;
+            if let Some(i) = row(ui, "CAMERA", &[("STILL", cam == 0, ""), ("SWAY", cam == 1, ""), ("CHANGE ANGLES", cam == 2, "")]) {
                 self.studio_terr_cam = i as u8;
                 self.dirty = true;
-                ui.close_menu();
             }
-        }
-        ui.separator();
-        crate::views::dim_line(ui, "MOUSE", 1.0, crate::pal().ink2);
-        for (i, n) in ["Nothing", "Ripples (Click for a Big One)", "Look Around", "Ripples and Look Around"].iter().enumerate() {
-            if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_mouse == i as u8), n)) {
+            let m = self.studio_terr_mouse;
+            let mouse = [
+                ("NOTHING", m == 0, ""),
+                ("RIPPLES", m == 1, "The land ripples where the mouse moves; click for a big one"),
+                ("LOOK AROUND", m == 2, "The view leans toward the mouse"),
+                ("BOTH", m == 3, "Ripples and look around"),
+            ];
+            if let Some(i) = row(ui, "MOUSE", &mouse) {
                 self.studio_terr_mouse = i as u8;
                 self.studio_terr_waves.clear();
                 self.dirty = true;
-                ui.close_menu();
             }
-        }
-        ui.separator();
-        crate::views::dim_line(ui, "LAND", 1.0, crate::pal().ink2);
-        if crate::menu_item(ui, &format!("{}Rolling Ground", mark(self.studio_terr_swell))) {
-            self.studio_terr_swell = !self.studio_terr_swell;
-            self.dirty = true;
-            ui.close_menu();
-        }
-        let mut opts = vec![(land::WIDE, "Wider Land"), (land::WALLS, "Walls"), (land::SKY, "Horizon"), (land::CLOSER, "Closer")];
-        // (Night only for a light screen: a dark one is already)
-        if crate::studio::light_screen() {
-            opts.push((land::NIGHT, "Night"));
-        }
-        for (bit, n) in opts {
-            if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_land & bit != 0), n)) {
-                self.studio_terr_land ^= bit;
+            // the land: each a switch
+            let lb = self.studio_terr_land;
+            let mut land: Vec<(&str, bool, &str)> = vec![
+                ("ROLLING GROUND", self.studio_terr_swell, "The ground rolls in slow waves"),
+                ("WIDER LAND", lb & land::WIDE != 0, "Land out to the sides, past the music"),
+                ("WALLS", lb & land::WALLS != 0, "Cliffs rising on both sides"),
+                ("HORIZON", lb & land::SKY != 0, "Far hills and a sun past the land"),
+            ];
+            // (Night only for a light screen: a dark one is already)
+            if crate::studio::light_screen() {
+                land.push(("NIGHT", lb & land::NIGHT != 0, "The screen dark, the land drawn light"));
+            }
+            if let Some(i) = row(ui, "LAND", &land) {
+                match i {
+                    0 => self.studio_terr_swell = !self.studio_terr_swell,
+                    1 => self.studio_terr_land ^= land::WIDE,
+                    2 => self.studio_terr_land ^= land::WALLS,
+                    3 => self.studio_terr_land ^= land::SKY,
+                    _ => self.studio_terr_land ^= land::NIGHT,
+                }
                 self.dirty = true;
-                ui.close_menu();
             }
+            // how fine it's drawn
+            const ACROSS: [usize; 4] = [48, 96, 160, 200];
+            const DEEP: [usize; 4] = [64, 96, 160, 200];
+            let words = |l: [usize; 4]| l.map(|k| k.to_string());
+            let (aw, dw) = (words(ACROSS), words(DEEP));
+            let across: Vec<(&str, bool, &str)> = ACROSS.iter().zip(&aw).map(|(k, t)| (t.as_str(), self.studio_terr_n == *k, "")).collect();
+            if let Some(i) = row(ui, "BANDS ACROSS", &across) {
+                self.studio_terr_n = ACROSS[i];
+                self.studio_terr.clear();
+                self.dirty = true;
+            }
+            let deep: Vec<(&str, bool, &str)> = DEEP.iter().zip(&dw).map(|(k, t)| (t.as_str(), self.studio_terr_rows == *k, "")).collect();
+            if let Some(i) = row(ui, "ROWS DEEP", &deep) {
+                self.studio_terr_rows = DEEP[i];
+                self.studio_terr.clear();
+                self.dirty = true;
+            }
+        });
+        if close {
+            self.studio_terr_panel = false;
         }
-        ui.separator();
-        crate::sub_menu(ui, "Bands Across", |ui| {
-            for n in [48usize, 96, 160, 200] {
-                if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_n == n), n)) {
-                    self.studio_terr_n = n;
-                    self.studio_terr.clear();
-                    self.dirty = true;
-                    ui.close_menu();
-                }
-            }
-        });
-        crate::sub_menu(ui, "Rows Deep", |ui| {
-            for n in [64usize, 96, 160, 200] {
-                if crate::menu_item(ui, &format!("{}{}", mark(self.studio_terr_rows == n), n)) {
-                    self.studio_terr_rows = n;
-                    self.studio_terr.clear();
-                    self.dirty = true;
-                    ui.close_menu();
-                }
-            }
-        });
     }
 
     /// The terrain: each moment's spectrum a row, the newest at the front, rows running back into
@@ -779,14 +821,9 @@ impl App {
         cam.hz = (cam.hz - ly * 0.22).clamp(0.0, 0.5);
         cam.lift *= 1.0 + ly * 0.4;
         let opt = self.studio_terr_land;
-        // Closer: the camera down near the land, so it fills the frame (the far rows go off the top)
-        if opt & land::CLOSER != 0 {
-            cam.hz -= 0.24;
-            cam.spread *= 1.25;
-            cam.lift *= 1.1;
-        } else if opt & land::SKY != 0 {
+        if opt & land::SKY != 0 {
             // (Horizon: a little more sky for its hills)
-            cam.hz += 0.07;
+            cam.hz += SKY_HZ;
         }
 
         let c = r.center();
@@ -963,39 +1000,47 @@ impl App {
             sky.settle();
         }
         // Horizon: two ranges of far hills and a striped sun past the land, drifting slowly; drawn after it, only where
-        // they show above it (the near range hides the far one, both hide the sun)
+        // they show above it (the near range hides the far one, both hide the sun). They're far off: they keep their
+        // size whatever the camera does (sized by the screen, as much sky as the camera at rest shows, not by how much
+        // shows now: they grew and shrank as it moved, the owner's complaint) and ride with the horizon, sliding
+        // sideways less the farther off they are, the sun least: a gentle parallax
         let band = r.height() * cam.hz;
-        if opt & land::SKY != 0 && band > 12.0 {
+        if opt & land::SKY != 0 && band > 0.0 {
             let hy = r.min.y + band;
+            let bh = r.height() * (TerrCam::REST.hz + SKY_HZ);
+            // (looking down from high, the sky a thin strip: they fade into the haze rather than show cut off at the top)
+            let k = ((band / r.height() - 0.1) / 0.1).clamp(0.0, 1.0);
+            let haze = k * k * (3.0 - 2.0 * k);
+            let sky_ink = || ink().gamma_multiply(haze);
             let shift = (cam.turn - cam.pan) * r.width() * 0.3;
             let (x0, x1) = (r.min.x - margin, r.max.x + margin);
             // (the horizon itself, faintly, for the hills to stand on)
             sky.clip(&[Pos2::new(x0, hy), Pos2::new(x1, hy)], false, &mut runs);
-            line(&mut m, &mut runs, 0.8, ink().gamma_multiply(0.3));
+            line(&mut m, &mut runs, 0.8, sky_ink().gamma_multiply(0.3));
             // (the near range lower, the far one taller and paler; the low ground between their hills on the horizon)
-            for (k, low, amp, drift, a) in [(1.0f32, 0.0f32, 0.5f32, 0.008f32, 0.65f32), (0.0, 0.08, 0.6, 0.004, 0.4)] {
+            for (k, low, amp, drift, a, par) in [(1.0f32, 0.0f32, 0.5f32, 0.008f32, 0.65f32, 0.8f32), (0.0, 0.08, 0.6, 0.004, 0.4, 0.55)] {
                 let pts: Vec<Pos2> = (0..=((x1 - x0) / 4.0) as i32)
                     .map(|i| {
                         let x = x0 + i as f32 * 4.0;
-                        let u = (x - shift - r.min.x) / r.width() + mc * drift;
+                        let u = (x - shift * par - r.min.x) / r.width() + mc * drift;
                         let n = 0.7 * vnoise(u * 6.0 + k * 9.0) + 0.3 * vnoise(u * 19.0 + k * 3.0);
                         let n = ((n - 0.38) / 0.5).max(0.0);
-                        Pos2::new(x, hy - band * (low * n.sqrt() + amp * n))
+                        Pos2::new(x, hy - bh * (low * n.sqrt() + amp * n))
                     })
                     .collect();
                 sky.clip(&pts, true, &mut runs);
-                line(&mut m, &mut runs, 1.0, ink().gamma_multiply(a));
+                line(&mut m, &mut runs, 1.0, sky_ink().gamma_multiply(a));
                 // (a few strokes down the slopes)
                 for (i, q) in pts.iter().enumerate().step_by(3) {
-                    let len = ((hy - q.y) * 0.5).min(band * 0.12) * (0.5 + vnoise(i as f32 * 0.7 + k * 20.0));
+                    let len = ((hy - q.y) * 0.5).min(bh * 0.12) * (0.5 + vnoise(i as f32 * 0.7 + k * 20.0));
                     sky.clip(&[*q + Vec2::new(0.0, 2.0), *q + Vec2::new(-3.0, 2.0 + len)], false, &mut runs);
                 }
-                line(&mut m, &mut runs, 0.7, ink().gamma_multiply(a * 0.45));
+                line(&mut m, &mut runs, 0.7, sky_ink().gamma_multiply(a * 0.45));
                 sky.settle();
             }
             // the sun, high at the right, its stripes closer at the top
-            let sr = band * 0.2;
-            let o = Pos2::new(r.min.x + r.width() * 0.8 + shift * 0.5, r.min.y + band * 0.32);
+            let sr = bh * 0.2;
+            let o = Pos2::new(r.min.x + r.width() * 0.8 + shift * 0.3, hy - bh * 0.68);
             let (mut y, mut i) = (o.y - sr, 0.0f32);
             while y < o.y + sr {
                 let hw = (sr * sr - (y - o.y).powi(2)).max(0.0).sqrt();
@@ -1003,10 +1048,10 @@ impl App {
                 y += (sr * (0.05 + 0.013 * i)).max(1.5);
                 i += 1.0;
             }
-            line(&mut m, &mut runs, 0.8, ink().gamma_multiply(0.7));
+            line(&mut m, &mut runs, 0.8, sky_ink().gamma_multiply(0.7));
             let ring: Vec<Pos2> = (0..=64).map(|i| o + Vec2::angled(i as f32 / 64.0 * std::f32::consts::TAU) * sr).collect();
             sky.clip(&ring, false, &mut runs);
-            line(&mut m, &mut runs, 1.0, ink().gamma_multiply(0.75));
+            line(&mut m, &mut runs, 1.0, sky_ink().gamma_multiply(0.75));
         }
         cp.add(m);
         // (at most 60 frames a second, paused or playing; a computer slow to work it out draws fewer, down to 30, each
@@ -1087,14 +1132,16 @@ impl App {
     }
 }
 
-/// Studio's terrain's right-click choices (`studio_terr_land`).
+/// Studio's terrain's land switches (`studio_terr_land`; 8 was Closer, taken out: the owner didn't want it).
 pub(crate) mod land {
     pub(crate) const WIDE: u8 = 1;
     pub(crate) const WALLS: u8 = 2;
     pub(crate) const SKY: u8 = 4;
-    pub(crate) const CLOSER: u8 = 8;
     pub(crate) const NIGHT: u8 = 16;
 }
+
+/// Horizon lowers the land's far edge this much (of the screen's height), for more sky.
+const SKY_HZ: f32 = 0.07;
 
 /// Column `i` of the land from a spectrum of `n`: past either edge, mirrored back (and back again, wide land).
 fn mirror(i: i32, n: i32) -> usize {

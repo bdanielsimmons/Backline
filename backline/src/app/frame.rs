@@ -44,6 +44,7 @@ impl App {
             || self.tour.is_some()
             || self.credits.is_some()
             || self.viz_panel.is_some()
+            || self.studio_terr_panel
             || self.artist_pick.is_some()
             || self.new_pl_dlg.is_some()
             || self.pl_picker.is_some()
@@ -531,6 +532,7 @@ impl eframe::App for App {
         self.takes_panel(ctx);
         self.skin_loading_panel(ctx);
         self.viz_panel(ctx);
+        self.studio_terr_panel(ctx);
         self.share_panel(ctx, &mut acts);
         self.pack_panel(ctx, &mut acts);
         self.news_panel(ctx);

@@ -375,6 +375,10 @@ Second line: comp lighter here.", m.1.note);
                 if std::env::var_os("BACKLINE_PRACTICE").is_some() {
                     app.practice = true;
                 }
+                // (BACKLINE_TERR_PANEL=1: Studio's terrain settings open)
+                if std::env::var_os("BACKLINE_TERR_PANEL").is_some() {
+                    app.studio_terr_panel = true;
+                }
                 // (BACKLINE_MINI=1: in the mini player)
                 if std::env::var_os("BACKLINE_MINI").is_some() {
                     app.apply(Action::ToggleMini);
