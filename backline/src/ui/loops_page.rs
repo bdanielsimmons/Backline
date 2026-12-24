@@ -152,6 +152,31 @@ pub(crate) fn mark_tip(m: &store::Bookmark, k: usize, at: &str) -> String {
     format!("{}Bookmark {} at {}. Alt+click to remove · Right-click for more", s, k + 1, at)
 }
 
+/// A bookmark's time with an arrow on each side, ending at `right` (the row's middle height): a click on an arrow moves
+/// it a tenth of a second earlier or later, a second with Shift. Returns how far to move it, and how wide it is.
+pub(crate) fn mark_nudger(ui: &egui::Ui, right: Pos2, t: f32, salt: (u8, usize), px: f32, ink: Color32) -> (Option<f32>, f32) {
+    let p = ui.painter();
+    let when = fmt_t(t);
+    let (aw, h) = (24.0, 28.0);
+    let tw = text_w(&when, px);
+    let later = Rect::from_center_size(Pos2::new(right.x - aw * 0.5, right.y), Vec2::new(aw, h));
+    let earlier = Rect::from_center_size(Pos2::new(later.min.x - tw - 8.0 - aw * 0.5, right.y), Vec2::new(aw, h));
+    ptext(p, Pos2::new(later.min.x - 4.0, right.y), Align::Max, &when, px, ink.gamma_multiply(0.6));
+    let mut by = None;
+    for (r, dir) in [(earlier, -1.0f32), (later, 1.0)] {
+        let tip = if dir < 0.0 { "Move earlier · Shift: a second" } else { "Move later · Shift: a second" };
+        let resp = ui.interact(r, ui.id().with(("mark_nudge", salt, dir > 0.0)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(tip);
+        let c = if resp.hovered() { ink } else { ink.gamma_multiply(0.55) };
+        let (m, s) = (r.center(), 6.0);
+        let pts = vec![m + Vec2::new(-0.6 * s * dir, -s), m + Vec2::new(-0.6 * s * dir, s), m + Vec2::new(0.7 * s * dir, 0.0)];
+        p.add(egui::Shape::convex_polygon(pts, c, Stroke::NONE));
+        if resp.clicked() {
+            by = Some(dir * if ui.input(|i| i.modifiers.shift) { 1.0 } else { 0.1 });
+        }
+    }
+    (by, later.max.x - earlier.min.x)
+}
+
 /// The bookmark colours: bright enough to read a dark number on, apart enough to tell apart.
 pub(crate) const MARK_COLS: [[u8; 3]; 8] = [
     [235, 80, 80],
@@ -784,7 +809,7 @@ impl App {
                 let x = at(m.t);
                 p.line_segment([Pos2::new(x, sr.min.y), Pos2::new(x, sr.max.y)], Stroke::new(2.0_f32, col));
                 if !m.name.is_empty() && x - 2.0 > last_end {
-                    let w = ptext(p, Pos2::new(x - 2.0, all.min.y + 7.0), Align::Min, &m.name, 1.0, col);
+                    let w = crate::font::keep_caps(|| ptext(p, Pos2::new(x - 2.0, all.min.y + 7.0), Align::Min, &m.name, 1.0, col));
                     last_end = x + w + 6.0;
                 }
             }
@@ -828,6 +853,7 @@ impl App {
         rows.extend(c.marks.iter().map(|(i, m)| (false, m.t, Row::Mark(*i, m))));
         rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.total_cmp(&b.1)));
         let mut drop_mark = None;
+        let mut nudge_mark = None;
         for (_, _, row) in &rows {
             match row {
                 Row::Loop(i, s, w) => {
@@ -854,7 +880,7 @@ impl App {
                         meta = format!("{}   {}", s.group.to_uppercase(), meta);
                     }
                     let mw = ptext(p, Pos2::new(r.max.x - 40.0, cy), Align::Max, &meta, 1.0, pal().ink2);
-                    ptext_fit(p, Pos2::new(r.min.x + 36.0, cy), Align::Min, &s.name, 1.6, (r.width() - mw - 90.0).max(20.0), if on { pal().bar_txt } else { pal().ink });
+                    crate::font::keep_caps(|| ptext_fit(p, Pos2::new(r.min.x + 36.0, cy), Align::Min, &s.name, 1.6, (r.width() - mw - 90.0).max(20.0), if on { pal().bar_txt } else { pal().ink }));
                     draw_note_lines(p, r.min.x + 36.0, r.min.y + 28.0, &nl, pal().ink2);
                     let mut tag_hit = false;
                     if !moves.is_empty() {
@@ -935,9 +961,14 @@ impl App {
                     let cy = r.min.y + 16.0;
                     let col = Color32::from_rgb(m.col[0], m.col[1], m.col[2]);
                     p.rect_filled(Rect::from_center_size(Pos2::new(r.min.x + 18.0, cy), Vec2::new(3.0, 14.0)), 1.0, col);
-                    let mw = ptext(p, Pos2::new(r.max.x - 40.0, cy), Align::Max, &fmt_time(m.t), 1.0, pal().ink2);
+                    // its time, with arrows to move it (heard from its new spot)
+                    let (by, mw) = mark_nudger(ui, Pos2::new(r.max.x - 8.0, cy), m.t, (2, *i), 1.0, pal().ink);
+                    if let Some(by) = by {
+                        nudge_mark = Some((*i, by));
+                    }
+                    let p = ui.painter();
                     let name = if m.name.is_empty() { "Bookmark" } else { &m.name };
-                    ptext_fit(p, Pos2::new(r.min.x + 36.0, cy), Align::Min, name, 1.6, (r.width() - mw - 90.0).max(20.0), if m.name.is_empty() { pal().ink2 } else { pal().ink });
+                    crate::font::keep_caps(|| ptext_fit(p, Pos2::new(r.min.x + 36.0, cy), Align::Min, name, 1.6, (r.width() - mw - 90.0).max(20.0), if m.name.is_empty() { pal().ink2 } else { pal().ink }));
                     draw_note_lines(p, r.min.x + 36.0, r.min.y + 28.0, &nl, pal().ink2);
                     let resp = resp
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -971,6 +1002,12 @@ impl App {
                 }
             }
             self.mark_edit = None;
+        }
+        if let Some((k, by)) = nudge_mark {
+            let len = c.v.as_ref().map_or(0.0, |v| v.dur);
+            if let (Some(t), Some(v)) = (self.nudge_mark(c.id, k, by, len), &c.v) {
+                acts.push(Action::PlayAt(v.clone(), t));
+            }
         }
     }
 

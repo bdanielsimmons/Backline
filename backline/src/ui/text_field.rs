@@ -84,6 +84,13 @@ pub(crate) fn field_bare(ui: &mut egui::Ui, ed: &mut Ed, id: u32, text: &mut Str
 /// A text field; `fmt`: notes with formatting, its marks faint and the words they format shown so (see `notes_box`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn field_x(ui: &mut egui::Ui, ed: &mut Ed, id: u32, text: &mut String, rect: Rect, hint: &str, multi: bool, fmt: bool) -> FieldOut {
+    // (what's typed shows as typed: a skin's frames read labels in capitals as normal case, which turned a name typed
+    // in capitals into mixed case; the hint reads as labels do)
+    crate::font::keep_caps(|| field_in(ui, ed, id, text, rect, hint, multi, fmt))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field_in(ui: &mut egui::Ui, ed: &mut Ed, id: u32, text: &mut String, rect: Rect, hint: &str, multi: bool, fmt: bool) -> FieldOut {
     // (a skin's font is drawn a size up: a step down here, so it sits inside the box)
     let px = if crate::winamp_ui::chrome_on() { 1.7 } else { 2.0 };
     let lh = 7.0 * spx(px) + 6.0;
@@ -402,25 +409,27 @@ pub(crate) fn field_x(ui: &mut egui::Ui, ed: &mut Ed, id: u32, text: &mut String
     }
     let cp = p.with_clip_rect(inner);
     if chars.is_empty() {
-        // (a hint wider than its box: a box of several lines wraps it; one line drops its "(...)", then ends in "...")
-        let mut h = hint.to_string();
-        if !multi && text_w(&h, px) > inner.width() {
-            if let Some(i) = h.find(" (") {
-                h.truncate(i);
-            }
-        }
-        let hc: Vec<char> = h.chars().collect();
-        let rows = if multi { layout_lines(&hc, px, inner.width()) } else { vec![(0, hc.len())] };
-        for (k, (s, e)) in rows.iter().enumerate() {
-            let mut line: String = hc[*s..*e].iter().collect::<String>().trim_end().to_string();
-            if text_w(&line, px) > inner.width() {
-                while line.chars().count() > 1 && text_w(&format!("{}...", line.trim_end()), px) > inner.width() {
-                    line.pop();
+        crate::font::usual_caps(|| {
+            // (a hint wider than its box: a box of several lines wraps it; one line drops its "(...)", then ends in "...")
+            let mut h = hint.to_string();
+            if !multi && text_w(&h, px) > inner.width() {
+                if let Some(i) = h.find(" (") {
+                    h.truncate(i);
                 }
-                line = format!("{}...", line.trim_end());
             }
-            ptext(&cp, Pos2::new(inner.min.x, inner.min.y + lh / 2.0 + k as f32 * lh), Align::Min, &line, px, pal().dim);
-        }
+            let hc: Vec<char> = h.chars().collect();
+            let rows = if multi { layout_lines(&hc, px, inner.width()) } else { vec![(0, hc.len())] };
+            for (k, (s, e)) in rows.iter().enumerate() {
+                let mut line: String = hc[*s..*e].iter().collect::<String>().trim_end().to_string();
+                if text_w(&line, px) > inner.width() {
+                    while line.chars().count() > 1 && text_w(&format!("{}...", line.trim_end()), px) > inner.width() {
+                        line.pop();
+                    }
+                    line = format!("{}...", line.trim_end());
+                }
+                ptext(&cp, Pos2::new(inner.min.x, inner.min.y + lh / 2.0 + k as f32 * lh), Align::Min, &line, px, pal().dim);
+            }
+        });
     }
     for (li, (s, e)) in lines.iter().enumerate() {
         let y = inner.min.y - voff + li as f32 * lh + lh / 2.0;

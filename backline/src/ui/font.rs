@@ -421,6 +421,14 @@ pub fn keep_caps<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Inside `keep_caps`, what `f` draws reads as labels do again (a text box's hint, under the typing kept as typed).
+pub fn usual_caps<R>(f: impl FnOnce() -> R) -> R {
+    let before = KEEP_CAPS.with(|c| c.replace(false));
+    let r = f();
+    KEEP_CAPS.with(|c| c.set(before));
+    r
+}
+
 /// With a skin's frames on, a label written in capitals reads in normal case ("PICK ONE..." as "Pick One...").
 fn case(text: &str) -> std::borrow::Cow<'_, str> {
     let t = if crate::winamp_ui::chrome_on() && !KEEP_CAPS.with(|c| c.get()) {

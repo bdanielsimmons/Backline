@@ -71,6 +71,19 @@ impl App {
         });
     }
 
+    /// Bookmark `k` of song `id` moved `by` seconds, on the tenth (kept inside the song when its length `len` is known),
+    /// the song's list kept in order. Returns where it is now.
+    pub(crate) fn nudge_mark(&mut self, id: i64, k: usize, by: f32, len: f32) -> Option<f32> {
+        let list = self.store.marks.get_mut(&id)?;
+        let m = list.get_mut(k)?;
+        let end = if len > 0.0 { len } else { f32::MAX };
+        m.t = (((m.t + by) * 10.0).round() / 10.0).clamp(0.0, end);
+        let t = m.t;
+        list.sort_by(|a, b| a.t.total_cmp(&b.t));
+        self.store_dirty = true;
+        Some(t)
+    }
+
     /// A bookmark on this song at `t`: the colour picked for them, or a random one of the swatches.
     pub(crate) fn add_mark(&mut self, id: i64, t: f32) {
         let col = self.mark_col.unwrap_or_else(|| {
@@ -631,8 +644,10 @@ impl App {
                     fill_rect(&p, Rect::from_min_max(r.min, Pos2::new(r.min.x + 2.0, r.max.y)), ink.gamma_multiply(0.85));
                     let name = if sc.name.is_empty() { "Loop".to_string() } else { sc.name.clone() };
                     if r.width() > 26.0 {
-                        let lab = crate::font::fit(&name, 0.8, r.width() - 9.0);
-                        ptext(&p.with_clip_rect(r), Pos2::new(r.min.x + 5.0, r.center().y), Align::Min, &lab, 0.8, ink);
+                        crate::font::keep_caps(|| {
+                            let lab = crate::font::fit(&name, 0.8, r.width() - 9.0);
+                            ptext(&p.with_clip_rect(r), Pos2::new(r.min.x + 5.0, r.center().y), Align::Min, &lab, 0.8, ink);
+                        });
                     }
                     bands.push((r, i, format!("{}  {} - {} · Click to loop", name, fmt_t(sc.a), fmt_t(sc.b))));
                 }
@@ -786,14 +801,15 @@ impl App {
                     let next_x = marks.get(k + 1).map_or(inn.max.x, |n| at(n.t));
                     let room = (next_x - x - 3.0).clamp(14.0, 70.0);
                     let full = if m.name.is_empty() { (k + 1).to_string() } else { m.name.clone() };
-                    let lab = crate::font::fit(&full, 1.0, room - 8.0);
-                    let fw = (crate::font::text_w(&lab, 1.0) + 8.0).min(room);
+                    // (as you typed it: capitals stay capitals)
+                    let lab = crate::font::keep_caps(|| crate::font::fit(&full, 1.0, room - 8.0));
+                    let fw = (crate::font::keep_caps(|| crate::font::text_w(&lab, 1.0)) + 8.0).min(room);
                     let row = if x >= row_end[0] { 0 } else { 1 };
                     row_end[row] = x + fw + 2.0;
                     let y = if roomy { top + 18.0 } else { bar.max.y - 40.0 } + row as f32 * 15.0;
                     let flag = Rect::from_min_size(Pos2::new(x, y), Vec2::new(fw, 13.0));
                     p.rect_filled(flag, 1.0, col);
-                    ptext(&p, flag.center(), Align::Center, &lab, 1.0, egui::Color32::from_gray(12));
+                    crate::font::keep_caps(|| ptext(&p, flag.center(), Align::Center, &lab, 1.0, egui::Color32::from_gray(12)));
                     let fr = ui
                         .interact(flag.expand(2.0), ui.id().with(("wv_bm", k)), Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1444,6 +1460,7 @@ impl App {
         }
         let mut drop = None;
         let mut recolour = None;
+        let mut nudge = None;
         for k in 0..n {
             let m = self.store.marks[&id][k].clone();
             let mut write = false;
@@ -1464,6 +1481,11 @@ impl App {
                         ui.close_menu();
                     }
                 });
+                // its time between arrows that move it a tenth of a second (a second with Shift)
+                let step = if ui.input(|i| i.modifiers.shift) { 1.0 } else { 0.1 };
+                if retro_btn_w(ui, "<", 22.0, false).tip("Move earlier · Shift: a second").clicked() {
+                    nudge = Some((k, -step));
+                }
                 let tb = retro_btn_w(ui, &fmt_t(m.t), 70.0, false).tip("Jump here · Right-click for more");
                 if tb.clicked() {
                     acts.push(Action::Seek(m.t));
@@ -1478,6 +1500,9 @@ impl App {
                         ui.close_menu();
                     }
                 });
+                if retro_btn_w(ui, ">", 22.0, false).tip("Move later · Shift: a second").clicked() {
+                    nudge = Some((k, step));
+                }
                 let w = (ui.available_width() - 40.0).clamp(80.0, 720.0);
                 let (r, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
                 let fid = 5000 + k as u32;
@@ -1492,7 +1517,7 @@ impl App {
                 }
             });
             // its note under it, lined up with its name: a click edits it
-            let indent = 22.0 + 70.0 + ui.spacing().item_spacing.x * 2.0 + 8.0;
+            let indent = 22.0 + 22.0 + 70.0 + 22.0 + ui.spacing().item_spacing.x * 4.0 + 8.0;
             if !m.note.trim().is_empty() && note_under(ui, &m.note, indent).clicked() {
                 write = true;
             }
@@ -1511,6 +1536,13 @@ impl App {
             if let Some(k) = drop {
                 list.remove(k);
                 self.store_dirty = true;
+            }
+        }
+        // (moved after the list is drawn, as it may change places; heard from its new spot)
+        if let Some((k, by)) = nudge {
+            let len = self.cur_track().map_or(0.0, |t| t.duration).max(self.track_len());
+            if let Some(t) = self.nudge_mark(id, k, by, len) {
+                acts.push(Action::Seek(t));
             }
         }
     }

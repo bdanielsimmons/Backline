@@ -794,7 +794,7 @@ impl App {
             if h.hovered() {
                 p.rect_filled(rr, 6.0, Color32::from_rgba_premultiplied(16, 16, 16, 16));
             }
-            ptext_fit(p, Pos2::new(rr.min.x + 10.0, rr.center().y), Align::Min, name, 1.9, rr.width() - 140.0, ink);
+            crate::font::keep_caps(|| ptext_fit(p, Pos2::new(rr.min.x + 10.0, rr.center().y), Align::Min, name, 1.9, rr.width() - 140.0, ink));
             ptext(p, Pos2::new(rr.max.x - 10.0, rr.center().y), Align::Max, when, 1.5, ink.gamma_multiply(0.6));
             h.clicked()
         };
@@ -811,13 +811,26 @@ impl App {
             y += 24.0;
         }
         let v = self.version_of(&tr);
+        let len = tr.duration.max(self.track_len());
         for (k, m) in marks.iter().enumerate() {
             if y > r.max.y - 40.0 {
                 break;
             }
-            let name = if m.note.is_empty() { format!("Bookmark {}", k + 1) } else { m.note.clone() };
-            if row(ui, y, (1, k), &name, &fmt_t(m.t)) {
+            // (its name; with none, its note's first line; with neither, its number)
+            let name = if !m.name.trim().is_empty() {
+                m.name.clone()
+            } else if let Some(n) = m.note.lines().map(str::trim).find(|l| !l.is_empty()) {
+                n.to_string()
+            } else {
+                format!("Bookmark {}", k + 1)
+            };
+            if row(ui, y, (1, k), &name, "") {
                 acts.push(Action::PlayAt(v.clone(), m.t));
+            }
+            // its time, with arrows to move it (heard from its new spot)
+            let (by, _) = crate::views::mark_nudger(ui, Pos2::new(r.max.x - 4.0, y + 20.0), m.t, (1, k), 1.5, ink);
+            if let Some(t) = by.and_then(|by| self.nudge_mark(tr.id, k, by, len)) {
+                acts.push(Action::PlayAt(v.clone(), t));
             }
             y += 42.0;
         }
