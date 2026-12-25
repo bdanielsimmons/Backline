@@ -753,8 +753,8 @@ impl App {
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(12.0).show(
-                        ui,
+                    crate::widgets::float_frame(
+                        ui, "", egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(12.0),
                         |ui| {
                             ui.set_width(420.0);
                             crate::title_line(ui, &format!("BAR {}", bi + 1), 2.5, pal().ink);

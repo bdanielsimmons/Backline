@@ -2189,6 +2189,40 @@ pub(crate) fn dim_line(ui: &mut egui::Ui, text: &str, px: f32, col: egui::Color3
     ptext_fit(ui.painter(), Pos2::new(rect.min.x + 6.0, rect.center().y), Align::Min, text, px, rect.width() - 12.0, col);
 }
 
+/// A floating window's frame (the practice tools' panels, dialogs, preferences, help). In Studio, one of its screens:
+/// the glass in a black frame with a fine rim, `name` in brackets on the frame's top edge (none: no name), and the hard
+/// shadow its menus have. The other looks keep `other`, the window's own frame. Studio's glass keeps `other`'s margins
+/// (more over the content when there's a name) and leaves room round itself for the rim and the shadow.
+pub(crate) fn float_frame<R>(
+    ui: &mut egui::Ui,
+    name: &str,
+    other: egui::Frame,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    if !crate::studio::on() {
+        return other.show(ui, add);
+    }
+    let m = other.inner_margin;
+    let top = if name.is_empty() { m.top } else { m.top.max(12.0) + 6.0 };
+    let (rim, drop) = (3.0, 5.0);
+    // (the name's plate stands a little above the rim: room for it, so a window pushed to the top keeps its name)
+    let above = if name.is_empty() { rim } else { 8.0 * crate::studio::sc() };
+    egui::Frame::none().inner_margin(egui::Margin { left: rim, top: above, right: rim + drop, bottom: rim + drop }).show(ui, |ui| {
+        let back = ui.painter().add(egui::Shape::Noop);
+        let glass = egui::Frame::none().inner_margin(egui::Margin { top, ..m }).show(ui, add);
+        let r = glass.response.rect;
+        let mut shapes = vec![egui::Shape::rect_filled(
+            r.expand(rim).translate(Vec2::splat(drop)),
+            0.0,
+            crate::studio::ink().gamma_multiply(0.85),
+        )];
+        shapes.extend(crate::studio::frame_back(r));
+        ui.painter().set(back, egui::Shape::Vec(shapes));
+        crate::studio::frame_name(ui.painter(), r, name);
+        glass.inner
+    })
+}
+
 pub(crate) fn setup_style(ctx: &egui::Context) {
     let mut v = egui::Visuals::light();
     v.panel_fill = pal().app_bg;

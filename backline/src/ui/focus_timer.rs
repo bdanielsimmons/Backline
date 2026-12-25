@@ -165,7 +165,7 @@ impl App {
 
     /// The full focus timer: a ring counting down, the controls, and the settings.
     pub(crate) fn timer_box(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, blink: bool) {
-        panel_frame().show(ui, |ui| {
+        float_panel(ui, "FOCUS TIMER", |ui| {
             let w = 320.0;
             ui.set_width(w);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);

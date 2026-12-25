@@ -402,8 +402,12 @@ fn push(c: Color32, against: Color32, min: f32, to_dark: bool) -> Color32 {
 pub(crate) fn readable(mut p: Pal, app_bg_too: bool) -> Pal {
     // which side the skin is on comes from its list background, never from its text: a dark skin stays dark (and a
     // light one light) whatever colour its text is. Text that can't read on that side - deep red, blue or purple on
-    // dark - is lifted (or deepened) itself, rather than the backgrounds flipping to white.
-    let dark = lum(p.display) < 0.5;
+    // dark - is lifted (or deepened) itself, rather than the backgrounds flipping to white. A mid-tone background
+    // (lighter than where black and white text read alike, darker than half) could go either way, so its own text
+    // decides: Studio's Gray screen, a hair under half, with its near-black ink is a light skin, not a dark one whose
+    // ink would be lifted to grey.
+    let bg = lum(p.display);
+    let dark = bg < 0.18 || (bg < 0.5 && lum(p.ink) > bg);
     let far = if dark { Color32::BLACK } else { Color32::WHITE };
     let toward = if dark { Color32::WHITE } else { Color32::BLACK };
     for (fg, min) in [(&mut p.ink, 5.5f32), (&mut p.bar_txt, 5.0), (&mut p.ink2, 4.0), (&mut p.dim, 3.0)] {
@@ -504,6 +508,19 @@ mod contrast_tests {
     fn worn(n: usize) -> Pal {
         let (p, _) = crate::genskin::wear(&PALS[n]).expect("skin");
         readable(p, true)
+    }
+
+    /// Studio's screens keep their own ink: Gray's glass is a hair under half light, and its near-black ink must stay
+    /// dark on it (not be lifted to grey as on a dark skin).
+    #[test]
+    fn studio_screens_keep_their_ink() {
+        for (name, glass, _, ink, _) in STUDIO_SCREENS {
+            let mut p = look_pal(glass, glass, ink);
+            p.ink = ink;
+            let r = readable(p, true);
+            assert!(contrast(r.ink, r.display) >= 4.5, "{}: {:.1}", name, contrast(r.ink, r.display));
+            assert_eq!(lum(r.ink) < lum(r.display), lum(ink) < lum(glass), "{}: ink changed sides", name);
+        }
     }
 
     #[test]

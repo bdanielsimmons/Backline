@@ -51,7 +51,7 @@ impl App {
     }
 
     pub(crate) fn metro_box(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        panel_frame().show(ui, |ui| {
+        float_panel(ui, "METRONOME", |ui| {
             let full_w = (ui.ctx().screen_rect().width() - 48.0).clamp(300.0, 680.0);
             ui.set_width(full_w);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);

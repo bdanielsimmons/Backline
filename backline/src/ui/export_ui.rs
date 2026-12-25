@@ -27,7 +27,7 @@ impl App {
     /// hear it, full, no vocals, or one stem), the file's type (WAV, FLAC, MP3, M4A: those this computer can make),
     /// its name and folder, and SAVE. One file a save.
     pub(crate) fn export_box(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        panel_frame().show(ui, |ui| {
+        float_panel(ui, "EXPORT", |ui| {
             let sc = crate::font::ui_scale();
             ui.set_width(400.0 * sc);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);

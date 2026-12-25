@@ -23,15 +23,11 @@ pub(crate) fn panel(ctx: &egui::Context, id: &str, width: f32, body: impl FnOnce
     egui::Area::new(egui::Id::new(id)).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
         ctx,
         |ui| {
-            egui::Frame::none()
-                .fill(pal().panel)
-                .stroke(egui::Stroke::new(2.0_f32, pal().edge))
-                .rounding(0.0)
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.set_width(w - 24.0);
-                    body(ui);
-                });
+            let frame = egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).rounding(0.0).inner_margin(12.0);
+            crate::widgets::float_frame(ui, "", frame, |ui| {
+                ui.set_width(w - 24.0);
+                body(ui);
+            });
         },
     );
 }
@@ -264,12 +260,8 @@ impl App {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                egui::Frame::none()
-                    .fill(pal().panel)
-                    .stroke(egui::Stroke::new(2.0_f32, pal().edge))
-                    .rounding(0.0)
-                    .inner_margin(12.0)
-                    .show(ui, |ui| {
+                let frame = egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).rounding(0.0).inner_margin(12.0);
+                crate::widgets::float_frame(ui, "", frame, |ui| {
                         ui.horizontal(|ui| {
                             ui.set_width(side);
                             let at = ui.cursor().min + Vec2::new(0.0, 13.0);

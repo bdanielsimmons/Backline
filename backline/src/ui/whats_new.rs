@@ -92,8 +92,8 @@ impl App {
             .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(16.0).show(
-                    ui,
+                crate::widgets::float_frame(
+                    ui, "", egui::Frame::none().fill(pal().panel).stroke(egui::Stroke::new(2.0_f32, pal().edge)).inner_margin(16.0),
                     |ui| {
                         let w = 560.0_f32.min(screen.width() - 40.0);
                         ui.set_width(w);

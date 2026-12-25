@@ -283,7 +283,7 @@ impl App {
                     .stroke(egui::Stroke::new(2.0_f32, pal().edge))
                     .rounding(0.0)
                     .inner_margin(12.0);
-                frame.show(ui, |ui| {
+                crate::widgets::float_frame(ui, "", frame, |ui| {
                     ui.set_width(size.x - 24.0);
                     ui.set_height(size.y - 24.0);
                     title_line(ui, "PREFERENCES", 3.0, pal().ink);

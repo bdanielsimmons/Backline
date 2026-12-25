@@ -16,8 +16,19 @@ const GATE: Gate = Gate { gain: 2.0, rms: 0.003, yin: 0.2 };
 /// How long the last note heard stays on show (dimmed) once it fades (seconds).
 const LINGER: f64 = 1.5;
 
+/// In tune: green, a deeper one on a light look so it reads; Studio draws everything in its screen's ink (in tune, the
+/// note is inverted instead).
 fn green() -> Color32 {
-    Color32::from_rgb(56, 196, 90)
+    if crate::studio::on() {
+        return crate::studio::ink();
+    }
+    let (light, deep) = (Color32::from_rgb(56, 196, 90), Color32::from_rgb(24, 128, 56));
+    let bg = pal().app_bg;
+    if crate::skin::contrast(deep, bg) > crate::skin::contrast(light, bg) {
+        deep
+    } else {
+        light
+    }
 }
 
 /// The tuner as it runs.
@@ -177,7 +188,7 @@ impl App {
 
     /// The tuner's panel: listen and your A along the top, the note and its needle, the strings under.
     pub(crate) fn tuner_box(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        panel_frame().show(ui, |ui| {
+        float_panel(ui, "TUNER", |ui| {
             let w = (ui.ctx().screen_rect().width() - 48.0).clamp(300.0, 460.0);
             ui.set_width(w);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
@@ -224,7 +235,14 @@ impl App {
         let err = self.tn.mic.as_ref().map(|m| m.err()).unwrap_or_default();
         match &shown {
             Some(s) => {
-                let col = fade(if ok { green() } else { pal().ink });
+                let mut col = fade(if ok { green() } else { pal().ink });
+                if ok && crate::studio::on() {
+                    // (Studio: in tune, the note in the glass's colour on a block of ink, as its keys go when on)
+                    let nw = text_w(Self::tuner_name(s.note), 5.0);
+                    let block = Rect::from_center_size(Pos2::new(cx, rect.min.y + 26.0), Vec2::new(nw + 24.0, 44.0));
+                    p.rect_filled(block, 0.0, col);
+                    col = crate::studio::scr();
+                }
                 ptext(p, Pos2::new(cx, rect.min.y + 26.0), Align::Center, Self::tuner_name(s.note), 5.0, col);
                 let c = s.cents.round() as i32;
                 let words = if ok { "In tune".to_string() } else { format!("{:+} cents", c) };
@@ -247,9 +265,17 @@ impl App {
         // the scale: 50 cents either side, a tick every 10, the in-tune zone in the middle
         let sw = (w - 70.0).min(380.0);
         let sr = Rect::from_center_size(Pos2::new(cx, rect.min.y + 86.0), Vec2::new(sw, 10.0));
-        p.rect_filled(sr, 5.0, pal().display);
         let zone = IN_TUNE / 50.0 * sw;
-        p.rect_filled(Rect::from_center_size(sr.center(), Vec2::new(zone, sr.height())), 2.0, green().gamma_multiply(0.35));
+        let zr = Rect::from_center_size(sr.center(), Vec2::new(zone, sr.height()));
+        if crate::studio::on() {
+            // (Studio: the track faint ink in a line of ink, square, the zone solid)
+            p.rect_filled(sr, 0.0, crate::studio::ghost());
+            p.rect_filled(zr, 0.0, crate::studio::dim());
+            p.rect_stroke(sr, 0.0, (1.0_f32, crate::studio::ink()));
+        } else {
+            p.rect_filled(sr, 5.0, pal().display);
+            p.rect_filled(zr, 2.0, green().gamma_multiply(0.35));
+        }
         for k in -5i32..=5 {
             let x = cx + k as f32 / 10.0 * sw;
             let long = k == 0 || k.abs() == 5;

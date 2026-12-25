@@ -120,11 +120,23 @@ pub(crate) fn dot_w(ctx: &egui::Context, text: &str, size: f32) -> f32 {
 
 /// A screen: its glass, a black frame and a fine rim round it; `name` in brackets on the frame's top edge.
 pub(crate) fn frame(p: &egui::Painter, r: Rect, name: &str) {
-    p.rect_filled(r.expand(3.0), 2.0, RIM);
-    p.rect_filled(r.expand(2.0), 1.0, FRAME);
-    p.rect_filled(r, 0.0, scr());
-    // (a little shade along the inside of the top edge: the glass sits behind the frame)
-    p.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), 2.0)), 0.0, Color32::from_black_alpha(26));
+    p.extend(frame_back(r));
+    frame_name(p, r, name);
+}
+
+/// A screen without its name: the rim, the black frame, the glass.
+pub(crate) fn frame_back(r: Rect) -> Vec<egui::Shape> {
+    vec![
+        egui::Shape::rect_filled(r.expand(3.0), 2.0, RIM),
+        egui::Shape::rect_filled(r.expand(2.0), 1.0, FRAME),
+        egui::Shape::rect_filled(r, 0.0, scr()),
+        // (a little shade along the inside of the top edge: the glass sits behind the frame)
+        egui::Shape::rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), 2.0)), 0.0, Color32::from_black_alpha(26)),
+    ]
+}
+
+/// A screen's name in brackets on its frame's top edge.
+pub(crate) fn frame_name(p: &egui::Painter, r: Rect, name: &str) {
     if !name.is_empty() {
         let t = format!("─[ {} ]─", name.to_uppercase());
         let size = 10.0;

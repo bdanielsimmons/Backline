@@ -432,18 +432,22 @@ fn mix(a: Color32, b: Color32, k: f32) -> Color32 {
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
-/// The frame of a floating panel.
-fn panel_frame() -> egui::Frame {
+/// A floating panel and what's in it (Studio: a screen with `name` on its frame, `float_frame`).
+fn float_panel<R>(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     let chrome = crate::winamp_ui::chrome_on();
-    egui::Frame::none()
+    let other = egui::Frame::none()
         .fill(pal().app_bg)
         .stroke(egui::Stroke::new(if chrome { 1.0_f32 } else { 2.0 }, pal().edge))
         .rounding(if chrome { 6.0 } else { 0.0 })
-        .inner_margin(14.0)
+        .inner_margin(14.0);
+    crate::widgets::float_frame(ui, name, other, add)
 }
 
-/// A panel's name, top left.
+/// A panel's name, top left (Studio: none, it's on the panel's frame).
 fn panel_title(p: &egui::Painter, r: Rect, text: &str) {
+    if crate::studio::on() {
+        return;
+    }
     if crate::winamp_ui::chrome_on() {
         crate::spaced_caps(p, Pos2::new(r.min.x + 2.0, r.center().y - 6.0), text, 1.4, pal().ink);
     } else {

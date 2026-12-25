@@ -291,7 +291,7 @@ impl App {
                     .stroke(egui::Stroke::new(2.0_f32, pal().edge))
                     .rounding(0.0)
                     .inner_margin(10.0);
-                frame.show(ui, |ui| {
+                crate::widgets::float_frame(ui, "", frame, |ui| {
                     ui.set_width(w - 20.0);
                     // the typed text, with a blinking caret
                     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
