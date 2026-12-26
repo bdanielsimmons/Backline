@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Pick the 3D Terrain's scenes and tune how it reacts: right-click it, Visualizer Settings
 - A tuner in the practice window: it hears you on the mic and plays any string's note to tune to
 - Right-click the 3D Terrain: Wider Land, Walls, a Horizon with hills and a sun, and Night
 - Right-click Studio's terrain: Visualizer Settings, with a live preview: Wider Land, Walls, a Horizon with hills and a sun, and Night
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Share to Backline from your phone: YouTube videos and Instagram, TikTok and Facebook posts land on your computer
 - Split line: line up several songs to split into stems, from any song's right-click menu
 - Social, under Music: Instagram and TikTok tabs; paste a post's link to keep its sound for practice, no account needed
-- Ear and Voice drills: name and sing intervals, chords and scales, hear a harmony drone, sing pitches with a live tuner
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
