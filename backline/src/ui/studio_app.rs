@@ -282,7 +282,8 @@ impl App {
     fn studio_dither(&mut self, ctx: &egui::Context, slot: &'static str, cover: &str, px: usize) -> Option<egui::TextureId> {
         let drawn = cover == DRAWN;
         let url = if drawn { String::new() } else { crate::api::cover_url(cover, if px > 640 { 1280 } else { 640 }) };
-        let (_, glass, _, inkc, _) = crate::skin::studio_screen();
+        // (the colours it's printed in now - Night's too - so one printed at Night isn't kept once it's over)
+        let (glass, inkc) = (scr(), ink());
         let same = format!("{}|{:?}{:?}", cover, glass, inkc);
         let key = format!("{}|{}", same, px);
         // (a new cover dissolving in over the last: a step of it every frame)
@@ -339,8 +340,8 @@ impl App {
         let prac = practice_tools() && self.practice;
         let r = area.shrink2(Vec2::new(4.0, 10.0));
         // (the terrain at Night: the screen dark while it's in sight, its frame, keys and card too)
-        let night = !prac && self.studio_np == 5 && self.studio_vis == 2 && self.studio_terr_land & land::NIGHT != 0;
-        crate::studio::NIGHT.store(night, std::sync::atomic::Ordering::Relaxed);
+        let night = |s: &Self| !prac && s.studio_np == 5 && s.studio_vis == 2 && s.studio_terr_land & land::NIGHT != 0;
+        crate::studio::NIGHT.store(night(self), std::sync::atomic::Ordering::Relaxed);
         frame(&p, r, if prac { "Practice" } else { "Now Playing" });
         if prac {
             self.studio_practice(ui, r.shrink(14.0), acts);
@@ -363,6 +364,8 @@ impl App {
                 self.studio_np = if self.studio_np == v { 0 } else { v };
             }
             self.dirty = true;
+            // (a tab clicked off the terrain: the page it opens drawn in the day's colours from this frame on)
+            crate::studio::NIGHT.store(night(self), std::sync::atomic::Ordering::Relaxed);
         }
         let inner = r.shrink(18.0);
         match self.studio_np {
