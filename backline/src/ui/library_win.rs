@@ -968,11 +968,15 @@ impl App {
         };
         let mb = |b: u64| crate::dropbox::size_words(b);
         let wait = crate::dropbox::wait_words().filter(|_| from == "DROPBOX");
+        let ask = crate::sources::load_try_of(t.id);
         let text = if from.is_empty() {
             "OPENING THE FILE...".to_string()
         } else if let Some(w) = wait {
             // (Dropbox asked to slow down: how long till it goes on)
             w
+        } else if ask > 0 && done == 0 {
+            // (turned away - YouTube's "not a bot" check - and being asked again)
+            format!("{} SAID WAIT · TRYING AGAIN ({} OF {})", from, ask, crate::sources::YT_ASKS)
         } else if total > 0 {
             // (and how long it has to go, at the pace so far, once there's a pace to tell)
             let secs = took.as_secs_f64();

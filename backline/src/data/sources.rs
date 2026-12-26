@@ -1152,23 +1152,49 @@ fn oembed_ext(vid: &str, v: &serde_json::Value) -> Option<Ext> {
     })
 }
 
+/// The waits (seconds) before asking YouTube again for a song it turned away: since 2026-12 its "not a bot" check
+/// turns away the first two or three asks now and then and lets a later one through. One ask, and these: `YT_ASKS`.
+const YT_AGAIN: [u64; 5] = [3, 5, 8, 12, 20];
+pub const YT_ASKS: usize = YT_AGAIN.len() + 1;
+
 /// Download the audio of a clip (AAC in an m4a, which the player can decode) and return the bytes. YouTube's
 /// challenges are answered every time (Deno, or QuickJS until it's in: let through); a run YouTube still turns
-/// away (a 403 on the download, or its "not a bot" check) is tried once more after a moment, then said in plain words.
+/// away (a 403 on the download, or its "not a bot" check) is asked for again after a wait, longer each time (another
+/// site's, once), the loading line saying so (`load_try_of`), and only then said in plain words.
 pub fn yt_fetch(src: &str) -> Result<Vec<u8>, String> {
+    use std::sync::atomic::Ordering::Relaxed;
     let site = site_of(src);
     keep_ytdlp_current();
     if site == "YouTube" {
         js_on();
     }
-    match yt_fetch_once(src) {
-        Err(e) if turned_away(&e) => {
-            crate::api::log(&format!("youtube {}: turned away, trying once more ({})", src, e));
-            std::thread::sleep(Duration::from_secs(3));
-            yt_fetch_once(src).map_err(|e| yt_plain(site, e))
+    let waits: &[u64] = if site == "YouTube" { &YT_AGAIN } else { &YT_AGAIN[..1] };
+    // (asked for afresh: a stop meant for an earlier fetch of it, which has given up by now, isn't this one's)
+    let stop = load_stop();
+    stop.store(false, Relaxed);
+    let mut r = yt_fetch_once(src);
+    for (k, wait) in waits.iter().enumerate() {
+        match &r {
+            Err(e) if turned_away(e) => {
+                let why = if k == 0 { format!(" ({})", e) } else { String::new() };
+                crate::api::log(&format!("youtube {}: turned away, asking again in {} s ({} of {}){}", src, wait, k + 2, waits.len() + 1, why));
+            }
+            _ => break,
         }
-        r => r.map_err(|e| yt_plain(site, e)),
+        load_try(k as u8 + 2);
+        // (the wait in steps, so a song stopped coming in stops asking)
+        let until = Instant::now() + Duration::from_secs(*wait);
+        while Instant::now() < until {
+            if stop.load(Relaxed) {
+                load_try(0);
+                return Err("stopped".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        r = yt_fetch_once(src);
     }
+    load_try(0);
+    r.map_err(|e| yt_plain(site, e))
 }
 
 // ------------------------------------------------- YouTube's challenges (QuickJS) and yt-dlp kept current
@@ -2605,6 +2631,8 @@ struct Load {
     since: Instant,
     /// cancelled (`stop_load`): the download leaves the rest
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// which ask it's on while its site turns it away (0: the first; `load_try`)
+    ask: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 static LOADS: std::sync::Mutex<Vec<Load>> = std::sync::Mutex::new(Vec::new());
 
@@ -2625,7 +2653,7 @@ impl Loading {
         let mut l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
         match l.iter_mut().find(|x| x.id == id) {
             Some(x) => x.held += 1,
-            None => l.push(Load { id, c: counters(), held: 1, since: Instant::now(), stop: Default::default() }),
+            None => l.push(Load { id, c: counters(), held: 1, since: Instant::now(), stop: Default::default(), ask: Default::default() }),
         }
         Loading(id)
     }
@@ -2654,6 +2682,21 @@ pub fn load_stop() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     let id = LOADING.with(|c| c.get());
     let l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
     l.iter().find(|x| x.id == id && id != 0).map(|x| x.stop.clone()).unwrap_or_default()
+}
+
+/// The song this thread brings in is on its `n`th ask, its site having turned the ones before away (0: done asking).
+fn load_try(n: u8) {
+    let id = LOADING.with(|c| c.get());
+    let l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(x) = l.iter().find(|x| x.id == id && id != 0) {
+        x.ask.store(n, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Which ask song `id` is on while its site turns it away (0: the first, or not coming in).
+pub fn load_try_of(id: i64) -> u8 {
+    let l = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+    l.iter().find(|x| x.id == id).map_or(0, |x| x.ask.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// Cancel song `id` coming in (where its download looks: Dropbox's).

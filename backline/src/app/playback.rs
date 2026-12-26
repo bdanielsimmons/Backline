@@ -213,6 +213,8 @@ impl App {
     }
 
     pub(crate) fn play_index(&mut self, mut i: usize) {
+        // (the song before, if it's still coming in)
+        let before = self.cur_track().map(|p| p.id).filter(|_| self.buffering);
         // the next song in line (not a jump): one fewer of your queued songs ahead
         let next_in_line = self.cur.is_some_and(|c| i == c + 1);
         if let Some(c) = self.cur.filter(|c| i > *c && self.q_drop && self.advancing) {
@@ -257,6 +259,11 @@ impl App {
             }
         }
         self.q_manual = if next_in_line { self.q_manual.saturating_sub(1) } else { 0 };
+        // (the one before was waiting on YouTube - turned away, asked again after a while: no more asking for it, as
+        // each ask can keep YouTube's check up longer)
+        if let Some(b) = before.filter(|b| *b != t.id && matches!(self.src_of(*b), Some(Src::Yt(_)))) {
+            sources::stop_load(b);
+        }
         self.cur = Some(i);
         self.on_track_change(&t);
         self.q_scroll = true;
