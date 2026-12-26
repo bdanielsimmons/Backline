@@ -157,6 +157,10 @@ app_state! {
     vis_idle_since: Instant = Instant::now(),
     /// The Terrain's land options picked (bits of `terrain::land`).
     vis_land: u8 = 0,
+    /// The Terrain's own settings (its scenes, how it takes the music), and whether they're open (right-click it:
+    /// Visualizer Settings...).
+    vis_tune: crate::terrain::Tune = crate::terrain::Tune::MADE,
+    vis_terr_panel: bool,
     vis_last: f64,
     vis_cache: Option<(u64, visuals::Frame, f32)>,
     vis_pipes: visuals::Pipes,

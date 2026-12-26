@@ -614,6 +614,11 @@ impl App {
         if self.vis_preset < PRESETS.len() && PRESETS[self.vis_preset].kind == Kind::Terrain {
             ui.separator();
             crate::views::dim_line(ui, "TERRAIN", 1.0, crate::pal().ink2);
+            // (its scenes and how it takes the music, in a pop-up with it drawn live: `terrain_panel`)
+            if crate::menu_item(ui, "  Visualizer Settings...") {
+                self.vis_terr_panel = true;
+                ui.close_menu();
+            }
             use crate::terrain::land;
             for (bit, name) in [(land::WIDE, "Wider Land"), (land::WALLS, "Walls"), (land::SKY, "Horizon"), (land::NIGHT, "Night")] {
                 let mark = if self.vis_land & bit != 0 { "* " } else { "  " };
@@ -648,6 +653,222 @@ impl App {
                 self.dirty = true;
                 ui.close_menu();
             }
+        }
+    }
+
+    /// The 3D Terrain's settings (right-click it: Visualizer Settings...), with it drawn live at their top so each
+    /// change shows at once: the scenes it goes round (each a swatch of its colours: click to leave one out or put it
+    /// back, right-click to show it now or only it; one left alone stays on), and how it takes the music. Esc or Close
+    /// shuts them.
+    pub(crate) fn terrain_panel(&mut self, ctx: &egui::Context) {
+        if !self.vis_terr_panel {
+            return;
+        }
+        use crate::terrain::{self as tr, land, Tune};
+        use crate::widgets::Tip;
+        use crate::{retro_btn, retro_btn_w};
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let scenes = tr::scenes();
+        let all: u64 = (1u64 << scenes.len()) - 1;
+        let mut tu = self.vis_tune;
+        let mut go: Option<Option<usize>> = None;
+        let mut land_bits = self.vis_land;
+        let screen_h = ctx.screen_rect().height();
+        crate::credits::panel(ctx, "terrain_panel", 760.0, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if retro_btn(ui, "CLOSE  (ESC)", false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        crate::widgets::title_line(ui, "TERRAIN", 3.0, crate::pal().ink);
+                    });
+                });
+            });
+            ui.add_space(6.0);
+            // the preview: the Terrain itself, the same one the other spots show, with the music
+            let ph = (screen_h * 0.24).clamp(130.0, 220.0);
+            let (pv, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ph), egui::Sense::hover());
+            ui.painter().rect_filled(pv, 0.0, Color32::BLACK);
+            {
+                let (f, dt) = self.vis_frame(ui.ctx());
+                let p = ui.painter().with_clip_rect(pv.intersect(ui.clip_rect()));
+                let t = ui.ctx().input(|i| i.time);
+                let song = self.cur_track().map_or(0, |t| t.id as u64);
+                let (viz, ctl) = (&self.player.viz, &self.player.ctl);
+                let (pipes, stars) = (&mut self.vis_pipes, &mut self.vis_stars);
+                paint_preset(&p, pv, tr::PREVIEW_SLOT, 0, f, dt, &self.vis_gl, pipes, stars, || hear(viz, ctl, song, t));
+                ui.ctx().request_repaint();
+            }
+            ui.add_space(6.0);
+            // which scene shows, and for how long
+            let (now, left) = tr::now_showing();
+            let name = |i: usize| {
+                let g = scenes[i].group;
+                let k = scenes[..i].iter().filter(|s| s.group == g).count();
+                format!("SCENE {}.{}", g + 1, k + 1)
+            };
+            ui.horizontal(|ui| {
+                crate::views::label(ui, "NOW SHOWING", 150.0);
+                let when = match left {
+                    Some(s) => format!("{}  -  NEXT IN {} S", name(now), s.ceil() as i32),
+                    None => format!("{}  -  STAYS ON", name(now)),
+                };
+                crate::views::label(ui, &when, 10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let on_n = (0..scenes.len()).filter(|&i| tu.on(i)).count();
+                    if retro_btn(ui, "SHOW NEXT", false).tip("Go on to the next scene now").clicked() && on_n > 1 {
+                        go = Some(None);
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            // (its height asked for outright: a pop-up is laid out in the room it took last time, so a scroll area
+            // in one never grows past the little it got the first time)
+            let room = (screen_h - ph - 190.0).max(160.0);
+            egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                // the scenes, a row per group: a swatch each (the sky over the land's colours, the glow between)
+                let on_n = (0..scenes.len()).filter(|&i| tu.on(i)).count();
+                for g in 0..tr::SCENE_GROUPS {
+                    let members: Vec<usize> = (0..scenes.len()).filter(|&i| scenes[i].group == g).collect();
+                    ui.horizontal(|ui| {
+                        let full = members.iter().all(|&i| tu.on(i));
+                        let lbl = format!("GROUP {}", g + 1);
+                        let b = retro_btn_w(ui, &lbl, 100.0 * crate::font::ui_scale(), full)
+                            .tip(if full { "Leave this group's scenes out" } else { "Put all of this group's scenes in" });
+                        if b.clicked() {
+                            let bits = members.iter().fold(0u64, |m, &i| m | 1 << i);
+                            if full {
+                                if tu.off | bits != all {
+                                    tu.off |= bits;
+                                }
+                            } else {
+                                tu.off &= !bits;
+                            }
+                        }
+                        ui.add_space(6.0);
+                        for (k, &i) in members.iter().enumerate() {
+                            let on = tu.on(i);
+                            let r = scene_chip(ui, &scenes[i], on, i == now);
+                            let r = r.tip(format!(
+                                "SCENE {}.{}: {}. Right-click: show it now, or only it",
+                                g + 1,
+                                k + 1,
+                                if on { "click to leave it out" } else { "click to put it back" }
+                            ));
+                            if r.clicked() {
+                                if on {
+                                    if on_n > 1 {
+                                        tu.off |= 1 << i;
+                                    }
+                                } else {
+                                    tu.off &= !(1 << i);
+                                    go = Some(Some(i));
+                                }
+                            }
+                            r.context_menu(|ui| {
+                                if crate::menu_item(ui, "Show It Now") {
+                                    tu.off &= !(1 << i);
+                                    go = Some(Some(i));
+                                    ui.close_menu();
+                                }
+                                if crate::menu_item(ui, "Only This One") {
+                                    tu.off = all & !(1 << i);
+                                    go = Some(Some(i));
+                                    ui.close_menu();
+                                }
+                                if crate::menu_item(ui, "All Scenes") {
+                                    tu.off = 0;
+                                    ui.close_menu();
+                                }
+                            });
+                        }
+                    });
+                }
+                ui.horizontal(|ui| {
+                    if retro_btn(ui, "ALL SCENES", tu.off == 0).tip("Every scene in the round").clicked() {
+                        tu.off = 0;
+                    }
+                });
+                ui.add_space(8.0);
+                // how it takes the music
+                let choice = |ui: &mut egui::Ui, what: &str, names: &[&str], cur: u8| -> Option<u8> {
+                    let mut out = None;
+                    ui.horizontal_wrapped(|ui| {
+                        crate::views::label(ui, what, 150.0);
+                        for (i, n) in names.iter().enumerate() {
+                            if retro_btn(ui, n, cur as usize == i).clicked() {
+                                out = Some(i as u8);
+                            }
+                        }
+                    });
+                    out
+                };
+                let stepper = |ui: &mut egui::Ui, what: &str, tip: &str, v: &mut f32, d: f32, lo: f32, hi: f32| {
+                    ui.horizontal(|ui| {
+                        crate::views::label(ui, what, 150.0);
+                        if retro_btn_w(ui, "-", 28.0, false).clicked() {
+                            *v = (*v - d).max(lo);
+                        }
+                        crate::lcd_box(ui, &format!("{}%", (*v * 100.0).round()), 70.0, crate::pal().ink);
+                        if retro_btn_w(ui, "+", 28.0, false).clicked() {
+                            *v = (*v + d).min(hi);
+                        }
+                        crate::views::dim_line(ui, tip, 1.0, crate::pal().dim);
+                    });
+                };
+                stepper(ui, "SENSITIVITY", "HOW TALL THE MUSIC MAKES THE LAND", &mut tu.height, 0.25, 0.25, 3.0);
+                stepper(ui, "SPEED", "HOW FAST YOU TRAVEL OVER IT", &mut tu.speed, 0.25, 0.25, 2.0);
+                if let Some(i) = choice(ui, "SMOOTHING", &["SNAPPY", "AS MADE", "SMOOTH"], tu.smooth) {
+                    tu.smooth = i;
+                }
+                if let Some(i) = choice(ui, "SCENES STAY", &["SHORT", "AS MADE", "LONG", "VERY LONG"], tu.stay) {
+                    tu.stay = i;
+                }
+                if let Some(i) = choice(ui, "BLUR", &["AS MADE", "LESS", "NONE"], tu.blur) {
+                    tu.blur = i;
+                }
+                if let Some(i) = choice(ui, "TRAILS", &["AS MADE", "LESS", "NONE"], tu.trails) {
+                    tu.trails = i;
+                }
+                // the land: each a switch, as in the right-click menu
+                ui.horizontal_wrapped(|ui| {
+                    crate::views::label(ui, "LAND", 150.0);
+                    for (bit, n, tip) in [
+                        (land::WIDE, "WIDER LAND", "Land out to the sides, past the music"),
+                        (land::WALLS, "WALLS", "Cliffs rising on both sides"),
+                        (land::SKY, "HORIZON", "Far hills and a sun past the land"),
+                        (land::NIGHT, "NIGHT", "Light scenes turned dark"),
+                    ] {
+                        if retro_btn(ui, n, land_bits & bit != 0).tip(tip).clicked() {
+                            land_bits ^= bit;
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let made = Tune { off: tu.off, ..Tune::MADE };
+                    if retro_btn(ui, "RESET", false).tip("Sensitivity, speed, smoothing, how long scenes stay, blur and trails back as made").clicked() {
+                        tu = made;
+                    }
+                });
+            });
+        });
+        if tu != self.vis_tune {
+            self.vis_tune = tu.clean();
+            tr::set_tune(self.vis_tune);
+            self.dirty = true;
+        }
+        if land_bits != self.vis_land {
+            self.vis_land = land_bits;
+            tr::LAND.store(land_bits, std::sync::atomic::Ordering::Relaxed);
+            self.dirty = true;
+        }
+        if let Some(to) = go {
+            tr::go(to);
+        }
+        if close {
+            self.vis_terr_panel = false;
         }
     }
 
@@ -826,6 +1047,31 @@ impl App {
         );
         let _ = acts;
     }
+}
+
+/// A scene in the Terrain's settings: a swatch of its colours (its sky over its land's, facing you to edge-on, its
+/// glow between), faint when left out; the one showing ringed.
+fn scene_chip(ui: &mut egui::Ui, sc: &crate::terrain::Scene, on: bool, showing: bool) -> egui::Response {
+    let k = crate::font::ui_scale();
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(34.0 * k, 24.0 * k), egui::Sense::click());
+    let p = ui.painter();
+    let a = if on { 1.0 } else { 0.18 };
+    let col = |c: [f32; 3]| Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8).gamma_multiply(a);
+    let split = r.min.y + r.height() * 0.45;
+    p.rect_filled(Rect::from_min_max(r.min, Pos2::new(r.max.x, split)), 0.0, col(sc.sky));
+    let w = r.width() / sc.land.len() as f32;
+    for (i, c) in sc.land.iter().enumerate() {
+        let x = r.min.x + w * i as f32;
+        p.rect_filled(Rect::from_min_max(Pos2::new(x, split), Pos2::new(x + w + 0.5, r.max.y)), 0.0, col(*c));
+    }
+    p.line_segment([Pos2::new(r.min.x, split), Pos2::new(r.max.x, split)], egui::Stroke::new(2.0_f32, col(sc.glow)));
+    let ink = crate::pal().ink;
+    let edge = if resp.hovered() { ink } else if on { ink.gamma_multiply(0.7) } else { ink.gamma_multiply(0.3) };
+    p.rect_stroke(r, 0.0, egui::Stroke::new(1.0_f32, edge));
+    if showing {
+        p.rect_stroke(r.expand(3.0), 0.0, egui::Stroke::new(2.0_f32, crate::pal().accent));
+    }
+    resp
 }
 
 #[cfg(test)]

@@ -1021,8 +1021,9 @@ impl App {
             // (the horizon itself, faintly, for the hills to stand on)
             sky.clip(&[Pos2::new(x0, hy), Pos2::new(x1, hy)], false, &mut runs);
             line(&mut m, &mut runs, 0.8, sky_ink().gamma_multiply(0.3));
-            // (the near range lower, the far one taller and paler; the low ground between their hills on the horizon)
-            for (k, low, amp, drift, a, par) in [(1.0f32, 0.0f32, 0.5f32, 0.008f32, 0.65f32, 0.8f32), (0.0, 0.08, 0.6, 0.004, 0.4, 0.55)] {
+            // (the near range lower, the far one taller and paler; the low ground between their hills on the horizon;
+            // neither ever up to the sun: at most HILLS of the band, `vnoise` topping out at 1)
+            for (k, low, amp, drift, a, par) in [(1.0f32, 0.0f32, 0.36f32, 0.008f32, 0.65f32, 0.8f32), (0.0, 0.06, 0.42, 0.004, 0.4, 0.55)] {
                 let pts: Vec<Pos2> = (0..=((x1 - x0) / 4.0) as i32)
                     .map(|i| {
                         let x = x0 + i as f32 * 4.0;
@@ -1042,9 +1043,16 @@ impl App {
                 line(&mut m, &mut runs, 0.7, sky_ink().gamma_multiply(a * 0.45));
                 sky.settle();
             }
-            // the sun, high at the right, its stripes closer at the top
-            let sr = bh * 0.2;
-            let o = Pos2::new(r.min.x + r.width() * 0.8 + shift * 0.3, hy - bh * 0.68);
+            // the sun, high at the right, its stripes closer at the top: always whole, over the hills and inside the
+            // screen; when the camera looks down so far that there's no room for it, it fades out instead of showing cut
+            // off (it went off the top, and the hills hid its foot)
+            let sr = bh * 0.16;
+            let top = r.min.y + sr + 3.0;
+            let y = (hy - bh * 0.78).max(top);
+            let room = (hy - bh * HILLS) - (y + sr);
+            let sun_k = (room / (0.25 * sr) + 1.0).clamp(0.0, 1.0);
+            let o = Pos2::new(r.min.x + r.width() * 0.8 + shift * 0.3, y);
+            let sky_ink = || ink().gamma_multiply(haze * sun_k);
             let (mut y, mut i) = (o.y - sr, 0.0f32);
             while y < o.y + sr {
                 let hw = (sr * sr - (y - o.y).powi(2)).max(0.0).sqrt();
@@ -1146,6 +1154,8 @@ pub(crate) mod land {
 
 /// Horizon lowers the land's far edge this much (of the screen's height), for more sky.
 const SKY_HZ: f32 = 0.07;
+/// Horizon's hills reach at most this much of its band above the horizon; the sun sits over that.
+const HILLS: f32 = 0.59;
 
 /// Column `i` of the land from a spectrum of `n`: past either edge, mirrored back (and back again, wide land).
 fn mirror(i: i32, n: i32) -> usize {

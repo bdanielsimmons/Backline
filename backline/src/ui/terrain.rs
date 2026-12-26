@@ -43,6 +43,125 @@ pub(crate) static LAND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU
 pub(crate) fn land_on(bit: u8) -> bool {
     LAND.load(std::sync::atomic::Ordering::Relaxed) & bit != 0
 }
+
+/// The Terrain's settings (right-click it: Visualizer Settings...): which scenes it goes round, and how it takes the
+/// music. Shared by every copy of it (the pop-out window's too); saved as the setting `vis_tune`.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct Tune {
+    /// the scenes left out, a bit each (by number in the sets); never all of them
+    pub off: u64,
+    /// how tall the music makes the land, and how fast the camera travels over it (1: as made)
+    pub height: f32,
+    pub speed: f32,
+    /// how long each scene stays (0 short, 1 as made, 2 long, 3 very long)
+    pub stay: u8,
+    /// how the land follows the music (0 snappy, 1 as made, 2 smooth)
+    pub smooth: u8,
+    /// the blur and the trails (0 as made, 1 less, 2 none)
+    pub blur: u8,
+    pub trails: u8,
+}
+
+impl Tune {
+    pub(crate) const MADE: Tune = Tune { off: 0, height: 1.0, speed: 1.0, stay: 1, smooth: 1, blur: 0, trails: 0 };
+
+    /// In range (as read from a settings file): never every scene left out.
+    pub(crate) fn clean(self) -> Tune {
+        let all = (1u64 << sets::SETS.len()) - 1;
+        Tune {
+            off: if self.off & all == all { 0 } else { self.off & all },
+            height: if self.height.is_finite() { self.height.clamp(0.25, 3.0) } else { 1.0 },
+            speed: if self.speed.is_finite() { self.speed.clamp(0.25, 2.0) } else { 1.0 },
+            stay: self.stay.min(3),
+            smooth: self.smooth.min(2),
+            blur: self.blur.min(2),
+            trails: self.trails.min(2),
+        }
+    }
+
+    /// Whether scene `i` is in the round.
+    pub(crate) fn on(&self, i: usize) -> bool {
+        self.off & (1 << i) == 0
+    }
+
+    /// How long a scene stays, as made times this.
+    fn stay_k(&self) -> f32 {
+        [0.5, 1.0, 2.0, 4.0][self.stay.min(3) as usize]
+    }
+}
+
+impl Default for Tune {
+    fn default() -> Self {
+        Tune::MADE
+    }
+}
+
+static TUNE: std::sync::Mutex<Tune> = std::sync::Mutex::new(Tune::MADE);
+
+/// The Terrain's settings now.
+pub(crate) fn tune() -> Tune {
+    *TUNE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn set_tune(t: Tune) {
+    *TUNE.lock().unwrap_or_else(|e| e.into_inner()) = t.clean();
+}
+
+/// Asked from the settings: a scene to show now (`Some(number)`), or the next one (`None`), each copy of the Terrain
+/// going to it once, over a few seconds; counted, so a copy sees each ask once.
+static GO: std::sync::Mutex<(u32, Option<usize>)> = std::sync::Mutex::new((0, None));
+
+pub(crate) fn go(to: Option<usize>) {
+    let mut g = GO.lock().unwrap_or_else(|e| e.into_inner());
+    *g = (g.0.wrapping_add(1), to);
+}
+
+fn went() -> (u32, Option<usize>) {
+    *GO.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The scene showing and the seconds till the next (None: it stays on), as the settings' own preview last drew it.
+static NOW: std::sync::Mutex<(usize, Option<f32>)> = std::sync::Mutex::new((0, None));
+
+pub(crate) fn now_showing() -> (usize, Option<f32>) {
+    *NOW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The spot the settings draw their preview in (the others: 0 full screen, 1 Now Playing, 2 the deck, 3 the
+/// playlist bar's, 4 the visuals' own window).
+pub(crate) const PREVIEW_SLOT: u8 = 5;
+
+/// The scenes in the settings: how many groups, and each scene's group and colours for a swatch (the sky, the glow,
+/// and the land from facing you to edge-on).
+pub(crate) const SCENE_GROUPS: usize = sets::GROUPS;
+
+pub(crate) struct Scene {
+    pub group: usize,
+    pub sky: [f32; 3],
+    pub glow: [f32; 3],
+    pub land: [[f32; 3]; 6],
+}
+
+pub(crate) fn scenes() -> Vec<Scene> {
+    sets::SETS
+        .iter()
+        .map(|s| {
+            let ramp = exact::ramp(&s.v);
+            let at = |ndv: f32| {
+                let i = ((ndv * 511.0) as usize).min(511) * 3;
+                [ramp[i].clamp(0.0, 1.0), ramp[i + 1].clamp(0.0, 1.0), ramp[i + 2].clamp(0.0, 1.0)]
+            };
+            Scene {
+                group: s.group,
+                sky: exact::fog(&s.v).map(|c| c.clamp(0.0, 1.0)),
+                glow: exact::glow(&s.v).map(|c| c.clamp(0.0, 1.0)),
+                land: [0.95, 0.8, 0.65, 0.5, 0.35, 0.2].map(at),
+            }
+        })
+        .collect()
+}
+
 /// Colours kept of each look's ramp.
 pub(crate) const RAMP_N: usize = 16;
 
@@ -273,7 +392,8 @@ uniform float bumpk;
 uniform vec2 rampfix;
 uniform vec3 glow, fogc, sidec;
 uniform float veil; // 1: a backdrop goes in behind afterwards, so fade into it (how much shows, premultiplied)
-uniform float haze; // the land past the music's edges toward the fog this much (Walls)
+uniform float walls; // 1: Walls stand past the music's edges
+uniform float wide; // 1: land past the music's edges is drawn (Wider Land, Walls): it fades only at the very ends
 uniform float dark; // how far Night has made the look dark: the near glow then goes no further than its own colour
 in vec2 tc0; in vec2 tc1; in vec2 tc2; in vec3 tc3; in vec3 tc4; in vec3 tc5; in vec3 tc6; in float tc7;
 in float tc8;
@@ -284,15 +404,16 @@ void main(){
   float ndv = abs(dot(tc6, n) / length(n));
   // (the land past the music's edges lit more as facing you: walls run along the view, and lit edge-on - a look's
   // brightest - they'd glare)
-  ndv = mix(ndv, max(ndv, .45), haze > 0. ? tc8 : 0.);
+  ndv = mix(ndv, max(ndv, .45), walls * tc8);
   vec3 col = texture(ramp, vec2(ndv * rampfix.x + rampfix.y, .5)).rgb;
   // (the glow grows with the land's height: past the music's edges, where Walls stand tall, only a touch of it; and
   // at Night it never overshoots its colour, a blend in or out of Night going between the two smoothly)
   float g = mix(tc2.y, min(tc2.y, .3), tc8);
   col = mix(mix(col, glow, g), mix(col, glow, min(g, 1.)), dark);
-  col = mix(col, sidec, haze * tc8);
+  // (the sheet's sides fade into the side colour: the music's own edges, as made; with land past them, only its last
+  // strip, out where it is seldom seen - fading all of it, as before, left the side land a see-through ghost)
   float e = abs(tc0.x - .5);
-  float s = clamp(8. * e * e * e, 0., 1.);
+  float s = mix(clamp(8. * e * e * e, 0., 1.), smoothstep(.44, .5, e), wide);
   if (veil > .5) {
     // (and over its last stretch before the far end, so where the land stops isn't a straight line across the hills)
     float v = tc2.x * (1. - s) * clamp(-tc7 / 18., 0., 1.);
@@ -357,53 +478,47 @@ uniform vec4 val;
 void main(){ o = val; }
 "#;
 
-// Horizon: a backdrop standing just past the land's far edge (it keeps its distance as the camera travels), met by
-// each pixel's ray: two ranges of hills (the far one paler), each hiding what is behind it, and a striped sun; drawn
-// in the colour the land's ridges take, on the sky's
+// Horizon: a backdrop past the land's far edge, laid out on the picture (in half-heights from its middle, across as
+// well as up, so it is never stretched): two ranges of hills standing on the land's far edge (the far one paler), each
+// hiding what is behind it, and a striped sun over them; drawn in the colour the land's ridges take, on the sky's.
+// Sized by the picture, not by how much sky the camera sees, they keep their shape as the camera moves (they used to
+// squash and grow, and the hills to cover the sun)
 const SKY_FS: &str = r#"
 in vec2 v;
-uniform vec3 cr, cu, cf, eye, fogc, inkc, landc;
-uniform vec2 cs;
-uniform float dist;
-uniform vec2 hill;
-uniform vec3 sun; // drawn flat on the picture: centre (half-heights from the middle) and radius
-uniform float drift; // seconds: the hills slide along very slowly
+uniform vec3 fogc, inkc, landc;
+uniform float aspect;
+uniform vec3 hill; // the land's far edge on the picture, and the hills' lowest and highest tops above it
+uniform vec3 sun; // centre (across, up) and radius
+uniform vec2 show; // how much the hills and the sun show (they fade out where there's no room for them)
+uniform vec2 pan; // how far the hills have turned with the camera, and drifted on their own (seconds)
 float hash(float n){ return fract(sin(n) * 43758.5453); }
 float wave(float x){ float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.), f * f * (3. - 2. * f)); }
 float edge(float d, float aa){ return 1. - smoothstep(aa * .5, aa * 1.5, abs(d)); }
 void main(){
   vec2 ndc = v * 2. - 1.;
-  vec3 d = cf + cr * (ndc.x / cs.x) + cu * (ndc.y / cs.y);
+  float xs = ndc.x * aspect, y = ndc.y;
+  float aa = max(fwidth(y), 1e-4);
   vec3 col = fogc;
-  float hz = dot(d.xz, normalize(cf.xz));
-  if (hz > 1e-4) {
-    // the height where the ray meets an upright wall `dist` ahead, facing the camera whichever way it turns (its
-    // level lines stay level across the picture)
-    float py = eye.y + dist / hz * d.y;
-    float aa = max(fwidth(py), 1e-4);
-    float xs = ndc.x * cs.y / cs.x;
-    vec2 q = vec2(xs, ndc.y) - sun.xy;
-    float r = length(q);
-    // the sun in the set's own colours, its stripes closer at the top, its rim soft
-    float sa = max(fwidth(ndc.y), 1e-4);
-    vec3 sunc = mix(fogc, inkc, .55);
-    if (r < sun.z) {
-      float k = (q.y + sun.z) / (2. * sun.z);
-      col = mix(col, sunc, .75 * step(fract(k * 9.), .2 + .55 * (1. - k)));
-    }
-    col = mix(col, sunc, .5 * edge(r - sun.z, sa));
-    // two ranges of hills as soft shapes in the land's colour, the far one paler (no outline: a thin line read as
-    // lightning, not hills)
-    // (only down to about where the land ends: below that the land fades into the backdrop, and should fade to fog as
-    // it always does, not into the hills)
-    float foot = smoothstep(hill.x - .35 * (hill.y - hill.x), hill.x, py);
-    for (int i = 0; i < 2; i++) {
-      float fi = float(i);
-      float u = xs + drift * (.012 + .012 * fi);
-      float top = mix(hill.x, hill.y, wave(u * (1.6 + 1.1 * fi) + 7. * fi) * .75 + wave(u * (4. + 1.5 * fi) + 3. * fi) * .25);
-      top -= fi * (hill.y - hill.x) * .3;
-      col = mix(col, mix(fogc, landc, .3 + .25 * fi), smoothstep(-aa, aa, top - py) * foot);
-    }
+  // the sun in the set's own colours, its stripes closer at the top, its rim soft
+  vec2 q = vec2(xs, y) - sun.xy;
+  float r = length(q);
+  vec3 sunc = mix(fogc, inkc, .55);
+  if (r < sun.z) {
+    float k = (q.y + sun.z) / (2. * sun.z);
+    col = mix(col, sunc, .75 * show.y * step(fract(k * 9.), .2 + .55 * (1. - k)));
+  }
+  col = mix(col, sunc, .5 * show.y * edge(r - sun.z, aa));
+  // two ranges of hills as soft shapes in the land's colour, the far one paler (no outline: a thin line read as
+  // lightning, not hills); turning with the camera as far-off hills do
+  // (only down to about where the land ends: below that the land fades into the backdrop, and should fade to fog as
+  // it always does, not into the hills)
+  float foot = smoothstep(hill.x - .03, hill.x + hill.y, y);
+  for (int i = 0; i < 2; i++) {
+    float fi = float(i);
+    float u = xs - pan.x + pan.y * (.012 + .012 * fi);
+    float top = hill.x + mix(hill.y, hill.z, wave(u * (1.6 + 1.1 * fi) + 7. * fi) * .75 + wave(u * (4. + 1.5 * fi) + 3. * fi) * .25);
+    top -= fi * (hill.z - hill.y) * .3;
+    col = mix(col, mix(fogc, landc, .3 + .25 * fi), smoothstep(-aa, aa, top - y) * foot * show.x);
   }
   o = vec4(col, 1.);
 }
@@ -919,6 +1034,11 @@ impl Terrain {
         if inp.t != self.t_last && self.dump.is_none() {
             self.step(inp);
         }
+        if slot == PREVIEW_SLOT {
+            if let Some(e) = &self.exact {
+                *NOW.lock().unwrap_or_else(|e| e.into_inner()) = e.showing(inp.t);
+            }
+        }
         self.frame += 1;
         let vp = info.viewport_in_pixels();
         let (w, h) = (vp.width_px.max(16), vp.height_px.max(16));
@@ -1038,7 +1158,8 @@ impl Terrain {
         gl.uniform_3_f32_slice(u("fogc").as_ref(), fog);
         gl.uniform_3_f32_slice(u("sidec").as_ref(), &look[lk::SIDE..lk::SIDE + 3]);
         gl.uniform_1_f32(u("veil").as_ref(), if sky { 1.0 } else { 0.0 });
-        gl.uniform_1_f32(u("haze").as_ref(), if land_on(land::WALLS) { 0.45 } else { 0.0 });
+        gl.uniform_1_f32(u("walls").as_ref(), if land_on(land::WALLS) { 1.0 } else { 0.0 });
+        gl.uniform_1_f32(u("wide").as_ref(), if side > 0 { 1.0 } else { 0.0 });
         gl.uniform_1_f32(u("dark").as_ref(), self.dark);
         gl.uniform_1_i32(u("bump").as_ref(), 2);
         gl.uniform_1_i32(u("ramp").as_ref(), 3);
@@ -1204,57 +1325,62 @@ impl Terrain {
 }
 
 impl Terrain {
-    /// Horizon's backdrop (SKY_FS), blended in behind the land (see SHEET_FS's veil): an upright wall facing the
-    /// camera, as far out as 25 units past the land's far edge (`clip`), its hills reaching up to three quarters of
-    /// what the camera sees of it (or a seventh of the picture over the eye, when it sees the sky) and the sun over
-    /// them on the right.
+    /// Horizon's backdrop (SKY_FS), blended in behind the land (see SHEET_FS's veil), laid out on the picture: the
+    /// hills standing on the land's far edge (where it is seen straight ahead), up to a seventh of the picture over it,
+    /// and the sun over them on the right, wholly in the picture; each fades out when there's no room for it (the camera
+    /// looking down so steeply that the land fills the picture).
     #[allow(clippy::too_many_arguments)]
     unsafe fn backdrop(&self, gl: &glow::Context, eye: [f32; 3], f: [f32; 3], fov: f32, aspect: f32, clip: f32, fog: &[f32], ink: [f32; 3], land: [f32; 3], t: f64) {
         let Some(p) = self.progs.sky else { return };
-        // the camera's right and up, and how far a unit of each goes across the picture (as `camera` works them out)
-        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-        let r = unit(cross(f, [0.0, 1.0, 0.0]));
-        let up = cross(r, f);
-        let sy = 1.0 / (fov.to_radians() * 0.5).tan() * (aspect / WIDE).min(1.0);
-        let sx = sy / aspect;
-        let dist = (clip + 25.0 - eye[2]).max(5.0);
-        // what the camera sees of the backdrop: from below the land's edge up to where the top of the picture meets it;
-        // the hills take the lower three quarters of that, but when the camera sees over the horizon they rise only a
-        // little over it, measured in the picture (`lift`: half the picture's height out on the backdrop at eye level,
-        // so they take about a seventh of a wide view or a narrow one alike)
-        let top = [0, 1, 2].map(|i| f[i] + up[i] / sy);
-        let level = f[0].hypot(f[2]).max(0.01);
-        let across = (top[0] * f[0] + top[2] * f[2]) / level;
-        let seen = if across > 0.05 { eye[1] + dist / across * top[1] } else { eye[1] + dist };
-        let lift = dist / sy;
-        let low = -5.0f32;
-        let band = (seen - low).max(4.0);
-        let high = (low + band * 0.75).min(eye[1] + 0.3 * lift);
-        // the sun: up over the hills, past the middle to the right, round on the picture
-        let sun_y = (low + band * 0.8).min(eye[1] + 0.5 * lift);
-        let rel = [f[0] / level * dist, sun_y - eye[1], f[2] / level * dist];
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let sun = [0.55 * aspect, (sy * dot(rel, up) / dot(rel, f).max(0.01)).min(0.78), 0.11];
+        let (hx, hy, hs) = horizon(eye, f, fov, aspect, clip);
         gl.disable(glow::DEPTH_TEST);
         gl.use_program(Some(p));
         let u = |n: &str| gl.get_uniform_location(p, n);
-        gl.uniform_3_f32_slice(u("cr").as_ref(), &r);
-        gl.uniform_3_f32_slice(u("cu").as_ref(), &up);
-        gl.uniform_3_f32_slice(u("cf").as_ref(), &f);
-        gl.uniform_3_f32_slice(u("eye").as_ref(), &eye);
         gl.uniform_3_f32_slice(u("fogc").as_ref(), fog);
         gl.uniform_3_f32_slice(u("inkc").as_ref(), &ink);
         gl.uniform_3_f32_slice(u("landc").as_ref(), &land);
-        gl.uniform_2_f32(u("cs").as_ref(), sx, sy);
-        gl.uniform_1_f32(u("dist").as_ref(), dist);
-        // (the lowest tops no lower than where the land's far edge meets the backdrop: the fill ends just under them)
-        let edge = eye[1] - eye[1] * dist / (clip - eye[2]).max(1.0);
-        gl.uniform_2_f32(u("hill").as_ref(), (low + (high - low) * 0.45).max(edge).min(high - 0.5), high);
-        gl.uniform_3_f32_slice(u("sun").as_ref(), &sun);
-        gl.uniform_1_f32(u("drift").as_ref(), (t % 100_000.0) as f32);
+        gl.uniform_1_f32(u("aspect").as_ref(), aspect);
+        gl.uniform_3_f32_slice(u("hill").as_ref(), &hx);
+        gl.uniform_3_f32_slice(u("sun").as_ref(), &hy);
+        gl.uniform_2_f32(u("show").as_ref(), hs[0], hs[1]);
+        // (the camera's heading, as far across the picture as far-off hills move when it turns)
+        let sy = 1.0 / (fov.to_radians() * 0.5).tan() * (aspect / WIDE).min(1.0);
+        gl.uniform_2_f32(u("pan").as_ref(), sy * f[0].atan2(f[2]), (t % 100_000.0) as f32);
         gl.bind_vertex_array(self.vao);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
     }
+}
+
+/// Horizon's hills: their lowest and highest tops over the land's far edge (half-heights of the picture).
+const HILL_LOW: f32 = 0.08;
+const HILL_HIGH: f32 = 0.3;
+/// Horizon's sun: its radius, and how far over the land's far edge it would like to be (half-heights).
+const SUN_R: f32 = 0.11;
+const SUN_UP: f32 = 0.6;
+
+/// Horizon's layout on the picture (half-heights from its middle, across as well as up): the land's far edge as seen
+/// straight ahead (its foot, at height 0) with the hills' lowest and highest tops over it; the sun (across, up,
+/// radius), over the hills and wholly in the picture; and how much the hills and the sun show (each fades out as the
+/// room for it closes, rather than showing cut off).
+fn horizon(eye: [f32; 3], f: [f32; 3], fov: f32, aspect: f32, clip: f32) -> ([f32; 3], [f32; 3], [f32; 2]) {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let r = unit(cross(f, [0.0, 1.0, 0.0]));
+    let up = cross(r, f);
+    let sy = 1.0 / (fov.to_radians() * 0.5).tan() * (aspect / WIDE).min(1.0);
+    // where the camera's heading meets the land's far edge, on the ground
+    let level = f[0].hypot(f[2]).max(0.01);
+    let (hx, hz) = (f[0] / level, f[2] / level);
+    let t = ((clip - eye[2]) / hz.max(0.2)).max(1.0);
+    let rel = [hx * t, -eye[1], hz * t];
+    let edge = (sy * dot(rel, up) / dot(rel, f).max(0.01)).clamp(-1.5, 1.5);
+    let hills = 1.0 - smooth((edge + HILL_HIGH - 0.75) / 0.25);
+    let lo = edge + HILL_HIGH + SUN_R + 0.03;
+    let hi = 1.0 - SUN_R - 0.05;
+    let y = (edge + SUN_UP).min(hi).max(lo.min(hi));
+    // (gone by the time it would touch the hills)
+    let sun = smooth((hi - lo) / 0.16) * hills;
+    ([edge, HILL_LOW, HILL_HIGH], [0.55 * aspect, y, SUN_R], [hills, sun])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1360,4 +1486,37 @@ fn read_dump_rows(path: &str) -> Option<(Vec<[f32; 4]>, Vec<[f32; 4]>)> {
         o += 16;
     }
     Some((a, bb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{horizon, HILL_HIGH, SUN_R};
+
+    /// Horizon's sun is never cut: wholly in the picture and over the hills whenever it shows at all, and the layout
+    /// glides as the camera tilts (no jumps, as when it was sized by how much sky the camera saw).
+    #[test]
+    fn horizon_sun_stays_whole() {
+        for (eye_y, fov) in [(8.0f32, 50.0f32), (20.0, 55.0), (33.0, 68.0), (90.0, 137.0)] {
+            type Layout = ([f32; 3], [f32; 3], [f32; 2]);
+            let mut last: Option<Layout> = None;
+            for step in 0..=160 {
+                let tilt = (-60.0 + step as f32 * 0.5).to_radians();
+                let f = [0.3 * tilt.cos(), tilt.sin(), tilt.cos()];
+                let l = f.iter().map(|v| v * v).sum::<f32>().sqrt();
+                let f = f.map(|v| v / l);
+                let (hill, sun, show) = horizon([0.0, eye_y, -60.0], f, fov, 16.0 / 9.0, 70.0);
+                if show[1] > 0.0 {
+                    assert!(sun[1] + SUN_R <= 0.951, "sun off the top: {:?} at tilt {}", sun, tilt);
+                }
+                if show[1] > 0.99 {
+                    assert!(sun[1] - SUN_R >= hill[0] + HILL_HIGH, "hills over the sun: {:?} {:?}", hill, sun);
+                }
+                if let Some((h0, s0, w0)) = last {
+                    assert!((hill[0] - h0[0]).abs() < 0.08 && (sun[1] - s0[1]).abs() < 0.08, "a jump at tilt {}: {:?} -> {:?}", tilt, s0, sun);
+                    assert!((show[0] - w0[0]).abs() < 0.2 && (show[1] - w0[1]).abs() < 0.2, "a pop at tilt {}", tilt);
+                }
+                last = Some((hill, sun, show));
+            }
+        }
+    }
 }

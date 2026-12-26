@@ -4,14 +4,18 @@
 //! camera at a set offset from the travel point, its view turning a tenth of the way each frame; and seven groups of
 //! settings sets (`super::sets`), a group's sets played in turn, each blending in from the last; once round, on to a
 //! group not seen lately, on the clock whatever is playing (the reference waited for the next song, so a long one
-//! showed the same few over and over).
+//! showed the same few over and over). Only the scenes picked in the settings (`Tune`) go round; one picked alone
+//! stays on.
 //! The shading, focus and trail passes are the Terrain's own (they already match).
 
 use super::sets::{k, BASE, GROUPS, SETS};
-use super::{land, land_on, lk, Look, Sheet, COLS, ROWS, SIDE};
+use super::{land, land_on, lk, tune, went, Look, Sheet, Tune, COLS, ROWS, SIDE};
 
 /// The far edge the sheet is cut at, past the travel point.
 const CLIP: f32 = 126.9;
+/// How long a scene asked for in the settings takes to come in (seconds): quick enough to see what was asked,
+/// slow enough not to jolt.
+const QUICK: f32 = 3.0;
 
 pub(super) struct Exact {
     /// the settings blending from (`from`, since `t_from`, over `blend` seconds) toward the set showing (`set`, in
@@ -35,6 +39,8 @@ pub(super) struct Exact {
     seed: u64,
     /// when it started (a test copy's BACKLINE_3D_FILL and BACKLINE_3D_NEXT count from it)
     t0: f64,
+    /// the settings' last ask taken up (`super::go`)
+    went: u32,
 }
 
 impl Exact {
@@ -56,9 +62,13 @@ impl Exact {
             fwd: [0.0, 0.0, 1.0],
             seed: 0x9e3779b97f4a7c15 ^ song.wrapping_mul(0x2545f4914f6cdd1d),
             t0: t,
+            went: went().0,
         };
-        let g = (e.rnd01() * GROUPS as f32) as usize % GROUPS;
-        e.set = pinned().unwrap_or_else(|| e.random_in(g));
+        // (a group with scenes picked in the settings)
+        let tu = tune();
+        let groups = groups_on(&tu);
+        let g = groups[(e.rnd01() * groups.len() as f32) as usize % groups.len()];
+        e.set = pinned().unwrap_or_else(|| e.random_in(g, &tu));
         e.seen = 1 << SETS[e.set].group;
         sheet.next = 2;
         let flat = [0.0; COLS];
@@ -78,8 +88,12 @@ impl Exact {
         (self.seed >> 40) as f32 / 16777216.0
     }
 
-    fn random_in(&mut self, g: usize) -> usize {
-        let members: Vec<usize> = (0..SETS.len()).filter(|&i| SETS[i].group == g).collect();
+    /// A scene of group `g` picked in the settings, at random.
+    fn random_in(&mut self, g: usize, tu: &Tune) -> usize {
+        let members = members(g, tu);
+        if members.is_empty() {
+            return self.set;
+        }
         members[(self.rnd01() * members.len() as f32) as usize % members.len()]
     }
 
@@ -108,57 +122,112 @@ impl Exact {
     }
 
     /// Over to another set at `t`, blending from where things are now: the next set of this group, or once all of it
-    /// has shown a random group not seen lately, every group coming round before any again.
-    fn change(&mut self, t: f64) {
+    /// has shown a random group not seen lately, every group coming round before any again; only scenes picked in the
+    /// settings. Whether it changed (one picked alone stays on).
+    fn change(&mut self, t: f64) -> bool {
         if pinned().is_some() {
+            return false;
+        }
+        self.change_with(t, &tune())
+    }
+
+    fn change_with(&mut self, t: f64, tu: &Tune) -> bool {
+        let g = SETS[self.set].group;
+        let members = members(g, tu);
+        let others: Vec<usize> = groups_on(tu).into_iter().filter(|&i| i != g).collect();
+        let next = if !members.is_empty() && (self.shown < members.len() || others.is_empty()) {
+            // the next of this group after this one (round again if it's the only group picked)
+            let n = members.iter().copied().find(|&i| i > self.set).unwrap_or(members[0]);
+            if n == self.set {
+                return false;
+            }
+            self.shown = if self.shown >= members.len() { 1 } else { self.shown + 1 };
+            n
+        } else {
+            // (a new round once all have shown, this one coming back somewhere later in it, never right away)
+            let all = others.iter().fold(0u32, |m, &i| m | 1 << i);
+            if self.seen & all == all {
+                self.seen = 0;
+            }
+            let left: Vec<usize> = others.iter().copied().filter(|&i| self.seen & (1 << i) == 0).collect();
+            let r = left[(self.rnd01() * left.len() as f32) as usize % left.len()];
+            self.seen |= 1 << r;
+            self.shown = 1;
+            self.random_in(r, tu)
+        };
+        self.from = self.values(t);
+        self.t_from = t;
+        self.set = next;
+        self.blend = SETS[self.set].blend * tu.stay_k().min(1.0);
+        self.t_set = t;
+        true
+    }
+
+    /// Over to set `i` at `t`, as asked in the settings, coming in over a few seconds; this group then goes round
+    /// from it.
+    fn show(&mut self, t: f64, i: usize) {
+        if pinned().is_some() || i >= SETS.len() {
             return;
         }
         self.from = self.values(t);
         self.t_from = t;
-        let g = SETS[self.set].group;
-        let members: Vec<usize> = (0..SETS.len()).filter(|&i| SETS[i].group == g).collect();
-        self.set = if self.shown >= members.len() {
-            // (a new round once all have shown, this one coming back somewhere later in it, never right away)
-            if self.seen == (1u32 << GROUPS) - 1 {
-                self.seen = 0;
-            }
-            let left: Vec<usize> = (0..GROUPS).filter(|&i| i != g && self.seen & (1 << i) == 0).collect();
-            let r = left[(self.rnd01() * left.len() as f32) as usize % left.len()];
-            self.seen |= 1 << r;
-            self.shown = 1;
-            self.random_in(r)
-        } else {
-            let at = members.iter().position(|&i| i == self.set).unwrap_or(0);
-            self.shown += 1;
-            members[(at + 1) % members.len()]
-        };
-        self.blend = SETS[self.set].blend;
+        self.set = i;
+        self.blend = QUICK;
         self.t_set = t;
+        self.shown = 1;
+        self.seen |= 1 << SETS[i].group;
+    }
+
+    /// The set showing and the seconds till the next comes in (None: it stays on, the only one picked).
+    pub(super) fn showing(&self, t: f64) -> (usize, Option<f32>) {
+        let tu = tune();
+        let alone = (0..SETS.len()).filter(|&i| tu.on(i)).count() <= 1 || pinned().is_some();
+        let left = SETS[self.set].hold * tu.stay_k() - (t - self.t_set) as f32;
+        (self.set, if alone { None } else { Some(left.max(0.0)) })
     }
 
     /// One frame: `dt` seconds on, `spec` the music now (128 columns, edge to edge, see `columns`). New rows go into
     /// `sheet`; returns the look to draw, the line's place (the sheet's front) and the colour table (512 colours).
     pub(super) fn step(&mut self, t: f64, dt: f64, spec: &[f32; 128], sheet: &mut Sheet) -> (Look, f64, Vec<f32>) {
-        if let Some((b, _)) = test_next().filter(|&(b, at)| self.set != b && t - self.t0 > at) {
+        let tu = tune();
+        let (asked, to) = went();
+        if asked != self.went {
+            // (asked in the settings: a scene now, or the next)
+            self.went = asked;
+            match to {
+                Some(i) => self.show(t, i),
+                None => {
+                    if self.change(t) {
+                        self.blend = QUICK;
+                    }
+                }
+            }
+        } else if !tu.on(self.set) && pinned().is_none() {
+            // (the scene showing was just left out in the settings: on to one picked)
+            if self.change(t) {
+                self.blend = QUICK;
+            }
+        } else if let Some((b, _)) = test_next().filter(|&(b, at)| self.set != b && t - self.t0 > at) {
             // (a test copy's one blend, from the pinned set to another at a set time)
             self.from = self.values(t);
             self.t_from = t;
             self.set = b;
             self.blend = SETS[b].blend;
             self.t_set = t;
-        } else if t - self.t_set > SETS[self.set].hold as f64 {
-            self.change(t);
+        } else if t - self.t_set > (SETS[self.set].hold * tu.stay_k()) as f64 && !self.change(t) {
+            // (the only one picked: it stays, its time starting again)
+            self.t_set = t;
         }
         let v = self.values(t);
         // (a test copy's land filled in its first seconds: BACKLINE_3D_FILL)
         let boost = if test_fill() && t - self.t0 < 4.0 { 40.0 } else { 1.0 };
-        self.z += dt * v[k::POS_SPEED].max(0.0) as f64 * boost;
-        // a row each unit travelled, as many as sixty frames a second would make
-        let cap = ((dt * 60.0).ceil() as usize).max(1);
+        self.z += dt * (v[k::POS_SPEED].max(0.0) * tu.speed) as f64 * boost;
+        // a row each unit travelled, as many as sixty frames a second would make (more when set faster)
+        let cap = ((dt * 60.0 * tu.speed.max(1.0) as f64).ceil() as usize).max(1);
         let mut made = 0;
         while self.threshold < self.z && made < cap {
             self.threshold += 1.0;
-            self.row(&v, spec, sheet);
+            self.row(&v, spec, sheet, &tu);
             made += 1;
         }
         if self.threshold < self.z - ROWS as f64 {
@@ -168,12 +237,13 @@ impl Exact {
         let want = unit(sub(target(&v, self.z), eye(&v, self.z)));
         let a = 1.0 - 0.9f32.powf((dt * 60.0) as f32);
         self.fwd = unit([0, 1, 2].map(|i| self.fwd[i] + (want[i] - self.fwd[i]) * a));
-        (self.look(&v), self.z + v[k::LINE_AHEAD] as f64, ramp(&v))
+        (self.look(&v, &tu), self.z + v[k::LINE_AHEAD] as f64, ramp(&v))
     }
 
     /// A new row: the valley plus the music plus a little noise, each column following on a spring (quick in the
-    /// middle, slow at the edges), then smoothed across five times; drawn one unit past the newest.
-    fn row(&mut self, v: &[f32; k::N], spec: &[f32; 128], sheet: &mut Sheet) {
+    /// middle, slow at the edges), then smoothed across five times; drawn one unit past the newest. The settings make
+    /// the music taller or lower, and the springs and smoothing quicker (fewer passes) or softer (more).
+    fn row(&mut self, v: &[f32; k::N], spec: &[f32; 128], sheet: &mut Sheet, tu: &Tune) {
         let (vh, vc, vw, vs) = (v[k::VALLEY_HEIGHT], v[k::VALLEY_CENTRE], v[k::VALLEY_WIDTH], v[k::VALLEY_SHARP]);
         let valley = |xn: f32| {
             let s = (((xn - vc).abs() - vw) * vs).clamp(0.0, 1.0);
@@ -181,16 +251,23 @@ impl Exact {
         };
         let mut y = [0.0f32; 128];
         let mut w = [0.0f32; 128];
+        let (passes, soft) = match tu.smooth {
+            0 => (2, -0.25),
+            2 => (9, 0.5),
+            _ => (5, 0.0),
+        };
         for i in 0..128 {
             let xn = i as f32 / 64.0 - 1.0;
-            let h = valley(xn) + spec[i] + 0.02 * self.rnd01();
+            let h = valley(xn) + spec[i] * tu.height + 0.02 * self.rnd01();
             let kk = 0.7 + 0.295 * xn.abs();
+            // (softer: partway to the slowest spring; snappier: a quarter quicker)
+            let kk = if soft > 0.0 { kk + (0.995 - kk) * soft } else { kk * (1.0 + soft) };
             self.vel[i] += (h - self.prev[i]) * (1.0 - kk);
             y[i] = self.prev[i] + self.vel[i];
             w[i] = h;
             self.vel[i] *= 0.5 * kk;
         }
-        for _ in 0..5 {
+        for _ in 0..passes {
             for i in 0..128 {
                 y[i] += 0.25 * (y[i.saturating_sub(1)] + y[(i + 1).min(127)] - 2.0 * y[i]);
             }
@@ -237,8 +314,9 @@ impl Exact {
         (py, pw)
     }
 
-    /// The settings as the Terrain's look: the eye and the swell's band measured from the line (the sheet's front).
-    fn look(&self, v: &[f32; k::N]) -> Look {
+    /// The settings as the Terrain's look: the eye and the swell's band measured from the line (the sheet's front);
+    /// less blur or trail, or none, when the settings ask.
+    fn look(&self, v: &[f32; k::N], tu: &Tune) -> Look {
         let mut l = [0f32; lk::N];
         let fade = v[k::FADE_COLOUR];
         l[lk::EYE] = v[k::POS_X];
@@ -268,8 +346,29 @@ impl Exact {
         l[lk::ROT] = v[k::FEEDBACK_ROT];
         l[lk::LSCALE] = v[k::FEEDBACK_X];
         l[lk::LSCALE + 1] = v[k::FEEDBACK_Y];
-        l[lk::SPEED] = v[k::POS_SPEED];
+        l[lk::SPEED] = v[k::POS_SPEED] * tu.speed;
+        // (less blur: the focus deeper and the whole picture's softening less; none: only a touch of focus left)
+        let (soft, focus) = [(1.0, 1.0), (0.45, 0.45), (0.0, 0.08)][tu.blur.min(2) as usize];
+        l[lk::BLUR] *= soft;
+        l[lk::SKY] *= soft;
+        l[lk::COC] *= focus;
+        l[lk::LEAK] *= [1.0, 0.5, 0.0][tu.trails.min(2) as usize];
         l
+    }
+}
+
+/// The scenes of group `g` picked in the settings.
+fn members(g: usize, tu: &Tune) -> Vec<usize> {
+    (0..SETS.len()).filter(|&i| SETS[i].group == g && tu.on(i)).collect()
+}
+
+/// The groups with a scene picked in the settings (all of them, should none be).
+fn groups_on(tu: &Tune) -> Vec<usize> {
+    let g: Vec<usize> = (0..GROUPS).filter(|&g| !members(g, tu).is_empty()).collect();
+    if g.is_empty() {
+        (0..GROUPS).collect()
+    } else {
+        g
     }
 }
 
@@ -472,6 +571,34 @@ mod tests {
             l.dedup();
             assert_eq!(l.len(), GROUPS, "a group came back before all had shown: {:?}", order);
         }
+    }
+
+    /// Only the scenes picked in the settings come round, all of them; one picked alone stays on.
+    #[test]
+    fn picked_scenes_only() {
+        use super::super::sets::SETS;
+        use super::super::Tune;
+        let picked = [3usize, 13, 14, 30];
+        let all = (1u64 << SETS.len()) - 1;
+        let tu = Tune { off: all & !picked.iter().fold(0u64, |m, &i| m | 1 << i), ..Tune::MADE };
+        let mut sheet = super::Sheet::new();
+        let mut e = super::Exact::new(0.0, 3, &mut sheet);
+        e.set = 3;
+        let mut seen = std::collections::BTreeSet::new();
+        for i in 1..200 {
+            assert!(e.change_with(i as f64, &tu));
+            assert!(picked.contains(&e.set), "scene {} wasn't picked", e.set);
+            seen.insert(e.set);
+        }
+        assert_eq!(seen.len(), picked.len(), "not all came round: {:?}", seen);
+        let alone = Tune { off: all & !(1 << 13), ..Tune::MADE };
+        e.set = 13;
+        assert!(!e.change_with(500.0, &alone));
+        assert_eq!(e.set, 13);
+        // (the showing one left out: on to the one picked)
+        e.set = 2;
+        assert!(e.change_with(600.0, &alone));
+        assert_eq!(e.set, 13);
     }
 
     /// Test tones read as the reference analysis reads them (a full-scale 1 kHz sine peaks at 1.824 in place 45).

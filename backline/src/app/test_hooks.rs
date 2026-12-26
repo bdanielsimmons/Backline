@@ -375,6 +375,10 @@ Second line: comp lighter here.", m.1.note);
                 if std::env::var_os("BACKLINE_PRACTICE").is_some() {
                     app.practice = true;
                 }
+                // (BACKLINE_3D_PANEL=1: the 3D Terrain's settings open)
+                if std::env::var_os("BACKLINE_3D_PANEL").is_some() {
+                    app.vis_terr_panel = true;
+                }
                 // (BACKLINE_TERR_PANEL=1: Studio's terrain settings open)
                 if std::env::var_os("BACKLINE_TERR_PANEL").is_some() {
                     app.studio_terr_panel = true;
