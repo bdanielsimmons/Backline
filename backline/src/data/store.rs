@@ -252,11 +252,14 @@ pub struct Playlist {
 pub struct Shared {
     pub code: String,
     pub me: String,
-    /// the friend's number for it (their messages say it) and the name they go by
-    pub friend_id: String,
-    pub friend: String,
+    /// everyone else in it: their number for it (their messages say it) and the name they go by
+    pub people: BTreeMap<String, String>,
     /// it has its name: shared from here, or joined and the friend's name for it has come
     pub named: bool,
+    /// shared from here (not joined); only the one who shared it takes out songs the friend didn't put in (ONLY I
+    /// REMOVE SONGS: set here when shared from here, else as the friend's Hello says)
+    pub owner: bool,
+    pub locked: bool,
     pub songs: BTreeMap<String, SharedSong>,
     pub gone: BTreeMap<String, i64>,
     /// a click on a song opens it in Spotify instead of playing it here
@@ -275,14 +278,14 @@ pub struct SharedSong {
     pub here: i64,
     pub mine_at: i64,
     pub mine_hash: u64,
-    pub theirs: crate::shared::Notes,
+    /// everyone else's loops and bookmarks on it, as they last sent them (by their number)
+    pub notes: BTreeMap<String, crate::shared::Notes>,
     /// the first half minute of the copy played here (`Notes::sketch`), once it has played
     #[serde(skip_serializing_if = "String::is_empty")]
     pub sketch: String,
-    /// how much later the friend's copy has the same moment (seconds: their times less this are here's), and what it
+    /// how much later each one's copy has the same moment (seconds: their times less this are here's), and what it
     /// was worked out from
-    pub offset: f32,
-    pub offset_of: u64,
+    pub shifts: BTreeMap<String, (f32, u64)>,
     /// looked for here (on Tidal or YouTube), and not found
     pub looked: bool,
     pub lost: bool,

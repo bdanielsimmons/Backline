@@ -33,8 +33,10 @@ pub struct Facts {
     pub yt: String,
     /// its Spotify track
     pub spotify: String,
-    /// who put it in (their name), and when (seconds since 1970): the list's order
+    /// who put it in (their name, and their number for the list), and when (seconds since 1970)
     pub by: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
     pub added: i64,
 }
 
@@ -54,6 +56,7 @@ impl Facts {
         fill(&mut self.yt, &o.yt);
         fill(&mut self.spotify, &o.spotify);
         fill(&mut self.by, &o.by);
+        fill(&mut self.from, &o.from);
         if self.tidal == 0 {
             self.tidal = o.tidal;
         }
@@ -91,9 +94,22 @@ pub enum Wire {
     Gone { key: String, at: i64 },
     /// the sender's own loops and bookmarks on a song
     Notes { key: String, notes: Notes },
-    /// what the sender has: the list's name, its songs, the songs taken out (and when), and when the notes it has from
-    /// the other side last changed (the other side sends what's newer)
-    Hello { name: String, songs: Vec<String>, gone: Vec<(String, i64)>, theirs: Vec<(String, i64)> },
+    /// what the sender has: the list's name, its songs, the songs taken out (and when), when the notes it has from each
+    /// of the others last changed (`heard`: their number, the song, when; each sends what's newer), whether the sender
+    /// shared it, and (from the one who shared it) whether only they take out songs the others didn't put in
+    Hello {
+        name: String,
+        songs: Vec<String>,
+        gone: Vec<(String, i64)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        theirs: Vec<(String, i64)>,
+        #[serde(default)]
+        heard: Vec<(String, String, i64)>,
+        #[serde(default)]
+        owner: bool,
+        #[serde(default)]
+        locked: bool,
+    },
 }
 
 /// A message: from whom (each side's own number for the list, and the name it goes by), and what.

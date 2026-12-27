@@ -49,8 +49,8 @@ fn plays_of(v: &Version) -> String {
     }
 }
 
-/// What a song here is, for the friend.
-fn facts_of(v: &Version, by: &str) -> Facts {
+/// What a song here is, for the friend (put in by `by`, whose number for the list is `me`).
+fn facts_of(v: &Version, by: &str, me: &str) -> Facts {
     let file = v.kind == "file" || v.kind == "dbx";
     Facts {
         title: v.title.clone(),
@@ -63,6 +63,7 @@ fn facts_of(v: &Version, by: &str) -> Facts {
         yt: if v.kind == "yt" && is_video(&v.src) { v.src.clone() } else { String::new() },
         spotify: String::new(),
         by: by.to_string(),
+        from: me.to_string(),
         added: crate::unix_now() as i64,
     }
 }
@@ -238,7 +239,7 @@ impl App {
             }
             // put in here
             let key = song_key(v);
-            let f = facts_of(v, &by);
+            let f = facts_of(v, &by, &sh.me);
             sh.gone.remove(&key);
             match sh.songs.get_mut(&key) {
                 Some(s) => {
@@ -253,11 +254,17 @@ impl App {
             wires.push(Wire::Song { key: key.clone(), facts: sh.songs[&key].facts.clone() });
             changed = true;
         }
-        // taken out here
+        // taken out here (a song the friend put in, in a list only they take songs out of: put back)
         let ids: HashSet<i64> = items.iter().map(|v| v.id).collect();
         let out: Vec<String> =
             sh.songs.iter().filter(|(_, s)| s.here != 0 && !ids.contains(&s.here)).map(|(k, _)| k.clone()).collect();
+        let theirs_only = sh.locked && !sh.owner;
+        let mut back = Vec::new();
         for k in out {
+            if theirs_only && sh.songs[&k].facts.from != sh.me {
+                back.push(k);
+                continue;
+            }
             sh.songs.remove(&k);
             sh.gone.insert(k.clone(), now);
             wires.push(Wire::Gone { key: k, at: now });
@@ -268,6 +275,21 @@ impl App {
         // your loops and bookmarks, sent when they change
         let placed: Vec<(String, i64, String)> =
             sh.songs.iter().filter(|(_, s)| s.here != 0).map(|(k, s)| (k.clone(), s.here, s.sketch.clone())).collect();
+        if !back.is_empty() {
+            let tidal = self.api.has_token() && !self.offline;
+            for k in &back {
+                let Some(f) = self.sh(pi).and_then(|sh| sh.songs.get(k)).map(|s| s.facts.clone()) else { continue };
+                if let Some(v) = item_of(&f, tidal) {
+                    self.register(&v);
+                    if let Some(s) = self.sh(pi).and_then(|sh| sh.songs.get_mut(k)) {
+                        s.here = v.id;
+                    }
+                    self.store.playlists[pi].items.push(v);
+                }
+            }
+            self.set_note("YOU CAN ONLY REMOVE SONGS YOU ADDED");
+            changed = true;
+        }
         for (k, here, sketch) in placed {
             let notes = self.my_notes(pi, here, &sketch);
             let h = hash_of(&[&serde_json::to_string(&notes).unwrap_or_default()]);
@@ -319,42 +341,49 @@ impl App {
         }
     }
 
-    /// A message from the friend, put in.
+    /// A message from someone else in the list, put in.
     fn shared_in(&mut self, pi: usize, p: Packet) {
         let Some(sh) = self.sh(pi) else { return };
         // (this side's own, heard back)
         if p.from == sh.me {
             return;
         }
-        let renamed = sh.friend_id != p.from || (!p.name.trim().is_empty() && sh.friend != p.name.trim());
-        sh.friend_id = p.from.clone();
-        if !p.name.trim().is_empty() {
-            sh.friend = p.name.trim().to_string();
+        let who = p.from.clone();
+        let name = p.name.trim().to_string();
+        let renamed = sh.people.get(&who).is_none_or(|n| !name.is_empty() && *n != name);
+        if renamed {
+            sh.people.insert(who.clone(), name);
         }
         let mut reply = Vec::new();
         for w in p.wires {
             match w {
                 Wire::Song { key, facts } => self.shared_song_in(pi, &key, facts),
-                Wire::Gone { key, at } => self.shared_gone_in(pi, &key, at),
+                Wire::Gone { key, at } => self.shared_gone_in(pi, &key, at, Some(&who)),
                 Wire::Notes { key, notes } => {
                     let Some(s) = self.sh(pi).and_then(|sh| sh.songs.get_mut(&key)) else { continue };
-                    if notes.at > s.theirs.at {
-                        s.theirs = notes;
+                    if s.notes.get(&who).is_none_or(|n| notes.at > n.at) {
+                        s.notes.insert(who.clone(), notes);
                         self.shared_put_theirs(pi, &key);
                     }
                 }
-                Wire::Hello { name, songs, gone, theirs } => {
-                    // (joined with a code: the list takes the friend's name for it)
+                Wire::Hello { name, songs, gone, heard, owner, locked, .. } => {
+                    // (joined with a code: the list takes its name from the one who shared it, and their rule on
+                    // taking songs out)
                     if let Some(pl) = self.store.playlists.get_mut(pi) {
+                        if let Some(sh) = pl.shared.as_mut().filter(|s| !s.owner && owner) {
+                            sh.locked = locked;
+                        }
                         if let Some(sh) = pl.shared.as_mut().filter(|s| !s.named && !name.trim().is_empty()) {
                             sh.named = true;
                             pl.name = name.trim().to_string();
                         }
                     }
                     for (k, at) in gone {
-                        self.shared_gone_in(pi, &k, at);
+                        self.shared_gone_in(pi, &k, at, None);
                     }
-                    reply.extend(self.shared_answer(pi, &songs, &theirs));
+                    let me = self.sh(pi).map(|s| s.me.clone()).unwrap_or_default();
+                    let had: HashMap<String, i64> = heard.into_iter().filter(|h| h.0 == me).map(|h| (h.1, h.2)).collect();
+                    reply.extend(self.shared_answer(pi, &songs, &had));
                 }
             }
         }
@@ -368,12 +397,12 @@ impl App {
         self.shared_send(pi, reply);
     }
 
-    /// What the friend's `Wire::Hello` shows they're missing: songs, songs taken out, your newer loops; and this side's
-    /// own Hello back (not more than once a minute, so the two don't answer each other for ever).
-    fn shared_answer(&mut self, pi: usize, songs: &[String], theirs: &[(String, i64)]) -> Vec<Wire> {
+    /// What someone's `Wire::Hello` shows they're missing: songs, songs taken out, your newer loops (`had`: when the
+    /// ones they have from you last changed, by song); and this side's own Hello back (not more than once a minute, so
+    /// no two answer each other for ever).
+    fn shared_answer(&mut self, pi: usize, songs: &[String], had: &HashMap<String, i64>) -> Vec<Wire> {
         let mut out = Vec::new();
         let has: HashSet<&String> = songs.iter().collect();
-        let had: HashMap<&String, i64> = theirs.iter().map(|(k, at)| (k, *at)).collect();
         let pl = &self.store.playlists[pi];
         let Some(sh) = pl.shared.as_ref() else { return out };
         for (k, s) in &sh.songs {
@@ -418,23 +447,32 @@ impl App {
         self.shared_place(pi, key);
     }
 
-    /// A song the friend took out, gone here too (unless it was put back in since).
-    fn shared_gone_in(&mut self, pi: usize, key: &str, at: i64) {
+    /// A song someone took out (`by`, when they say so themselves), gone here too: unless it was put back in since,
+    /// or it's a list shared from here that only you take songs out of and they didn't put it in (it goes back).
+    fn shared_gone_in(&mut self, pi: usize, key: &str, at: i64, by: Option<&str>) {
         let Some(sh) = self.sh(pi) else { return };
         let e = sh.gone.entry(key.to_string()).or_insert(at);
         *e = (*e).max(at);
-        let Some(s) = sh.songs.get(key) else { return };
+        let locked = sh.owner && sh.locked;
+        let Some(s) = sh.songs.get_mut(key) else { return };
         if s.facts.added > at {
             sh.gone.remove(key);
             return;
         }
+        if locked && by.is_some_and(|b| s.facts.from != b) {
+            s.facts.added = crate::unix_now() as i64;
+            let facts = s.facts.clone();
+            sh.gone.remove(key);
+            self.store_dirty = true;
+            self.shared_send(pi, vec![Wire::Song { key: key.to_string(), facts }]);
+            return;
+        }
         let here = s.here;
-        let friend = sh.friend_id.clone();
         sh.songs.remove(key);
         let others = sh.songs.values().any(|s| s.here == here);
         if here != 0 && !others {
             self.store.playlists[pi].items.retain(|v| v.id != here);
-            self.drop_theirs(here, &friend);
+            self.drop_theirs(here);
         }
         self.store_dirty = true;
     }
@@ -466,7 +504,6 @@ impl App {
     fn shared_put(&mut self, pi: usize, key: &str, v: Version) {
         self.register(&v);
         let Some(sh) = self.store.playlists[pi].shared.as_mut() else { return };
-        let friend = sh.friend_id.clone();
         let Some(s) = sh.songs.get_mut(key) else { return };
         let old = s.here;
         s.here = v.id;
@@ -474,7 +511,7 @@ impl App {
         if old != v.id {
             // (a new copy: its own start)
             s.sketch.clear();
-            s.offset_of = 0;
+            s.shifts.clear();
         }
         let items = &mut self.store.playlists[pi].items;
         match items.iter().position(|x| x.id == old).filter(|_| old != 0) {
@@ -483,7 +520,7 @@ impl App {
             None => {}
         }
         if old != 0 && old != v.id {
-            self.drop_theirs(old, &friend);
+            self.drop_theirs(old);
         }
         self.store.songs.entry(v.id).or_insert_with(|| v.clone());
         self.shared_put_theirs(pi, key);
@@ -550,56 +587,61 @@ impl App {
         }
     }
 
-    /// The friend's loops and bookmarks on song `key`, put on the song here (in place of theirs from before), in a
-    /// group named after them, moved by how much later their copy starts.
+    /// Everyone else's loops and bookmarks on song `key`, put on the song here (in place of theirs from before), each
+    /// one's in a group named after them, moved by how much later their copy starts.
     fn shared_put_theirs(&mut self, pi: usize, key: &str) {
         let Some(pl) = self.store.playlists.get_mut(pi) else { return };
         let Some(sh) = pl.shared.as_mut() else { return };
-        let (friend, name) = (sh.friend_id.clone(), sh.friend.clone());
+        let people = sh.people.clone();
         let Some(s) = sh.songs.get_mut(key) else { return };
-        if s.here == 0 || friend.is_empty() {
+        if s.here == 0 {
             return;
         }
         let here = s.here;
         let mine = pl.items.iter().find(|v| v.id == here).map(plays_of).unwrap_or_default();
-        // (the same copy on both sides: no shift; another: worked out from the two copies' starts, once each)
-        let off = if s.theirs.plays == mine || s.theirs.plays.is_empty() || s.sketch.is_empty() || s.theirs.sketch.is_empty() {
-            0.0
-        } else {
-            let k = hash_of(&[&s.sketch, &s.theirs.sketch]);
-            if s.offset_of != k {
-                s.offset = shared::line_up(&s.sketch, &s.theirs.sketch).unwrap_or(0.0);
-                s.offset_of = k;
-                crate::api::log(&format!("shared lists: {} lined up, {:+.2} s", key, s.offset));
-            }
-            s.offset
-        };
-        let theirs = s.theirs.clone();
-        let group = format!("{}'s", if name.is_empty() { "Friend" } else { &name });
+        let mut put: Vec<(String, String, f32, Notes)> = Vec::new();
+        for (who, n) in &s.notes {
+            // (the same copy on both sides: no shift; another: worked out from the two copies' starts, once each)
+            let off = if n.plays == mine || n.plays.is_empty() || s.sketch.is_empty() || n.sketch.is_empty() {
+                0.0
+            } else {
+                let k = hash_of(&[&s.sketch, &n.sketch]);
+                match s.shifts.get(who) {
+                    Some(&(o, of)) if of == k => o,
+                    _ => {
+                        let o = shared::line_up(&s.sketch, &n.sketch).unwrap_or(0.0);
+                        s.shifts.insert(who.clone(), (o, k));
+                        crate::api::log(&format!("shared lists: {} lined up, {:+.2} s", key, o));
+                        o
+                    }
+                }
+            };
+            let name = people.get(who).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| "Friend".to_string());
+            put.push((who.clone(), format!("{}'s", name), off, n.clone()));
+        }
+        let theirs: HashSet<String> = put.iter().map(|p| p.0.clone()).collect();
         let loops = self.store.sections.entry(here).or_default();
-        loops.retain(|l| l.from != friend);
-        for l in theirs.loops.iter().filter(|l| l.b - off > 0.0) {
-            loops.push(crate::store::Section {
-                a: (l.a - off).max(0.0),
-                b: l.b - off,
-                from: friend.clone(),
-                group: group.clone(),
-                ..l.clone()
-            });
+        loops.retain(|l| !theirs.contains(&l.from));
+        for (who, group, off, n) in &put {
+            for l in n.loops.iter().filter(|l| l.b - off > 0.0) {
+                loops.push(crate::store::Section { a: (l.a - off).max(0.0), b: l.b - off, from: who.clone(), group: group.clone(), ..l.clone() });
+            }
         }
         if loops.is_empty() {
             self.store.sections.remove(&here);
         }
         let marks = self.store.marks.entry(here).or_default();
-        marks.retain(|m| m.from != friend);
-        for m in theirs.marks.iter().filter(|m| m.t - off >= 0.0) {
-            marks.push(crate::store::Bookmark { t: m.t - off, from: friend.clone(), ..m.clone() });
+        marks.retain(|m| !theirs.contains(&m.from));
+        for (who, _, off, n) in &put {
+            for m in n.marks.iter().filter(|m| m.t - off >= 0.0) {
+                marks.push(crate::store::Bookmark { t: m.t - off, from: who.clone(), ..m.clone() });
+            }
         }
         marks.sort_by(|a, b| a.t.total_cmp(&b.t));
         if marks.is_empty() {
             self.store.marks.remove(&here);
         }
-        if !theirs.loops.is_empty() || !theirs.marks.is_empty() {
+        if put.iter().any(|p| !p.3.loops.is_empty() || !p.3.marks.is_empty()) {
             if let Some(v) = self.store.playlists[pi].items.iter().find(|v| v.id == here).cloned() {
                 self.store.songs.entry(here).or_insert(v);
             }
@@ -607,16 +649,13 @@ impl App {
         self.store_dirty = true;
     }
 
-    /// The friend's loops and bookmarks taken off song `here`.
-    fn drop_theirs(&mut self, here: i64, friend: &str) {
-        if friend.is_empty() {
-            return;
-        }
+    /// Everyone else's loops and bookmarks taken off song `here` (yours stay).
+    fn drop_theirs(&mut self, here: i64) {
         if let Some(l) = self.store.sections.get_mut(&here) {
-            l.retain(|l| l.from != friend);
+            l.retain(|l| l.from.is_empty());
         }
         if let Some(m) = self.store.marks.get_mut(&here) {
-            m.retain(|m| m.from != friend);
+            m.retain(|m| m.from.is_empty());
         }
     }
 
@@ -629,6 +668,8 @@ impl App {
                 code: shared::tidy(&shared::new_code()).unwrap_or_default(),
                 me: format!("{:016x}", shared::random()),
                 named: true,
+                owner: true,
+                locked: true,
                 ..Default::default()
             });
             self.store_dirty = true;
@@ -666,6 +707,22 @@ impl App {
         self.set_note("JOINED. THE SONGS COME IN WHEN YOUR FRIEND'S BACKLINE IS OPEN");
     }
 
+    /// ONLY I REMOVE SONGS (a list shared from here), on or off: the friend's Backline is told at once.
+    pub(crate) fn shared_lock(&mut self, pi: usize) {
+        let Some(sh) = self.sh(pi).filter(|s| s.owner) else { return };
+        sh.locked = !sh.locked;
+        let code = sh.code.clone();
+        self.shared_hellos.remove(&code);
+        self.store_dirty = true;
+    }
+
+    /// Whether song `id` in shared list `pi` may be taken out here: always, but in a friend's list that only they take
+    /// songs out of, only the ones you put in.
+    pub(crate) fn shared_can_remove(&self, pi: usize, id: i64) -> bool {
+        let Some(sh) = self.store.playlists.get(pi).and_then(|p| p.shared.as_ref()) else { return true };
+        !sh.locked || sh.owner || self.shared_song(pi, id).is_none_or(|s| s.facts.from == sh.me)
+    }
+
     /// STOP SHARING: the list stays here as it is, no longer kept the same as the friend's.
     pub(crate) fn shared_stop(&mut self, pi: usize) {
         if let Some(pl) = self.store.playlists.get_mut(pi) {
@@ -690,6 +747,7 @@ impl App {
         self.shared_link.clear();
         self.shared_adding = true;
         let by = self.shared_name.trim().to_string();
+        let from = self.store.playlists[pi].shared.as_ref().map(|s| s.me.clone()).unwrap_or_default();
         let api = self.api.clone();
         let ctx = self.ctx.clone();
         let _ = std::thread::Builder::new().name("shared lists: reading a link".into()).spawn(move || {
@@ -726,7 +784,7 @@ impl App {
                     })
                     .ok_or_else(|| "Couldn't find that song on Tidal.".to_string()),
             };
-            lock(&PASTED).push((code, r.map(|f| (key, Facts { by, added, ..f }))));
+            lock(&PASTED).push((code, r.map(|f| (key, Facts { by, from, added, ..f }))));
             ctx.request_repaint();
         });
     }
@@ -759,6 +817,17 @@ impl App {
         self.store.playlists.get(pi)?.shared.as_ref()?.songs.values().find(|s| s.here == id)
     }
 
+    /// Who put song `id` in shared list `pi`, when it wasn't you: the name they go by now, else the one they had.
+    pub(crate) fn shared_added_by(&self, pi: usize, id: i64) -> Option<String> {
+        let sh = self.store.playlists.get(pi)?.shared.as_ref()?;
+        let f = &self.shared_song(pi, id)?.facts;
+        if f.from.is_empty() || f.from == sh.me {
+            return None;
+        }
+        let name = sh.people.get(&f.from).filter(|n| !n.is_empty()).unwrap_or(&f.by);
+        Some(if name.is_empty() { "a friend".to_string() } else { name.clone() })
+    }
+
     /// Songs in shared list `pi` not found here (their names).
     pub(crate) fn shared_lost(&self, pi: usize) -> Vec<(String, Facts)> {
         let Some(sh) = self.store.playlists.get(pi).and_then(|p| p.shared.as_ref()) else { return Vec::new() };
@@ -778,7 +847,10 @@ fn hello_of(pl: &crate::store::Playlist) -> Wire {
         name: if sh.named { pl.name.clone() } else { String::new() },
         songs: sh.songs.keys().cloned().collect(),
         gone: sh.gone.iter().map(|(k, at)| (k.clone(), *at)).collect(),
-        theirs: sh.songs.iter().filter(|(_, s)| s.theirs.at > 0).map(|(k, s)| (k.clone(), s.theirs.at)).collect(),
+        theirs: Vec::new(),
+        heard: sh.songs.iter().flat_map(|(k, s)| s.notes.iter().map(move |(who, n)| (who.clone(), k.clone(), n.at))).collect(),
+        owner: sh.owner,
+        locked: sh.owner && sh.locked,
     }
 }
 
@@ -800,7 +872,7 @@ mod tests {
         assert_eq!(song_key(&t), "tidal:77");
         assert_eq!(song_key(&y), "yt:dQw4w9WgXcQ");
         assert_eq!(song_key(&f), "song:joepass - stellabystarlight");
-        let facts = facts_of(&t, "Dan");
+        let facts = facts_of(&t, "Dan", "a1");
         assert_eq!(item_of(&facts, true).map(|v| (v.kind, v.id)), Some(("tidal".to_string(), 77)));
         // (no Tidal here, nothing found on YouTube yet: not in the list yet)
         assert!(item_of(&facts, false).is_none());

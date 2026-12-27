@@ -248,6 +248,11 @@ impl App {
                 Some((a, b)) => format!("LOOP: {} ({}-{})  {}", v.loop_name, fmt_time(a), fmt_time(b), v.title),
                 None => v.title.clone(),
             };
+            // (a shared list: who put it in, when it wasn't you)
+            let title = match self.shared_added_by(pi, v.id) {
+                Some(by) => format!("{}  ·  {}", title, by),
+                None => title,
+            };
             let len = v.loop_ab.map_or(v.dur, |(a, b)| b - a);
             let r = list_row(
                 ui,
@@ -263,6 +268,7 @@ impl App {
                 acts.push(Action::ToggleLike(v.to_track()));
             }
             let facts = self.shared_song(pi, v.id).map(|s| s.facts.clone());
+            let can_remove = self.shared_can_remove(pi, v.id);
             if let Some(r) = r {
                 if let (true, true, Some(f)) = (r.clicked(), spotify, &facts) {
                     crate::views::open_link(&crate::shared_ops::open_link(f, "spotify"));
@@ -302,7 +308,7 @@ impl App {
                             }
                         }
                     }
-                    if menu_item(ui, "Remove from This Playlist") {
+                    if can_remove && menu_item(ui, "Remove from This Playlist") {
                         acts.push(Action::PlaylistRemove(pi, k));
                         ui.close_menu();
                     }
@@ -318,14 +324,16 @@ impl App {
     /// whether a click opens songs in Spotify.
     fn shared_rows(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, pi: usize) -> bool {
         let Some(sh) = self.store.playlists[pi].shared.as_ref() else { return false };
-        let (code, friend, spotify, joined) = (sh.code.clone(), sh.friend.clone(), sh.in_spotify, !sh.friend_id.is_empty());
+        let (code, spotify, owner, locked) = (sh.code.clone(), sh.in_spotify, sh.owner, sh.locked);
+        // (everyone in it, by the name they go by; one who typed none is "a friend")
+        let names: Vec<String> =
+            sh.people.values().map(|n| if n.is_empty() { "A FRIEND".to_string() } else { n.to_uppercase() }).collect();
         ui.add_space(6.0);
-        let who = match (joined, friend.is_empty()) {
-            (false, _) => "SHARED · WAITING FOR YOUR FRIEND".to_string(),
-            (true, true) => "SHARED WITH A FRIEND".to_string(),
-            _ => format!("SHARED WITH {}", friend.to_uppercase()),
-        };
+        let who = if names.is_empty() { "SHARED · WAITING FOR YOUR FRIEND".to_string() } else { format!("SHARED WITH {}", names.join(", ")) };
         title_line(ui, &who, 2.0, pal().accent);
+        if locked && !owner {
+            title_line(ui, "You can add songs and remove the ones you added", 2.0, pal().ink2);
+        }
         ui.horizontal_wrapped(|ui| {
             if retro_btn(ui, &format!("CODE {}", crate::shared::pretty(&code)), false)
                 .tip("Copy the code · Your friend types it under JOIN in their Backline")
@@ -334,11 +342,19 @@ impl App {
                 acts.push(Action::SharedCopy(pi));
             }
             let (rect, _) = ui.allocate_exact_size(Vec2::new(200.0, bh()), Sense::hover());
-            if field(ui, &mut self.ed, crate::tools::F_SHARE_NAME, &mut self.shared_name, rect, "Your name", false).changed {
+            if field(ui, &mut self.ed, crate::tools::F_SHARE_NAME, &mut self.shared_name, rect, "Your name (the others see it)", false).changed {
                 self.dirty = true;
             }
             if retro_btn(ui, "OPEN SONGS IN SPOTIFY", spotify).tip("A click opens the song in Spotify instead of playing it here").clicked() {
                 acts.push(Action::SharedSpotify(pi));
+            }
+            // (shared from here: your friend adds songs, and takes out only the ones they added)
+            if owner
+                && retro_btn(ui, "ONLY I REMOVE SONGS", locked)
+                    .tip("Your friend can add songs and remove the ones they added, not yours")
+                    .clicked()
+            {
+                acts.push(Action::SharedLock(pi));
             }
             if retro_btn(ui, "STOP SHARING", false).tip("Keep the songs here, no longer the same as your friend's").clicked() {
                 acts.push(Action::SharedStop(pi));

@@ -69,10 +69,17 @@ impl App {
                 }
             }
         }
-        // (BACKLINE_SHARE_DROP=1: the last song of the first shared list taken out)
-        if std::env::var_os("BACKLINE_SHARE_DROP").is_some() {
+        // (BACKLINE_SHARE_DROP=1: the last song of the first shared list taken out; =<video>: that YouTube song)
+        if let Ok(d) = std::env::var("BACKLINE_SHARE_DROP") {
             if let Some(p) = app.store.playlists.iter_mut().find(|p| p.shared.is_some()) {
-                p.items.pop();
+                match p.items.iter().position(|v| v.src == d) {
+                    Some(i) => {
+                        p.items.remove(i);
+                    }
+                    None => {
+                        p.items.pop();
+                    }
+                }
             }
         }
         if let Ok(c) = std::env::var("BACKLINE_SHARE_JOIN") {
