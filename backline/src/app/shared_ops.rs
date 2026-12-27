@@ -345,7 +345,7 @@ impl App {
     fn shared_in(&mut self, pi: usize, p: Packet) {
         let Some(sh) = self.sh(pi) else { return };
         // (this side's own, heard back)
-        if p.from == sh.me {
+        if p.from == sh.me || sh.was.contains(&p.from) {
             return;
         }
         let who = p.from.clone();
@@ -353,6 +353,11 @@ impl App {
         let renamed = sh.people.get(&who).is_none_or(|n| !name.is_empty() && *n != name);
         if renamed {
             sh.people.insert(who.clone(), name);
+        }
+        sh.left.remove(&who);
+        // (a list just joined with a NEW CODE, by its sharer's Hello: the list you had from them takes the new code)
+        if p.wires.iter().any(|w| matches!(w, Wire::Hello { owner: true, .. })) && self.shared_adopt(pi, &who) {
+            return;
         }
         let mut reply = Vec::new();
         for w in p.wires {
@@ -364,6 +369,18 @@ impl App {
                     if s.notes.get(&who).is_none_or(|n| notes.at > n.at) {
                         s.notes.insert(who.clone(), notes);
                         self.shared_put_theirs(pi, &key);
+                    }
+                }
+                Wire::Moved { was } => {
+                    if let Some(sh) = self.sh(pi) {
+                        sh.people.remove(&was);
+                        for s in sh.songs.values_mut() {
+                            s.notes.remove(&was);
+                            s.shifts.remove(&was);
+                            if s.facts.from == was {
+                                s.facts.from = who.clone();
+                            }
+                        }
                     }
                 }
                 Wire::Hello { name, songs, gone, heard, owner, locked, .. } => {
@@ -592,7 +609,7 @@ impl App {
     fn shared_put_theirs(&mut self, pi: usize, key: &str) {
         let Some(pl) = self.store.playlists.get_mut(pi) else { return };
         let Some(sh) = pl.shared.as_mut() else { return };
-        let people = sh.people.clone();
+        let (people, left) = (sh.people.clone(), sh.left.clone());
         let Some(s) = sh.songs.get_mut(key) else { return };
         if s.here == 0 {
             return;
@@ -616,7 +633,7 @@ impl App {
                     }
                 }
             };
-            let name = people.get(who).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| "Friend".to_string());
+            let name = people.get(who).or_else(|| left.get(who)).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| "Friend".to_string());
             put.push((who.clone(), format!("{}'s", name), off, n.clone()));
         }
         let theirs: HashSet<String> = put.iter().map(|p| p.0.clone()).collect();
@@ -705,6 +722,76 @@ impl App {
         self.shared_join.clear();
         self.store_dirty = true;
         self.set_note("JOINED. THE SONGS COME IN WHEN YOUR FRIEND'S BACKLINE IS OPEN");
+    }
+
+    /// NEW CODE (a list shared from here): the list goes on under a new code (copied), the old one no longer heard.
+    /// Whoever you send it to types it under JOIN, and the list they had takes it (`shared_adopt`); the others stop
+    /// getting changes.
+    pub(crate) fn shared_new_code(&mut self, pi: usize) {
+        let Some(sh) = self.sh(pi).filter(|s| s.owner) else { return };
+        let old = std::mem::replace(&mut sh.code, shared::tidy(&shared::new_code()).unwrap_or_default());
+        let people = std::mem::take(&mut sh.people);
+        sh.left.extend(people);
+        sh.hello_at = 0;
+        self.shared_hellos.remove(&old);
+        self.store_dirty = true;
+        let code = self.sh(pi).map(|s| shared::pretty(&s.code)).unwrap_or_default();
+        self.ctx.output_mut(|o| o.copied_text = code.clone());
+        self.set_note(&format!("NEW CODE COPIED: {}. SEND IT TO THE PEOPLE YOU WANT TO KEEP", code));
+    }
+
+    /// List `pi`, just joined with a code, hearing from `who` who shared it: when you already have a list from them
+    /// (they made a NEW CODE for it), that one takes the new code and what came into `pi` so far, and `pi` goes. True
+    /// when it did.
+    fn shared_adopt(&mut self, pi: usize, who: &str) -> bool {
+        let Some(pl) = self.store.playlists.get(pi) else { return false };
+        let Some(sh) = pl.shared.as_ref() else { return false };
+        if sh.owner || sh.named {
+            return false;
+        }
+        let (code, was, songs, items) = (sh.code.clone(), sh.me.clone(), sh.songs.clone(), pl.items.clone());
+        let Some(pj) = (0..self.store.playlists.len()).find(|&j| {
+            j != pi
+                && self.store.playlists[j].shared.as_ref().is_some_and(|s| !s.owner && (s.people.contains_key(who) || s.left.contains_key(who)))
+        }) else {
+            return false;
+        };
+        let pl = &mut self.store.playlists[pj];
+        if let Some(s) = pl.shared.as_mut() {
+            let old = std::mem::replace(&mut s.code, code);
+            s.hello_at = 0;
+            s.was.push(was.clone());
+            s.people.remove(&was);
+            self.shared_hellos.remove(&old);
+            // (songs that came in, or you added, while it was a list of its own)
+            for (k, mut song) in songs {
+                if song.facts.from == was {
+                    song.facts.from = s.me.clone();
+                }
+                if s.songs.contains_key(&k) {
+                    continue;
+                }
+                if let Some(v) = items.iter().find(|v| v.id == song.here && song.here != 0) {
+                    if !pl.items.iter().any(|x| x.id == v.id) {
+                        pl.items.push(v.clone());
+                    }
+                }
+                s.songs.insert(k, song);
+            }
+        }
+        let name = self.store.playlists[pj].name.clone();
+        self.store.playlists.remove(pi);
+        let pj = if pj > pi { pj - 1 } else { pj };
+        self.pl_open = match self.pl_open {
+            Some(o) if o == pi => Some(pj),
+            Some(o) if o > pi => Some(o - 1),
+            o => o,
+        };
+        self.store_dirty = true;
+        self.set_note(&format!("BACK IN {}", name.to_uppercase()));
+        // (the others: the number the new list used was this one)
+        self.shared_send(pj, vec![Wire::Moved { was }]);
+        true
     }
 
     /// ONLY I REMOVE SONGS (a list shared from here), on or off: the friend's Backline is told at once.
@@ -824,7 +911,7 @@ impl App {
         if f.from.is_empty() || f.from == sh.me {
             return None;
         }
-        let name = sh.people.get(&f.from).filter(|n| !n.is_empty()).unwrap_or(&f.by);
+        let name = sh.people.get(&f.from).or_else(|| sh.left.get(&f.from)).filter(|n| !n.is_empty()).unwrap_or(&f.by);
         Some(if name.is_empty() { "a friend".to_string() } else { name.clone() })
     }
 

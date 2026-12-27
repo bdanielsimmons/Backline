@@ -274,6 +274,7 @@ pub(crate) enum Action {
     SharedAdd(usize, String),
     SharedSpotify(usize),
     SharedLock(usize),
+    SharedNewCode(usize),
     RemoveList(usize),
     YtKeep(i64),
     ScBrowser,
@@ -1965,6 +1966,7 @@ impl App {
             Action::SharedJoin(code) => self.shared_join(&code),
             Action::SharedAdd(pi, link) => self.shared_add(pi, &link),
             Action::SharedLock(pi) => self.shared_lock(pi),
+            Action::SharedNewCode(pi) => self.shared_new_code(pi),
             Action::SharedSpotify(pi) => {
                 if let Some(sh) = self.store.playlists.get_mut(pi).and_then(|p| p.shared.as_mut()) {
                     sh.in_spotify = !sh.in_spotify;

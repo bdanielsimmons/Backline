@@ -82,6 +82,15 @@ impl App {
                 }
             }
         }
+        // (BACKLINE_SHARE_NEWCODE=<code>: the first list shared from here goes on under that code, as NEW CODE)
+        if let Some(code) = std::env::var("BACKLINE_SHARE_NEWCODE").ok().and_then(|c| crate::shared::tidy(&c)) {
+            if let Some(pi) = app.store.playlists.iter().position(|p| p.shared.as_ref().is_some_and(|s| s.owner)) {
+                app.shared_new_code(pi);
+                if let Some(sh) = app.store.playlists[pi].shared.as_mut() {
+                    sh.code = code;
+                }
+            }
+        }
         if let Ok(c) = std::env::var("BACKLINE_SHARE_JOIN") {
             app.shared_join(&c);
             if let (Ok(link), Some(pi)) = (std::env::var("BACKLINE_SHARE_ADD"), app.pl_open) {

@@ -329,7 +329,7 @@ impl App {
         let names: Vec<String> =
             sh.people.values().map(|n| if n.is_empty() { "A FRIEND".to_string() } else { n.to_uppercase() }).collect();
         ui.add_space(6.0);
-        let who = if names.is_empty() { "SHARED · WAITING FOR YOUR FRIEND".to_string() } else { format!("SHARED WITH {}", names.join(", ")) };
+        let who = if names.is_empty() { "SHARED · WAITING FOR SOMEONE TO JOIN".to_string() } else { format!("SHARED WITH {}", names.join(", ")) };
         title_line(ui, &who, 2.0, pal().accent);
         if locked && !owner {
             title_line(ui, "You can add songs and remove the ones you added", 2.0, pal().ink2);
@@ -355,6 +355,26 @@ impl App {
                     .clicked()
             {
                 acts.push(Action::SharedLock(pi));
+            }
+            // (shared from here: a new code, the old one stops working; asked twice)
+            if owner {
+                let sure_key = egui::Id::new("shared_new_code");
+                let now = ui.input(|i| i.time);
+                let sure = ui.ctx().data(|d| d.get_temp::<(usize, f64)>(sure_key)).is_some_and(|(i, t)| i == pi && now - t < 4.0);
+                if retro_btn(ui, if sure { "CLICK AGAIN FOR A NEW CODE" } else { "NEW CODE" }, sure)
+                    .tip("The old code stops working · Send the new one to the people you want to keep")
+                    .clicked()
+                {
+                    if sure {
+                        ui.ctx().data_mut(|d| d.remove::<(usize, f64)>(sure_key));
+                        acts.push(Action::SharedNewCode(pi));
+                    } else {
+                        ui.ctx().data_mut(|d| d.insert_temp(sure_key, (pi, now)));
+                    }
+                }
+                if sure {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                }
             }
             if retro_btn(ui, "STOP SHARING", false).tip("Keep the songs here, no longer the same as your friend's").clicked() {
                 acts.push(Action::SharedStop(pi));

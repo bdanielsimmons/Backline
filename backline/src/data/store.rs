@@ -252,8 +252,14 @@ pub struct Playlist {
 pub struct Shared {
     pub code: String,
     pub me: String,
-    /// everyone else in it: their number for it (their messages say it) and the name they go by
+    /// everyone else in it: their number for it (their messages say it) and the name they go by; and the ones in it
+    /// before NEW CODE who haven't joined again (their names kept for their loops here)
     pub people: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub left: BTreeMap<String, String>,
+    /// numbers this side went by before (a list joined again with a NEW CODE): their messages are this side's own
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<String>,
     /// it has its name: shared from here, or joined and the friend's name for it has come
     pub named: bool,
     /// shared from here (not joined); only the one who shared it takes out songs the friend didn't put in (ONLY I

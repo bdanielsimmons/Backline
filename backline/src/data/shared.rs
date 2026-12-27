@@ -94,6 +94,9 @@ pub enum Wire {
     Gone { key: String, at: i64 },
     /// the sender's own loops and bookmarks on a song
     Notes { key: String, notes: Notes },
+    /// the sender was `was` a moment ago (a list joined again with a NEW CODE: the list they had took the code, and
+    /// the number the new one used is forgotten)
+    Moved { was: String },
     /// what the sender has: the list's name, its songs, the songs taken out (and when), when the notes it has from each
     /// of the others last changed (`heard`: their number, the song, when; each sends what's newer), whether the sender
     /// shared it, and (from the one who shared it) whether only they take out songs the others didn't put in
