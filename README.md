@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Shared playlists: New Code, to keep sharing with only the people you choose
 - Shared playlists: groups, who added each song, and the one who shared it decides who removes songs
 - Shared playlists: share a playlist with a friend by code; it stays the same in both Backlines, loops and bookmarks included, Tidal and Spotify users together
 - Browse Visualizers: a picture of every visualizer, live preview when you point at one, search and stars
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Right-click Studio's terrain: Visualizer Settings, with a live preview: Wider Land, Walls, a Horizon with hills and a sun, and Night
 - Dropbox in Files: browse your Dropbox, play songs and videos, download them to Files
 - Export as WAV, FLAC, MP3 or M4A, and pick which sound track of a video plays
-- Pick your instrument in Preferences: sax, trumpet, bass and more get every line, scale and chord in their own key and clef, and the Chart in their key
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
