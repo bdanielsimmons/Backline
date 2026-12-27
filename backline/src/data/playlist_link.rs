@@ -75,6 +75,30 @@ fn spotify_id(url: &str) -> Option<String> {
     Some(id).filter(|s| !s.is_empty())
 }
 
+/// A Spotify song's id, from its link ("open.spotify.com/track/...", "spotify:track:...").
+pub fn spotify_track_id(url: &str) -> Option<String> {
+    let u = url.trim();
+    if !u.contains("spotify.com/") && !u.starts_with("spotify:") {
+        return None;
+    }
+    let at = u.find("track/").map(|i| i + 6).or_else(|| u.find("track:").map(|i| i + 6))?;
+    let id: String = u[at..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    Some(id).filter(|s| s.len() >= 10)
+}
+
+/// A Spotify song from its shared player page: its name, who's on it, its length.
+pub fn spotify_track(id: &str) -> Result<Song, String> {
+    let html = page(&format!("https://open.spotify.com/embed/track/{}", id))?;
+    script_json(&html, "__NEXT_DATA__").and_then(|v| spotify_song(&v)).ok_or_else(|| "Couldn't read that Spotify song's page.".to_string())
+}
+
+fn spotify_song(v: &Value) -> Option<Song> {
+    let e = &v["props"]["pageProps"]["state"]["data"]["entity"];
+    let title = e["name"].as_str().or_else(|| e["title"].as_str()).filter(|t| !t.is_empty())?.to_string();
+    let artists = e["artists"].as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str()).map(String::from).collect()).unwrap_or_default();
+    Some(Song { title, artists, album: String::new(), dur: e["duration"].as_f64().unwrap_or(0.0) as f32 / 1000.0 })
+}
+
 /// The page, as a browser gets it.
 fn page(url: &str) -> Result<String, String> {
     crate::api::guard()?;
@@ -298,7 +322,7 @@ fn on_tidal(api: &Api, song: &Song) -> Option<Track> {
 }
 
 /// The song on YouTube: a clip with its title in the name, the nearest in length; else the first one.
-fn on_youtube(song: &Song) -> Option<Ext> {
+pub(crate) fn on_youtube(song: &Song) -> Option<Ext> {
     let artist = song.artists.first().cloned().unwrap_or_default();
     let list = crate::sources::yt_search(&format!("{} {}", core(&song.title), artist)).ok()?;
     let want = core(&song.title);
@@ -397,6 +421,17 @@ pub fn import(api: &Api, url: &str, step: impl Fn(String)) -> Result<Imported, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spotify_song_link_and_page_read() {
+        assert_eq!(spotify_track_id("https://open.spotify.com/intl-de/track/4uLU6hMCjMI75M1A2tKUQC?si=abc").as_deref(), Some("4uLU6hMCjMI75M1A2tKUQC"));
+        assert_eq!(spotify_track_id("spotify:track:4uLU6hMCjMI75M1A2tKUQC").as_deref(), Some("4uLU6hMCjMI75M1A2tKUQC"));
+        assert_eq!(spotify_track_id("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"), None);
+        let v = serde_json::json!({"props": {"pageProps": {"state": {"data": {"entity": {
+            "name": "Take Five", "artists": [{"name": "The Dave Brubeck Quartet"}], "duration": 324000}}}}}});
+        let s = spotify_song(&v).unwrap();
+        assert_eq!((s.title.as_str(), s.artists[0].as_str(), s.dur), ("Take Five", "The Dave Brubeck Quartet", 324.0));
+    }
 
     fn track(id: i64, title: &str, artist: &str, album: &str, dur: f32) -> Track {
         Track {

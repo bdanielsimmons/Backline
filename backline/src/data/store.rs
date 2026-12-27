@@ -239,6 +239,53 @@ pub struct Playlist {
     pub seen: Vec<String>,
     /// when it was last checked for new songs (unix seconds)
     pub checked: i64,
+    /// shared with a friend's Backline (data/shared.rs): its code and what both sides know of its songs
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<Shared>,
+}
+
+/// A playlist shared with a friend (SHARE WITH A FRIEND, or joined with their code): the code (its key is made from
+/// it), this side's own number for it, the friend's, each song's shared facts by its key, the songs taken out (by
+/// key, and when), and how a click plays here.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Shared {
+    pub code: String,
+    pub me: String,
+    /// the friend's number for it (their messages say it) and the name they go by
+    pub friend_id: String,
+    pub friend: String,
+    /// it has its name: shared from here, or joined and the friend's name for it has come
+    pub named: bool,
+    pub songs: BTreeMap<String, SharedSong>,
+    pub gone: BTreeMap<String, i64>,
+    /// a click on a song opens it in Spotify instead of playing it here
+    pub in_spotify: bool,
+    /// when this side last said what it has (seconds since 1970)
+    pub hello_at: i64,
+}
+
+/// A song in a shared playlist: what both sides know of it; which song in the list it is here (its id; 0 while it's
+/// being found here); when your own loops, bookmarks and note on it were last sent, and what they were; the friend's,
+/// as they last sent them.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct SharedSong {
+    pub facts: crate::shared::Facts,
+    pub here: i64,
+    pub mine_at: i64,
+    pub mine_hash: u64,
+    pub theirs: crate::shared::Notes,
+    /// the first half minute of the copy played here (`Notes::sketch`), once it has played
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sketch: String,
+    /// how much later the friend's copy has the same moment (seconds: their times less this are here's), and what it
+    /// was worked out from
+    pub offset: f32,
+    pub offset_of: u64,
+    /// looked for here (on Tidal or YouTube), and not found
+    pub looked: bool,
+    pub lost: bool,
 }
 
 /// A playlist link kept for later: SoundCloud or YouTube (`kind` = "sc" | "yt").
@@ -426,6 +473,9 @@ pub struct Section {
     pub group: String,
     /// starred: one that matters to you (a gig coming up, a part not to forget)
     pub fav: bool,
+    /// a friend's, from a shared playlist (their number for it there); empty for your own
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
 }
 
 /// A bookmark on a song's waveform: where, its colour, a name if you gave it one, and your note on it.
@@ -440,6 +490,9 @@ pub struct Bookmark {
     /// the day it was set (empty for one set before this was kept, until the song's last play fills it in)
     #[serde(skip_serializing_if = "String::is_empty")]
     pub saved: String,
+    /// a friend's, from a shared playlist (as a loop's)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

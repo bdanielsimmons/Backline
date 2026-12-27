@@ -511,6 +511,16 @@ app_state! {
     new_pl: String,
     /// LISTS > PLAYLISTS: a playlist link pasted in, and whether one is being read
     pl_link: String,
+    /// shared playlists (app/shared_ops.rs): the name you go by in them, the last message heard (seconds since
+    /// 1970), when they were last looked at for changes, when this side last said what it has in each (by code),
+    /// a friend's code being typed, a song link being pasted, and whether one is being read
+    shared_name: String,
+    shared_since: i64,
+    shared_looked: f64,
+    shared_hellos: std::collections::HashMap<String, f64>,
+    shared_join: String,
+    shared_link: String,
+    shared_adding: bool,
     pl_importing: bool,
     /// your playlists from Apple's Music app (a Mac): being brought in; offered once (the offer showing now)
     music_importing: bool,

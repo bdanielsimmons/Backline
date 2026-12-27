@@ -99,6 +99,8 @@ impl eframe::App for App {
         // Ambient Color follows the cover playing; Now Playing's blurred cover too
         self.ambient_tick();
         self.np_blur_tick();
+        // (shared playlists: what came from the friend, what changed here)
+        self.shared_tick();
         // (a test copy says how often its main window draws, every few seconds)
         if hidden_test_copy() {
             static DRAWN: std::sync::Mutex<(u32, f64)> = std::sync::Mutex::new((0, 0.0));

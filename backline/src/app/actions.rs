@@ -265,6 +265,14 @@ pub(crate) enum Action {
     PlaylistMove(usize, usize, i32),
     PlaylistDelete(usize),
     PlaylistOpen(Option<usize>),
+    /// shared playlists: share one (a code made, copied), copy its code, stop sharing it, join a friend's by code,
+    /// add a song by its link, a click opening songs in Spotify or not
+    SharedStart(usize),
+    SharedCopy(usize),
+    SharedStop(usize),
+    SharedJoin(String),
+    SharedAdd(usize, String),
+    SharedSpotify(usize),
     RemoveList(usize),
     YtKeep(i64),
     ScBrowser,
@@ -1919,6 +1927,7 @@ impl App {
                         link: d.link.clone(),
                         seen: d.seen.clone(),
                         checked,
+                        shared: None,
                     });
                     // made from the LISTS page: open it there; from anywhere else, stay where you are
                     if self.sec == Sec::Lists {
@@ -1948,6 +1957,17 @@ impl App {
                     return;
                 }
                 self.apply(Action::PlaylistNewFrom(name, tracks, false));
+            }
+            Action::SharedStart(pi) => self.shared_start(pi),
+            Action::SharedCopy(pi) => self.shared_copy(pi),
+            Action::SharedStop(pi) => self.shared_stop(pi),
+            Action::SharedJoin(code) => self.shared_join(&code),
+            Action::SharedAdd(pi, link) => self.shared_add(pi, &link),
+            Action::SharedSpotify(pi) => {
+                if let Some(sh) = self.store.playlists.get_mut(pi).and_then(|p| p.shared.as_mut()) {
+                    sh.in_spotify = !sh.in_spotify;
+                    self.store_dirty = true;
+                }
             }
             Action::PlaylistRemove(pi, ti) => {
                 if let Some(p) = self.store.playlists.get_mut(pi) {

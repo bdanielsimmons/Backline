@@ -1612,6 +1612,11 @@ impl Api {
             .find(|a| a.kind == Kind::Artist && a.id != not_id && a.title.eq_ignore_ascii_case(name) && !a.image.is_empty())
     }
 
+    /// One Tidal track, from its id (a pasted Tidal link).
+    pub fn track(&self, id: i64) -> Res<Track> {
+        parse_track(&self.get(&format!("/tracks/{}", id), &[])?).ok_or_else(|| "no such track".to_string())
+    }
+
     /// The album, the artist or the radio of a track, from just its id (works for any Tidal track, saved ones too).
     pub fn track_page(&self, id: i64, to: GoTo) -> Res<Page> {
         let t = self.get(&format!("/tracks/{}", id), &[])?;

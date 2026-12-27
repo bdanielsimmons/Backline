@@ -36,6 +36,16 @@ impl App {
                 acts.push(Action::PlaylistImport(self.pl_link.trim().to_string()));
             }
         });
+        // a friend's shared playlist, by the code they sent
+        ui.horizontal_wrapped(|ui| {
+            let w = (ui.available_width() - 78.0).max(80.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
+            let o = field(ui, &mut self.ed, crate::tools::F_SHARE_JOIN, &mut self.shared_join, rect, "Code for a friend's shared playlist", false);
+            let go = retro_btn_w(ui, "JOIN", 70.0, false).tip("Join a friend's shared playlist · It stays the same in both Backlines").clicked();
+            if (o.enter || go) && !self.shared_join.trim().is_empty() {
+                acts.push(Action::SharedJoin(self.shared_join.trim().to_string()));
+            }
+        });
         // (a Mac: your playlists in Apple's Music app, brought in)
         if cfg!(target_os = "macos") {
             ui.horizontal_wrapped(|ui| {
@@ -83,9 +93,17 @@ impl App {
             crate::row_art(&cover);
             crate::row_names(&pl.name, "", &pl.name);
             let link = pl.link.clone();
-            if let Some(r) =
-                list_row(ui, row, Some(i + 1), || pl.name.clone(), || format!("{} tracks", n), RowState::Normal, false, false)
-            {
+            let shared = pl.shared.is_some();
+            if let Some(r) = list_row(
+                ui,
+                row,
+                Some(i + 1),
+                || pl.name.clone(),
+                || if shared { format!("shared · {} tracks", n) } else { format!("{} tracks", n) },
+                RowState::Normal,
+                false,
+                false,
+            ) {
                 if r.clicked() {
                     acts.push(Action::PlaylistOpen(Some(i)));
                 }
@@ -97,6 +115,19 @@ impl App {
                     // (the panel has its description and cover too)
                     if menu_item(ui, "Rename...") {
                         acts.push(Action::PlaylistEdit(i));
+                        ui.close_menu();
+                    }
+                    if shared {
+                        if menu_item(ui, "Copy Share Code") {
+                            acts.push(Action::SharedCopy(i));
+                            ui.close_menu();
+                        }
+                        if menu_item(ui, "Stop Sharing") {
+                            acts.push(Action::SharedStop(i));
+                            ui.close_menu();
+                        }
+                    } else if menu_item(ui, "Share with a Friend...") {
+                        acts.push(Action::SharedStart(i));
                         ui.close_menu();
                     }
                     if menu_item(ui, "Delete This Playlist") {
@@ -117,6 +148,13 @@ impl App {
             }
             if retro_btn(ui, "RENAME / EDIT", false).tip("Name, description and cover").clicked() {
                 acts.push(Action::PlaylistEdit(pi));
+            }
+            if self.store.playlists[pi].shared.is_none()
+                && retro_btn(ui, "SHARE WITH A FRIEND", false)
+                    .tip("Make a code to send a friend · The list, loops and bookmarks stay the same in both Backlines")
+                    .clicked()
+            {
+                acts.push(Action::SharedStart(pi));
             }
             // brought in from a link: songs added there since come in (checked by itself once a day when it's opened)
             if !self.store.playlists[pi].link.is_empty() {
@@ -168,11 +206,17 @@ impl App {
                 }
             });
         });
+        let spotify = self.shared_rows(ui, acts, pi);
         let items = self.store.playlists[pi].items.clone();
         title_line(ui, &format!("{} tracks (right-click one to move or remove it)", items.len()), 2.0, pal().ink2);
         ui.add_space(4.0);
         if items.is_empty() {
-            para(ui, "Empty. Right-click a song and choose ADD TO PLAYLIST.", pal().ink2);
+            if self.store.playlists[pi].shared.is_some() {
+                para(ui, "Songs come in while your friend's Backline is open. Paste a song link above to add one.", pal().ink2);
+            } else {
+                para(ui, "Empty. Right-click a song and choose ADD TO PLAYLIST.", pal().ink2);
+            }
+            self.shared_lost_rows(ui, pi);
             return;
         }
         let order = crate::tracks::sort_order(items.len(), |i, c| {
@@ -218,8 +262,11 @@ impl App {
             if crate::heart_clicked() {
                 acts.push(Action::ToggleLike(v.to_track()));
             }
+            let facts = self.shared_song(pi, v.id).map(|s| s.facts.clone());
             if let Some(r) = r {
-                if r.clicked() {
+                if let (true, true, Some(f)) = (r.clicked(), spotify, &facts) {
+                    crate::views::open_link(&crate::shared_ops::open_link(f, "spotify"));
+                } else if r.clicked() {
                     match v.loop_ab {
                         // a loop plays looping, from its start
                         Some(ab) => acts.push(Action::PlaySaved(v.clone(), Some(ab))),
@@ -246,6 +293,15 @@ impl App {
                     }
                     let ext = self.ext_of(v.id);
                     crate::link_item(ui, acts, crate::track_link(&t, ext.as_ref()));
+                    // (a shared song: in the other apps, its own page there or a search for it)
+                    if let Some(f) = &facts {
+                        for (app, label) in [("spotify", "Open in Spotify"), ("tidal", "Open in Tidal"), ("youtube", "Open in YouTube")] {
+                            if menu_item(ui, label) {
+                                crate::views::open_link(&crate::shared_ops::open_link(f, app));
+                                ui.close_menu();
+                            }
+                        }
+                    }
                     if menu_item(ui, "Remove from This Playlist") {
                         acts.push(Action::PlaylistRemove(pi, k));
                         ui.close_menu();
@@ -253,7 +309,88 @@ impl App {
                 });
             }
         }
+        self.shared_lost_rows(ui, pi);
         ui.add_space(20.0);
+    }
+
+    /// A shared playlist's rows under its cover: who it's shared with, its code, your name, a click opening songs in
+    /// Spotify, STOP SHARING, a box for a song link, and GET YT-DLP when songs can't play here without it. Returns
+    /// whether a click opens songs in Spotify.
+    fn shared_rows(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>, pi: usize) -> bool {
+        let Some(sh) = self.store.playlists[pi].shared.as_ref() else { return false };
+        let (code, friend, spotify, joined) = (sh.code.clone(), sh.friend.clone(), sh.in_spotify, !sh.friend_id.is_empty());
+        ui.add_space(6.0);
+        let who = match (joined, friend.is_empty()) {
+            (false, _) => "SHARED · WAITING FOR YOUR FRIEND".to_string(),
+            (true, true) => "SHARED WITH A FRIEND".to_string(),
+            _ => format!("SHARED WITH {}", friend.to_uppercase()),
+        };
+        title_line(ui, &who, 2.0, pal().accent);
+        ui.horizontal_wrapped(|ui| {
+            if retro_btn(ui, &format!("CODE {}", crate::shared::pretty(&code)), false)
+                .tip("Copy the code · Your friend types it under JOIN in their Backline")
+                .clicked()
+            {
+                acts.push(Action::SharedCopy(pi));
+            }
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(200.0, bh()), Sense::hover());
+            if field(ui, &mut self.ed, crate::tools::F_SHARE_NAME, &mut self.shared_name, rect, "Your name", false).changed {
+                self.dirty = true;
+            }
+            if retro_btn(ui, "OPEN SONGS IN SPOTIFY", spotify).tip("A click opens the song in Spotify instead of playing it here").clicked() {
+                acts.push(Action::SharedSpotify(pi));
+            }
+            if retro_btn(ui, "STOP SHARING", false).tip("Keep the songs here, no longer the same as your friend's").clicked() {
+                acts.push(Action::SharedStop(pi));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let w = (ui.available_width() - 110.0).max(80.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, bh()), Sense::hover());
+            let o = field(ui, &mut self.ed, crate::tools::F_SHARE_LINK, &mut self.shared_link, rect, "Paste a song link from Spotify, YouTube or Tidal", false);
+            let busy = self.shared_busy(&code);
+            let go = retro_btn_w(ui, if busy { "FINDING..." } else { "ADD SONG" }, 102.0, false).tip("Add the song for both of you").clicked();
+            if (o.enter || go) && !self.shared_link.trim().is_empty() && !self.shared_adding {
+                acts.push(Action::SharedAdd(pi, self.shared_link.trim().to_string()));
+            }
+        });
+        // (no Tidal here: the songs play from YouTube, which needs yt-dlp)
+        if !self.api.has_token() && crate::sources::ytdlp_path().is_none() {
+            ui.horizontal_wrapped(|ui| {
+                if retro_btn(ui, if self.yt_busy { "GETTING YT-DLP..." } else { "GET YT-DLP" }, false)
+                    .tip("The songs play here from YouTube, which needs yt-dlp (a free download)")
+                    .clicked()
+                    && !self.yt_busy
+                {
+                    acts.push(Action::GetYtDlp);
+                }
+            });
+        }
+        ui.add_space(4.0);
+        spotify
+    }
+
+    /// The songs in a shared playlist that weren't found here, each to open in Spotify or YouTube.
+    fn shared_lost_rows(&mut self, ui: &mut egui::Ui, pi: usize) {
+        let lost = self.shared_lost(pi);
+        if lost.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        title_line(ui, "NOT FOUND HERE YET", 2.0, pal().ink2);
+        for (k, f) in lost {
+            ui.horizontal_wrapped(|ui| {
+                ui.push_id(&k, |ui| {
+                    if retro_btn(ui, "SPOTIFY", false).tip("Open in Spotify").clicked() {
+                        crate::views::open_link(&crate::shared_ops::open_link(&f, "spotify"));
+                    }
+                    if retro_btn(ui, "YOUTUBE", false).tip("Open in YouTube").clicked() {
+                        crate::views::open_link(&crate::shared_ops::open_link(&f, "youtube"));
+                    }
+                });
+                title_line(ui, &format!("{} - {}", f.artist, f.title), 2.0, pal().ink2);
+            });
+        }
     }
 
     /// A Mac with a Music library, the first time (after the tour): an offer to bring in your playlists from Music.

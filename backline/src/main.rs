@@ -44,6 +44,8 @@ mod stem_ops;
 mod takes;
 #[path = "app/tune_ops.rs"]
 mod tune_ops;
+#[path = "app/shared_ops.rs"]
+mod shared_ops;
 #[path = "app/messages.rs"]
 mod messages;
 #[path = "app/settings.rs"]
@@ -138,6 +140,8 @@ mod store;
 mod sync;
 #[path = "data/relay.rs"]
 mod relay;
+#[path = "data/shared.rs"]
+mod shared;
 #[path = "data/theory.rs"]
 mod theory;
 #[path = "data/update.rs"]

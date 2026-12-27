@@ -154,6 +154,10 @@ pub const F_PITCH_FINE: u32 = 112;
 pub const F_TUNER_A: u32 = 113;
 /// the visualizer browser's find box
 pub const F_VIS_FIND: u32 = 114;
+/// shared playlists: a friend's code, a song link, your name
+pub const F_SHARE_JOIN: u32 = 115;
+pub const F_SHARE_LINK: u32 = 116;
+pub const F_SHARE_NAME: u32 = 117;
 
 impl App {
     /// A box you can type into. Shows `shown`; returns the typed text when you press Enter or click away.

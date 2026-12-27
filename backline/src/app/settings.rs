@@ -35,6 +35,8 @@ plain_settings! {
     vis_tune: crate::terrain::Tune => clean(),
     vis_faves: Vec<String>,
     vis_recent: Vec<String>,
+    shared_name: String,
+    shared_since: i64,
     spec_op: f32 => clamp(0.05, 0.8),
     art_op: f32 => clamp(0.5, 1.0),
     wv_h: f32,

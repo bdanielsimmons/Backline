@@ -1704,7 +1704,8 @@ fn itunes_art(v: &serde_json::Value) -> Vec<String> {
 }
 
 // ------------------------------------------------------------ tune lookup
-fn urlenc(s: &str) -> String {
+/// Text for a web address (every byte but letters, digits and -_.~ as %XX).
+pub fn urlenc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {

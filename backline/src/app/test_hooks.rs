@@ -32,6 +32,55 @@ impl App {
         if std::env::var_os("BACKLINE_PRACTICE").is_some() {
             app.practice = true;
         }
+        // (shared playlists, two test copies together: BACKLINE_SHARE_NAME=<name>, the name you go by;
+        // BACKLINE_SHARE_MAKE=<code>|<video>,<video>: a list of those YouTube videos shared under that code, with
+        // BACKLINE_SHARE_LOOP=<a>,<b>,<name> a loop on its first song; BACKLINE_SHARE_JOIN=<code>: that list joined,
+        // BACKLINE_SHARE_ADD=<link> a song link pasted into it)
+        if let Ok(n) = std::env::var("BACKLINE_SHARE_NAME") {
+            app.shared_name = n;
+        }
+        if let Ok(m) = std::env::var("BACKLINE_SHARE_MAKE") {
+            let (code, vids) = m.split_once('|').unwrap_or((m.as_str(), ""));
+            let code = crate::shared::tidy(code).unwrap_or_default();
+            if !app.store.playlists.iter().any(|p| p.shared.as_ref().is_some_and(|s| s.code == code)) {
+                let items: Vec<crate::store::Version> = vids
+                    .split(',')
+                    .filter(|v| !v.is_empty())
+                    .map(|v| crate::store::Version {
+                        kind: "yt".into(),
+                        id: crate::store::hash_id(&format!("yt:{}", v)),
+                        src: v.to_string(),
+                        title: format!("Clip {}", v),
+                        artist: "Test".into(),
+                        ..Default::default()
+                    })
+                    .collect();
+                let first = items.first().map(|v| v.id);
+                app.store.playlists.push(crate::store::Playlist { name: "Test Share".into(), items, ..Default::default() });
+                let pi = app.store.playlists.len() - 1;
+                app.shared_start(pi);
+                if let Some(sh) = app.store.playlists[pi].shared.as_mut() {
+                    sh.code = code;
+                }
+                let lp: Vec<String> = std::env::var("BACKLINE_SHARE_LOOP").unwrap_or_default().split(',').map(String::from).collect();
+                if let (Some(id), [a, b, name]) = (first, lp.as_slice()) {
+                    let (a, b) = (a.parse().unwrap_or(0.0), b.parse().unwrap_or(0.0));
+                    app.store.sections.entry(id).or_default().push(crate::store::Section { name: name.clone(), a, b, ..Default::default() });
+                }
+            }
+        }
+        // (BACKLINE_SHARE_DROP=1: the last song of the first shared list taken out)
+        if std::env::var_os("BACKLINE_SHARE_DROP").is_some() {
+            if let Some(p) = app.store.playlists.iter_mut().find(|p| p.shared.is_some()) {
+                p.items.pop();
+            }
+        }
+        if let Ok(c) = std::env::var("BACKLINE_SHARE_JOIN") {
+            app.shared_join(&c);
+            if let (Ok(link), Some(pi)) = (std::env::var("BACKLINE_SHARE_ADD"), app.pl_open) {
+                app.shared_add(pi, &link);
+            }
+        }
         // (BACKLINE_TIDAL_SAVE=<name>: your Backline playlist of that name made on your Tidal account too, as SAVE TO
         // TIDAL then Create on Tidal do; for your own copy, started by hand on your behalf: it makes no test copy, so
         // it keeps its sound. Once: gone from the surroundings, so a restart doesn't make it again)
