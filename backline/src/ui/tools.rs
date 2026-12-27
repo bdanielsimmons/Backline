@@ -152,6 +152,8 @@ pub const F_COUNT_IN: u32 = 111;
 pub const F_PITCH_FINE: u32 = 112;
 /// TUNER: the A you tune to (the same A as PITCH's)
 pub const F_TUNER_A: u32 = 113;
+/// the visualizer browser's find box
+pub const F_VIS_FIND: u32 = 114;
 
 impl App {
     /// A box you can type into. Shows `shown`; returns the typed text when you press Enter or click away.

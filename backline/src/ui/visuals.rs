@@ -540,7 +540,7 @@ use crate::{Action, App};
 impl App {
     /// This frame's music for the visuals (made once a frame, however many spots show them), and the time since the
     /// last frame.
-    fn vis_frame(&mut self, ctx: &egui::Context) -> (Frame, f32) {
+    pub(crate) fn vis_frame(&mut self, ctx: &egui::Context) -> (Frame, f32) {
         let nr = ctx.cumulative_pass_nr();
         if let Some((n, f, dt)) = self.vis_cache {
             if n == nr {
@@ -563,7 +563,8 @@ impl App {
             return;
         }
         let (f, dt) = self.vis_frame(ui.ctx());
-        let preset = offered(self.vis_preset);
+        // (the one being tried in the browser, while it's open)
+        let preset = offered(self.vis_shown());
         self.retro_feed(preset);
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let t = ui.ctx().input(|i| i.time);
@@ -583,6 +584,11 @@ impl App {
         // what is picked, first; then the groups (the one holding it marked)
         crate::views::dim_line(ui, "NOW SHOWING", 1.0, crate::pal().ink2);
         crate::views::dim_line(ui, &self.vis_name(), 1.6, crate::pal().ink);
+        // (every one with a picture, the one pointed at drawn live: ui/vis_browse.rs)
+        if crate::menu_item(ui, "  Browse Visualizers...") {
+            self.vis_browse_open();
+            ui.close_menu();
+        }
         ui.separator();
         for g in GROUPS {
             let only: Vec<usize> = (0..PRESETS.len()).filter(|&i| PRESETS[i].group == *g && !hidden(i)).collect();
@@ -590,8 +596,7 @@ impl App {
                 let i = only[0];
                 let mark = if i == self.vis_preset { "* " } else { "  " };
                 if crate::menu_item(ui, &format!("{}{}", mark, PRESETS[i].name)) {
-                    self.vis_preset = i;
-                    self.dirty = true;
+                    self.vis_pick(i);
                     ui.close_menu();
                 }
                 continue;
@@ -602,8 +607,7 @@ impl App {
                 for (i, p) in PRESETS.iter().enumerate().filter(|(i, p)| p.group == *g && !hidden(*i)) {
                     let mark = if i == self.vis_preset { "* " } else { "  " };
                     if crate::menu_item(ui, &format!("{}{}", mark, p.name)) {
-                        self.vis_preset = i;
-                        self.dirty = true;
+                        self.vis_pick(i);
                         ui.close_menu();
                     }
                 }
@@ -908,9 +912,8 @@ impl App {
                     for (k, e) in crate::retro::list().iter().enumerate().filter(|(_, e)| e.group == fam) {
                         let mark = if on == Some(k) { "* " } else { "  " };
                         if crate::menu_item(ui, &format!("      {}{}", mark, e.name)) {
-                            self.vis_preset = PRESETS.len() + k;
+                            self.vis_pick(PRESETS.len() + k);
                             self.retro_fam = None;
-                            self.dirty = true;
                             ui.close_menu();
                         }
                     }
@@ -1019,7 +1022,14 @@ impl App {
         let mid = Pos2::new(r.center().x, r.max.y - 44.0);
         let bar = Rect::from_center_size(mid, Vec2::new(w + 120.0, 36.0));
         p.rect_filled(bar, 18.0, Color32::from_black_alpha(170));
-        crate::ptext(p, mid, egui::Align::Center, &name, 1.2, Color32::from_white_alpha(235));
+        // (its name opens the browser)
+        let nr = Rect::from_center_size(mid, Vec2::new(w, 30.0));
+        let nh = ui.interact(nr, ui.id().with("vis_name"), egui::Sense::click());
+        let nc = if nh.hovered() { Color32::WHITE } else { Color32::from_white_alpha(235) };
+        crate::ptext(p, mid, egui::Align::Center, &name, 1.2, nc);
+        if nh.clicked() {
+            self.vis_browse_open();
+        }
         let lr = Rect::from_center_size(Pos2::new(bar.min.x + 24.0, mid.y), Vec2::splat(30.0));
         let rr = Rect::from_center_size(Pos2::new(bar.max.x - 24.0, mid.y), Vec2::splat(30.0));
         for (rect, txt, by) in [(lr, "<", n - 1), (rr, ">", 1)] {
@@ -1041,7 +1051,7 @@ impl App {
             p,
             Pos2::new(r.center().x, r.max.y - 14.0),
             egui::Align::Center,
-            "< > on screen: previous / next  ·  right-click for all  ·  Esc or double-click to close",
+            "< > on screen: previous / next  ·  click the name to browse them all  ·  Esc or double-click to close",
             0.9,
             Color32::from_white_alpha(140),
         );

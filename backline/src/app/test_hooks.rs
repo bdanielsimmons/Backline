@@ -345,7 +345,9 @@ Second line: comp lighter here.", m.1.note);
             }
             // the tour song playing, on the library (for pictures of the decks)
             Ok("playing") => {
-                if let Some(p) = tour_song::ready() {
+                // (BACKLINE_SONG=<file>: that song instead of the tour's)
+                let song = std::env::var_os("BACKLINE_SONG").map(std::path::PathBuf::from).or_else(tour_song::ready);
+                if let Some(p) = song {
                     let mut t = sources::ext_for_file(&p).to_track();
                     // (BACKLINE_COVER=<picture file>: the song wears it as its cover)
                     if let Ok(c) = std::env::var("BACKLINE_COVER") {
@@ -378,6 +380,13 @@ Second line: comp lighter here.", m.1.note);
                 // (BACKLINE_3D_PANEL=1: the 3D Terrain's settings open)
                 if std::env::var_os("BACKLINE_3D_PANEL").is_some() {
                     app.vis_terr_panel = true;
+                }
+                // (BACKLINE_VIS_BROWSE=1: the visualizer browser open, with BACKLINE_VIS_FIND=<words> typed in it)
+                if std::env::var_os("BACKLINE_VIS_BROWSE").is_some() {
+                    app.vis_browse_open();
+                    if let Ok(f) = std::env::var("BACKLINE_VIS_FIND") {
+                        app.vis_browse_find(&f);
+                    }
                 }
                 // (BACKLINE_TERR_PANEL=1: Studio's terrain settings open)
                 if std::env::var_os("BACKLINE_TERR_PANEL").is_some() {

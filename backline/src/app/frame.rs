@@ -46,6 +46,7 @@ impl App {
             || self.viz_panel.is_some()
             || self.studio_terr_panel
             || self.vis_terr_panel
+            || self.vis_browse.is_some()
             || self.artist_pick.is_some()
             || self.new_pl_dlg.is_some()
             || self.pl_picker.is_some()
@@ -535,6 +536,7 @@ impl eframe::App for App {
         self.viz_panel(ctx);
         self.studio_terr_panel(ctx);
         self.terrain_panel(ctx);
+        self.vis_browser(ctx);
         self.share_panel(ctx, &mut acts);
         self.pack_panel(ctx, &mut acts);
         self.news_panel(ctx);

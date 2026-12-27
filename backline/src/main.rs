@@ -287,6 +287,8 @@ mod views;
 mod visuals;
 #[path = "ui/retro.rs"]
 mod retro;
+#[path = "ui/vis_browse.rs"]
+mod vis_browse;
 #[path = "ui/terrain.rs"]
 mod terrain;
 #[path = "ui/wave.rs"]

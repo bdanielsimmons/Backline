@@ -5,7 +5,7 @@
 
 use crate::player::Viz;
 use eframe::egui::{self, Color32, Pos2, Rect};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -84,6 +84,11 @@ fn shared() -> &'static Shared {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What's said over the picture while it can't draw yet ("DOWNLOADING VISUALS 40%"); empty once it does.
+pub(crate) fn status() -> String {
+    lock(&shared().status).clone()
 }
 
 /// The song's cover (a web address), for Picture Viz.
@@ -180,6 +185,128 @@ fn wmp_delay(hist: &mut Vec<f64>, ms: f64) -> f64 {
     }
     let avg = hist.iter().sum::<f64>() / 8.0;
     ((avg / 0.6).max(100.0 / 3.0) - avg).clamp(10.0, 500.0).trunc()
+}
+
+// ------------------------------------------------------------------------------------------ the browser's pictures
+/// The visualizer browser's pictures: a still of each preset, made on this computer while the browser is open (an
+/// engine of their own, on a thread of their own, playing a made-up band so none comes out black), kept as small
+/// JPEGs in tools/retro-thumbs-<VERSION>/. The family looked at is made first.
+pub(crate) const THUMB: [u32; 2] = [240, 135];
+
+#[derive(Default)]
+struct Thumbs {
+    /// the family the browser shows (made first), and when it last asked: closed a few seconds, the thread stops
+    want: Mutex<Option<(String, Instant)>>,
+    running: AtomicBool,
+    /// when the thread last stopped short (the library not downloaded yet, the browser closed): a while before again
+    stopped_at: Mutex<Option<Instant>>,
+    /// counts up as each is made, so the browser looks again
+    made: AtomicU64,
+    /// how many are there now, of how many
+    have: AtomicUsize,
+    total: AtomicUsize,
+    /// every one made (or passed over)
+    done: AtomicBool,
+}
+
+fn thumbs() -> &'static Thumbs {
+    static T: OnceLock<Thumbs> = OnceLock::new();
+    T.get_or_init(Thumbs::default)
+}
+
+fn thumb_dir() -> std::path::PathBuf {
+    crate::api::config_dir().join("tools").join(format!("retro-thumbs-{}", VERSION))
+}
+
+fn thumb_key(e: &Entry) -> String {
+    format!("{}-{}", e.kind, e.preset)
+}
+
+/// Preset `k`'s picture (made or not yet).
+pub(crate) fn thumb_path(k: usize) -> Option<std::path::PathBuf> {
+    list().get(k).map(|e| thumb_dir().join(format!("{}.jpg", thumb_key(e))))
+}
+
+/// Goes up each time a picture is made.
+pub(crate) fn thumbs_made() -> u64 {
+    thumbs().made.load(Ordering::Relaxed)
+}
+
+/// While pictures are being made: how many are there, of how many.
+pub(crate) fn thumbs_making() -> Option<(usize, usize)> {
+    let t = thumbs();
+    let total = t.total.load(Ordering::Relaxed);
+    (t.running.load(Ordering::Relaxed) && total > 0).then(|| (t.have.load(Ordering::Relaxed), total))
+}
+
+/// The browser is open on `family` ("" for none in particular): its presets' pictures made first, the thread
+/// started while some are missing.
+pub(crate) fn want_thumbs(family: &str) {
+    let t = thumbs();
+    {
+        let mut w = lock(&t.want);
+        match w.as_mut() {
+            Some((f, at)) if f == family => *at = Instant::now(),
+            _ => *w = Some((family.to_string(), Instant::now())),
+        }
+    }
+    let wait = lock(&t.stopped_at).is_some_and(|at| at.elapsed() < Duration::from_secs(5));
+    if !cfg!(windows) || wait || t.done.load(Ordering::Relaxed) || t.running.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let ok = std::thread::Builder::new().name("retro pictures".into()).spawn(|| {
+        let t = thumbs();
+        #[cfg(windows)]
+        win::thumbs_run(t);
+        if !t.done.load(Ordering::Relaxed) {
+            *lock(&t.stopped_at) = Some(Instant::now());
+        }
+        t.running.store(false, Ordering::Relaxed);
+    });
+    if ok.is_err() {
+        t.running.store(false, Ordering::Relaxed);
+    }
+}
+
+/// A made-up band for the pictures (drums, bass, chords and a tune at 120 bpm), so every preset has music to show.
+#[derive(Default)]
+struct Band {
+    n: u64,
+    seed: u32,
+}
+
+impl Band {
+    const RATE: u32 = 44100;
+
+    fn noise(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+    }
+
+    /// The next `out.len() / 2` samples, both channels interleaved.
+    fn fill(&mut self, out: &mut [f32]) {
+        use std::f32::consts::TAU;
+        const ROOTS: [f32; 4] = [110.0, 146.83, 98.0, 130.81];
+        const TUNE: [f32; 6] = [1.0, 1.122, 1.26, 1.498, 1.682, 2.0];
+        for s in out.as_chunks_mut::<2>().0 {
+            let t = self.n as f32 / Self::RATE as f32;
+            self.n += 1;
+            let beat = t * 2.0;
+            let bt = beat.fract() * 0.5;
+            let kick = (TAU * (50.0 * bt + 3.0 * (1.0 - (-bt * 30.0).exp()))).sin() * (-bt * 7.0).exp();
+            let snare = if beat as u32 % 2 == 1 { self.noise() * (-bt * 16.0).exp() * 0.5 } else { 0.0 };
+            let et = (t * 4.0).fract() * 0.25;
+            let hat = self.noise() * (-et * 70.0).exp() * 0.25;
+            let root = ROOTS[(beat as usize / 4) % 4];
+            let bass = (2.0 * (t * root * 0.5).fract() - 1.0) * 0.22;
+            let pad = [1.0f32, 1.26, 1.5, 1.89].iter().map(|m| (TAU * root * 2.0 * m * t).sin()).sum::<f32>() * 0.07;
+            let note = TUNE[((t * 4.0) as usize * 7 + beat as usize) % TUNE.len()];
+            let lead = (TAU * root * 4.0 * note * t).sin() * (-et * 6.0).exp() * 0.18;
+            let mid = kick * 0.7 + snare + bass + pad;
+            s[0] = (mid + hat * 0.8 + lead * 1.2).clamp(-1.0, 1.0);
+            s[1] = (mid + hat * 1.2 + lead * 0.8).clamp(-1.0, 1.0);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -487,5 +614,203 @@ mod win {
                 }
             };
         }
+    }
+
+    /// Makes the browser's pictures (see `want_thumbs`), one preset at a time, the family it shows first; stops when
+    /// they're all there, or a few seconds after the browser closes.
+    pub(super) fn thumbs_run(t: &'static super::Thumbs) {
+        if !dll_path().exists() {
+            // (the browser's preview downloads it: asked again a while later)
+            return;
+        }
+        let lib = match Lib::load(&dll_path()) {
+            Ok(l) if unsafe { (l.version)() } == VERSION => l,
+            _ => return,
+        };
+        let dir = super::thumb_dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        // one being made when Backline stopped is a strike against it; with two it's passed over from then on
+        let making = dir.join("making.txt");
+        let strikes = dir.join("strikes.txt");
+        let strike = |key: &str| {
+            let mut s = std::fs::read_to_string(&strikes).unwrap_or_default();
+            s.push_str(key.trim());
+            s.push('\n');
+            let _ = std::fs::write(&strikes, s);
+        };
+        if let Ok(k) = std::fs::read_to_string(&making) {
+            strike(&k);
+            let _ = std::fs::remove_file(&making);
+        }
+        let struck = std::fs::read_to_string(&strikes).unwrap_or_default();
+        let out = |k: usize| super::thumb_path(k).unwrap_or_default();
+        let mut todo: Vec<usize> = (0..list().len())
+            .filter(|&k| {
+                let key = super::thumb_key(&list()[k]);
+                struck.lines().filter(|l| *l == key).count() < 2 && !out(k).exists()
+            })
+            .collect();
+        t.total.store(list().len(), Ordering::Relaxed);
+        t.have.store(list().len() - todo.len(), Ordering::Relaxed);
+        let mut h: H = std::ptr::null_mut();
+        while !todo.is_empty() {
+            let Some((fam, at)) = lock(&t.want).clone() else { break };
+            if at.elapsed() > Duration::from_secs(3) {
+                break;
+            }
+            let k = todo.remove(todo.iter().position(|&k| list()[k].group == fam).unwrap_or(0));
+            let e = &list()[k];
+            if h.is_null() {
+                h = unsafe { (lib.new)() };
+                if h.is_null() {
+                    crate::api::log(&format!("retro pictures: the engine didn't start: {}", lib.error(h)));
+                    return;
+                }
+                let (pic, w, hh) = picture();
+                unsafe { (lib.picture)(h, pic.as_ptr(), w, hh) };
+            }
+            let key = super::thumb_key(e);
+            let _ = std::fs::write(&making, &key);
+            let made = shoot(&lib, h, e).is_some_and(|img| save_jpeg(&img, &out(k)));
+            if !made {
+                strike(&key);
+                strike(&key);
+            }
+            let _ = std::fs::remove_file(&making);
+            t.have.fetch_add(1, Ordering::Relaxed);
+            t.made.fetch_add(1, Ordering::Relaxed);
+        }
+        if todo.is_empty() {
+            t.done.store(true, Ordering::Relaxed);
+        }
+        if !h.is_null() {
+            unsafe { (lib.free)(h) };
+        }
+    }
+
+    /// Preset `e` playing the made-up band for three seconds at 30 frames a second: its last frame, at `THUMB`'s size.
+    /// One still dark by then (some fade in over time, and these frames come faster than that) plays on at the real
+    /// pace for up to five seconds more, the brightest frame kept.
+    fn shoot(lib: &Lib, h: H, e: &super::Entry) -> Option<image::RgbImage> {
+        const SIZE: [i32; 2] = [480, 270];
+        const FRAMES: usize = 92;
+        const DARK: f32 = 20.0;
+        if unsafe { (lib.open)(h, e.kind.as_ptr(), e.kind.len(), e.preset, SIZE[0], SIZE[1]) } == 0 {
+            crate::api::log(&format!("retro pictures: {} {} didn't start: {}", e.kind, e.preset, lib.error(h)));
+            return None;
+        }
+        unsafe { (lib.rate)(h, super::Band::RATE as i32) };
+        let mut band = super::Band::default();
+        let mut pcm = vec![0f32; (super::Band::RATE / 30) as usize * 2];
+        let mut frame = || {
+            band.fill(&mut pcm);
+            unsafe { (lib.push)(h, pcm.as_ptr(), pcm.len()) };
+            unsafe { (lib.render)(h, 2) }
+        };
+        // the frame drawn: its pixels and size, and how bright it is (0 to 255)
+        let grab = |wh: u32| -> Option<(Vec<u32>, u32, u32, f32)> {
+            let (w, hh) = (wh & 0xffff, wh >> 16);
+            let src = unsafe { (lib.pixels)(h) };
+            if w == 0 || hh == 0 || src.is_null() {
+                return None;
+            }
+            let px = unsafe { std::slice::from_raw_parts(src, (w * hh) as usize) };
+            let some: Vec<f32> = px
+                .iter()
+                .step_by(7)
+                .map(|&p| (((p >> 16) & 255) * 299 + ((p >> 8) & 255) * 587 + (p & 255) * 114) as f32 / 1000.0)
+                .collect();
+            let lum = some.iter().sum::<f32>() / some.len().max(1) as f32;
+            Some((px.to_vec(), w, hh, lum))
+        };
+        let mut wh = 0;
+        for _ in 0..FRAMES {
+            let t0 = Instant::now();
+            wh = frame();
+            // (half a core at most: a rest as long as the frame took)
+            std::thread::sleep(t0.elapsed().min(Duration::from_millis(60)));
+        }
+        let mut best = grab(wh)?;
+        if best.3 < DARK {
+            for _ in 0..150 {
+                let t0 = Instant::now();
+                if let Some(g) = grab(frame()).filter(|g| g.3 > best.3) {
+                    best = g;
+                }
+                if best.3 > DARK * 2.0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(33).saturating_sub(t0.elapsed()).max(t0.elapsed()));
+            }
+        }
+        let (px, w, hh, _) = best;
+        let rgb: Vec<u8> = px.iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8]).collect();
+        let img = image::RgbImage::from_raw(w, hh, rgb)?;
+        Some(image::imageops::resize(&img, super::THUMB[0], super::THUMB[1], image::imageops::FilterType::Triangle))
+    }
+
+    /// `img` as a JPEG at `path` (written beside it first, so a half-written one is never read).
+    fn save_jpeg(img: &image::RgbImage, path: &std::path::Path) -> bool {
+        use std::io::Write;
+        let part = path.with_extension("part");
+        let Ok(f) = std::fs::File::create(&part) else { return false };
+        let mut w = std::io::BufWriter::new(f);
+        let ok = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut w, 85).encode_image(img).is_ok() && w.flush().is_ok();
+        drop(w);
+        ok && std::fs::rename(&part, path).is_ok()
+    }
+
+    /// Picture Viz's photo in the pictures: a made-up cover (rings on a blend of colours, stripes behind), so what
+    /// each one does to it shows.
+    fn picture() -> (Vec<u8>, i32, i32) {
+        const N: usize = 256;
+        let mut v = Vec::with_capacity(N * N * 4);
+        for y in 0..N {
+            for x in 0..N {
+                let (fx, fy) = (x as f32 / N as f32, y as f32 / N as f32);
+                let d = ((fx - 0.5).powi(2) + (fy - 0.5).powi(2)).sqrt();
+                let mut c = [40.0 + 200.0 * fx, 60.0 + 120.0 * fy, 200.0 - 150.0 * fx * fy];
+                if d < 0.42 && (d * 18.0) as i32 % 2 == 0 {
+                    c = [250.0 - 90.0 * d, 200.0 - 200.0 * d, 70.0 + 120.0 * fy];
+                } else if d >= 0.42 && ((fx + fy) * 8.0) as i32 % 2 == 0 {
+                    c = [c[0] * 0.45, c[1] * 0.45, c[2] * 0.6];
+                }
+                v.extend_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, 255]);
+            }
+        }
+        (v, N as i32, N as i32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The made-up band is loud enough to show and never past full scale.
+    #[test]
+    fn the_band_plays() {
+        let mut b = Band::default();
+        let mut pcm = vec![0f32; 44100 * 2];
+        b.fill(&mut pcm);
+        let peak = pcm.iter().fold(0f32, |m, s| m.max(s.abs()));
+        let rms = (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32).sqrt();
+        assert!(peak <= 1.0 && peak > 0.5, "peak {}", peak);
+        assert!(rms > 0.1, "rms {}", rms);
+    }
+
+    /// Makes every preset's picture (run with BACKLINE_HOME a scratch folder and BACKLINE_RETRO_DLL the library) and
+    /// says how long it took.
+    #[test]
+    #[ignore]
+    fn makes_every_picture() {
+        let t0 = Instant::now();
+        while !thumbs().done.load(Ordering::Relaxed) {
+            want_thumbs("");
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(t0.elapsed() < Duration::from_secs(1800), "too long");
+        }
+        eprintln!("{} pictures in {:.0} s", thumbs_made(), t0.elapsed().as_secs_f64());
     }
 }

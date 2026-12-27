@@ -33,6 +33,8 @@ plain_settings! {
     vis_fps: u8,
     vis_land: u8 => min(31),
     vis_tune: crate::terrain::Tune => clean(),
+    vis_faves: Vec<String>,
+    vis_recent: Vec<String>,
     spec_op: f32 => clamp(0.05, 0.8),
     art_op: f32 => clamp(0.5, 1.0),
     wv_h: f32,

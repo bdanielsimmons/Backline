@@ -538,7 +538,7 @@ impl App {
     fn pop_now(&self) -> Now {
         let t = self.cur_track();
         Now {
-            preset: self.vis_preset,
+            preset: self.vis_shown(),
             song: t.as_ref().map_or(0, |t| t.id as u64),
             title: t.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
             artist: t.map(|t| t.artist_album()).unwrap_or_default(),
@@ -560,7 +560,7 @@ impl App {
     pub(crate) fn pop_frame(&mut self, ctx: &egui::Context) {
         let Some(pop) = self.pop.clone() else { return };
         // (a classic preset in the window: its thread, fed from here)
-        self.retro_feed(visuals::offered(self.vis_preset));
+        self.retro_feed(visuals::offered(self.vis_shown()));
         let (asks, closed) = {
             let mut s = lock(&pop);
             if s.at.is_some() && s.at != self.pop_px {

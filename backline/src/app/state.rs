@@ -161,6 +161,11 @@ app_state! {
     /// Visualizer Settings...).
     vis_tune: crate::terrain::Tune = crate::terrain::Tune::MADE,
     vis_terr_panel: bool,
+    /// The visualizer browser, while it's open (ui/vis_browse.rs); the starred visuals and the last few shown, by
+    /// their saved names.
+    vis_browse: Option<crate::vis_browse::VisBrowse>,
+    vis_faves: Vec<String>,
+    vis_recent: Vec<String>,
     vis_last: f64,
     vis_cache: Option<(u64, visuals::Frame, f32)>,
     vis_pipes: visuals::Pipes,
