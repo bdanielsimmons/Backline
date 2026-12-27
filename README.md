@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Browse Visualizers: a picture of every visualizer, live preview when you point at one, search and stars
 - Pick the 3D Terrain's scenes and tune how it reacts: right-click it, Visualizer Settings
 - A tuner in the practice window: it hears you on the mic and plays any string's note to tune to
 - Right-click the 3D Terrain: Wider Land, Walls, a Horizon with hills and a sun, and Night
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Pick your instrument in Preferences: sax, trumpet, bass and more get every line, scale and chord in their own key and clef, and the Chart in their key
 - Share to Backline from your phone: YouTube videos and Instagram, TikTok and Facebook posts land on your computer
 - Split line: line up several songs to split into stems, from any song's right-click menu
-- Social, under Music: Instagram and TikTok tabs; paste a post's link to keep its sound for practice, no account needed
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
