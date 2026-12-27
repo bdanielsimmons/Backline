@@ -27,9 +27,9 @@ pub(crate) struct VisBrowse {
     find: String,
     /// the one drawn live at the top and everywhere the visuals show: the one being tried, else the one showing
     look: usize,
-    /// the one clicked to try and since when: it goes back to the one showing after `TRY_SECS` unless it's kept
+    /// the one clicked to try: shown till the browser closes (then the one showing is back), unless it's kept
     /// (double-click or KEEP IT)
-    trial: Option<(usize, f64)>,
+    trial: Option<usize>,
     /// the pictures loaded (None: not made yet), and `retro::thumbs_made()` when they were looked for
     tex: HashMap<usize, Option<egui::TextureHandle>>,
     made: u64,
@@ -41,9 +41,6 @@ pub(crate) struct VisBrowse {
 
 /// How many shown last are kept in RECENT.
 const RECENT: usize = 12;
-
-/// How long one clicked is tried before the one showing comes back (unless it's kept).
-const TRY_SECS: f64 = 3.0;
 
 /// Where preset `i` is in the list at the side.
 fn place_of(i: usize) -> Place {
@@ -147,8 +144,6 @@ impl App {
         let mut pick: Option<usize> = None;
         let mut star: Option<usize> = None;
         let mut try_one: Option<usize> = None;
-        let mut holding = false;
-        let now = ctx.input(|i| i.time);
         let k = crate::font::ui_scale();
         let screen_h = ctx.screen_rect().height();
         let playing = self.cur.is_some() && !self.paused && !self.stopped;
@@ -242,12 +237,6 @@ impl App {
                     ui.horizontal_top(|ui| {
                         let (pv, _) = ui.allocate_exact_size(Vec2::new(pw, ph), Sense::hover());
                         self.vis_preview(ui, pv, &mut b, playing);
-                        // (how long the one being tried has left, draining along the preview's foot)
-                        if let Some((_, t)) = b.trial {
-                            let left = (1.0 - (now - t) / TRY_SECS).clamp(0.0, 1.0) as f32;
-                            let bar = Rect::from_min_size(Pos2::new(pv.left(), pv.bottom() - 3.0), Vec2::new(pv.width() * left, 3.0));
-                            ui.painter().rect_filled(bar, 0.0, pal().ink);
-                        }
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
                             let (name, group) = names(b.look);
@@ -258,7 +247,6 @@ impl App {
                                 let on = b.look == self.vis_preset;
                                 let tip = if on { "It's showing now" } else { "Keep showing this one" };
                                 let keep = retro_btn(ui, if on { "SHOWING" } else { "KEEP IT" }, on).tip(tip);
-                                holding = keep.hovered() && !on;
                                 if keep.clicked() && !on {
                                     pick = Some(b.look);
                                 }
@@ -269,13 +257,15 @@ impl App {
                                 }
                             });
                             ui.add_space(6.0);
-                            crate::views::dim_line(ui, "CLICK ONE TO TRY IT FOR A FEW SECONDS. DOUBLE-CLICK TO KEEP IT.", 1.0, pal().dim);
+                            crate::views::dim_line(ui, "CLICK ONE TO TRY IT TILL YOU CLOSE THIS. DOUBLE-CLICK TO KEEP IT.", 1.0, pal().dim);
                             if !playing {
                                 crate::views::dim_line(ui, "PLAY A SONG TO SEE THEM MOVE.", 1.0, pal().dim);
                             }
                             // (the classic ones' library: what it's doing while one waits on it, or the download)
                             let status = crate::retro::status();
-                            let says = visuals::retro_of(b.look).is_some() || status.contains("DOWNLOAD");
+                            // (3D Spectrum Analyzer isn't drawn by the classic engine: its starting is nothing to say)
+                            let classic = visuals::retro_of(b.look).is_some_and(|k| crate::spec3d::takes(k).is_none());
+                            let says = classic || status.contains("DOWNLOAD");
                             if says && !status.is_empty() {
                                 crate::views::dim_line(ui, &status, 1.0, pal().ink2);
                             } else if let Some((have, total)) = crate::retro::thumbs_making() {
@@ -315,7 +305,7 @@ impl App {
                                         if ui.is_rect_visible(r) {
                                             let tex = self.vis_thumb(ui.ctx(), &mut b, i);
                                             let starred = self.vis_starred(i);
-                                            let trying = b.trial.is_some_and(|(t, _)| t == i);
+                                            let trying = b.trial == Some(i);
                                             tile(ui.painter(), r, i, tex.as_ref(), trying, i == self.vis_preset, starred);
                                         }
                                         if b.fresh && i == self.vis_preset {
@@ -352,21 +342,11 @@ impl App {
         if let Some(i) = star {
             self.vis_star(i);
         }
-        // one clicked is tried for a few seconds (held while the pointer is on KEEP IT), then the one showing is back
+        // one clicked is tried till the browser closes (owner, 2026-12-27: "preview needs to go when I close"): then
+        // `vis_shown` is the one showing again
         if let Some(i) = try_one {
-            b.trial = Some((i, now));
-        }
-        if let Some((i, t)) = b.trial {
-            if holding {
-                b.trial = Some((i, now));
-            }
-            if now - b.trial.map_or(t, |x| x.1) > TRY_SECS {
-                b.trial = None;
-                b.look = self.vis_preset;
-            } else {
-                b.look = i;
-                ctx.request_repaint();
-            }
+            b.trial = Some(i);
+            b.look = i;
         }
         if let Some(i) = pick {
             b.look = i;
