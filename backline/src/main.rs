@@ -295,6 +295,8 @@ mod retro;
 mod vis_browse;
 #[path = "ui/terrain.rs"]
 mod terrain;
+#[path = "ui/spec3d.rs"]
+mod spec3d;
 #[path = "ui/wave.rs"]
 mod wave;
 #[path = "ui/viz.rs"]

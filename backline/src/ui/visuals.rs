@@ -186,6 +186,9 @@ pub(crate) struct Gl {
     wave: Option<Box<crate::wave::Wave>>,
     /// the graphics are too old for the Terrain: Starfield instead
     failed: bool,
+    /// 3D Spectrum Analyzer on the graphics card (ui/spec3d.rs), and whether they couldn't (the classic engine then)
+    pub(crate) spec: Option<Box<crate::spec3d::Spec3d>>,
+    pub(crate) spec_failed: bool,
 }
 
 /// The Terrain into `rect` (slot: 0 full screen, 1 Now Playing, 4 the visuals' own window).
@@ -228,9 +231,16 @@ pub(crate) fn paint_preset(
     gl: &Arc<Mutex<Gl>>,
     pipes: &mut Pipes,
     stars: &mut Stars,
+    viz: &Mutex<crate::player::Viz>,
     hear: impl FnOnce() -> crate::terrain::Input,
 ) {
     if let Some(k) = retro_of(preset) {
+        // (3D Spectrum Analyzer is drawn on the graphics card: the classic engine's software one is too slow)
+        if let Some(n) = crate::spec3d::takes(k) {
+            if crate::spec3d::paint(p, r, slot, n, viz, gl) {
+                return;
+            }
+        }
         crate::retro::paint(p, r, k);
         return;
     }
@@ -571,7 +581,7 @@ impl App {
         let song = self.cur_track().map_or(0, |t| t.id as u64);
         let (viz, ctl) = (&self.player.viz, &self.player.ctl);
         let (pipes, stars) = (&mut self.vis_pipes, &mut self.vis_stars);
-        paint_preset(&p, r, slot, preset, f, dt, &self.vis_gl, pipes, stars, || hear(viz, ctl, song, t));
+        paint_preset(&p, r, slot, preset, f, dt, &self.vis_gl, pipes, stars, viz, || hear(viz, ctl, song, t));
         ui.ctx().request_repaint();
     }
 
@@ -701,7 +711,7 @@ impl App {
                 let song = self.cur_track().map_or(0, |t| t.id as u64);
                 let (viz, ctl) = (&self.player.viz, &self.player.ctl);
                 let (pipes, stars) = (&mut self.vis_pipes, &mut self.vis_stars);
-                paint_preset(&p, pv, tr::PREVIEW_SLOT, 0, f, dt, &self.vis_gl, pipes, stars, || hear(viz, ctl, song, t));
+                paint_preset(&p, pv, tr::PREVIEW_SLOT, 0, f, dt, &self.vis_gl, pipes, stars, viz, || hear(viz, ctl, song, t));
                 ui.ctx().request_repaint();
             }
             ui.add_space(6.0);

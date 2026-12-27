@@ -399,7 +399,7 @@ impl App {
             let (viz, ctl) = (&self.player.viz, &self.player.ctl);
             let (pipes, stars) = (&mut self.vis_pipes, &mut self.vis_stars);
             let slot = crate::terrain::PREVIEW_SLOT;
-            visuals::paint_preset(&p, pv, slot, b.look, f, dt, &self.vis_gl, pipes, stars, || visuals::hear(viz, ctl, song, t));
+            visuals::paint_preset(&p, pv, slot, b.look, f, dt, &self.vis_gl, pipes, stars, viz, || visuals::hear(viz, ctl, song, t));
             ui.ctx().request_repaint();
         }
         ui.painter().rect_stroke(pv, 0.0, Stroke::new(1.0_f32, pal().edge));

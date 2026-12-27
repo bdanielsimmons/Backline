@@ -212,7 +212,7 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
 }
 
 // ------------------------------------------------------------------------------------------------ the music
-fn fft(re: &mut [f32], im: &mut [f32]) {
+pub(crate) fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {
