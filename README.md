@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- Shared playlists: share a playlist with a friend by code; it stays the same in both Backlines, loops and bookmarks included, Tidal and Spotify users together
 - Browse Visualizers: a picture of every visualizer, live preview when you point at one, search and stars
 - Pick the 3D Terrain's scenes and tune how it reacts: right-click it, Visualizer Settings
 - A tuner in the practice window: it hears you on the mic and plays any string's note to tune to
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - Export as WAV, FLAC, MP3 or M4A, and pick which sound track of a video plays
 - Pick your instrument in Preferences: sax, trumpet, bass and more get every line, scale and chord in their own key and clef, and the Chart in their key
 - Share to Backline from your phone: YouTube videos and Instagram, TikTok and Facebook posts land on your computer
-- Split line: line up several songs to split into stems, from any song's right-click menu
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
