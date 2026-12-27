@@ -450,6 +450,9 @@ impl App {
                     ui.ctx().data_mut(|d| d.insert_temp(seen_id, on));
                 }
                 let mut c = ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(egui::Align::Min)));
+                // (no gap between rows: `show_rows` spaces them by the row and this gap, so with one the jump below
+                // fell short by a gap a row, far up among the ones played in a long queue - owner, 2026-12-27)
+                c.spacing_mut().item_spacing = Vec2::ZERO;
                 let mut area = egui::ScrollArea::vertical().id_salt("studio_next").auto_shrink([false, false]);
                 if jump {
                     area = area.vertical_scroll_offset(cur.map_or(0, |c| c.saturating_sub(1)) as f32 * rh);

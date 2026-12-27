@@ -13,9 +13,10 @@ impl App {
         if std::env::var_os("BACKLINE_OPEN").is_some() {
             app.side = None;
         }
-        // (BACKLINE_LOOK=<n>: wearing Backline's look n; "custom": your Custom one, its editor open)
+        // (BACKLINE_LOOK=<n>: wearing Backline's look n; "custom": your Custom one, its editor open; "studio": Studio)
         match std::env::var("BACKLINE_LOOK").as_deref() {
             Ok("custom") => app.edit_look(),
+            Ok("studio") => app.wear_studio(),
             Ok(n) => {
                 if let Ok(n) = n.parse::<usize>() {
                     app.wear_look(n);
