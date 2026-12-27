@@ -25,19 +25,25 @@ pub(crate) struct VisBrowse {
     place: Place,
     /// what's typed in the find box
     find: String,
-    /// the one drawn live at the top: the one pointed at last (to begin with, the one showing)
+    /// the one drawn live at the top and everywhere the visuals show: the one being tried, else the one showing
     look: usize,
-    /// the tile under the pointer and since when (a moment's rest before the preview changes to it)
-    over: Option<(usize, f64)>,
+    /// the one clicked to try and since when: it goes back to the one showing after `TRY_SECS` unless it's kept
+    /// (double-click or KEEP IT)
+    trial: Option<(usize, f64)>,
     /// the pictures loaded (None: not made yet), and `retro::thumbs_made()` when they were looked for
     tex: HashMap<usize, Option<egui::TextureHandle>>,
     made: u64,
+    /// `retro::thumbs_swapped()` when they were loaded (the ready-made ones came in over some made here: all again)
+    swapped: u64,
     /// just opened: the side and the grid scrolled to the one showing
     fresh: bool,
 }
 
 /// How many shown last are kept in RECENT.
 const RECENT: usize = 12;
+
+/// How long one clicked is tried before the one showing comes back (unless it's kept).
+const TRY_SECS: f64 = 3.0;
 
 /// Where preset `i` is in the list at the side.
 fn place_of(i: usize) -> Place {
@@ -68,7 +74,7 @@ impl App {
     pub(crate) fn vis_browse_open(&mut self) {
         let cur = visuals::offered(self.vis_preset);
         self.vis_browse =
-            Some(VisBrowse { place: place_of(cur), find: String::new(), look: cur, over: None, tex: HashMap::new(), made: u64::MAX, fresh: true });
+            Some(VisBrowse { place: place_of(cur), find: String::new(), look: cur, trial: None, tex: HashMap::new(), made: u64::MAX, swapped: 0, fresh: true });
         self.ed.id = crate::tools::F_VIS_FIND;
     }
 
@@ -134,12 +140,14 @@ impl App {
         }
     }
 
-    /// The visualizer browser, while it's open: Esc or Close shuts it, keeping what was last clicked.
+    /// The visualizer browser, while it's open: Esc or Close shuts it, keeping the one kept (not one being tried).
     pub(crate) fn vis_browser(&mut self, ctx: &egui::Context) {
         let Some(mut b) = self.vis_browse.take() else { return };
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut pick: Option<usize> = None;
         let mut star: Option<usize> = None;
+        let mut try_one: Option<usize> = None;
+        let mut holding = false;
         let now = ctx.input(|i| i.time);
         let k = crate::font::ui_scale();
         let screen_h = ctx.screen_rect().height();
@@ -155,6 +163,10 @@ impl App {
         if b.made != crate::retro::thumbs_made() {
             b.made = crate::retro::thumbs_made();
             b.tex.retain(|_, t| t.is_some());
+        }
+        if b.swapped != crate::retro::thumbs_swapped() {
+            b.swapped = crate::retro::thumbs_swapped();
+            b.tex.clear();
         }
         crate::credits::panel(ctx, "vis_browse", 1060.0, |ui| {
             let mut enter = false;
@@ -230,6 +242,12 @@ impl App {
                     ui.horizontal_top(|ui| {
                         let (pv, _) = ui.allocate_exact_size(Vec2::new(pw, ph), Sense::hover());
                         self.vis_preview(ui, pv, &mut b, playing);
+                        // (how long the one being tried has left, draining along the preview's foot)
+                        if let Some((_, t)) = b.trial {
+                            let left = (1.0 - (now - t) / TRY_SECS).clamp(0.0, 1.0) as f32;
+                            let bar = Rect::from_min_size(Pos2::new(pv.left(), pv.bottom() - 3.0), Vec2::new(pv.width() * left, 3.0));
+                            ui.painter().rect_filled(bar, 0.0, pal().ink);
+                        }
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
                             let (name, group) = names(b.look);
@@ -238,8 +256,10 @@ impl App {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 let on = b.look == self.vis_preset;
-                                let tip = if on { "It's showing now" } else { "Show this one from now on" };
-                                if retro_btn(ui, if on { "SHOWING" } else { "SHOW IT" }, on).tip(tip).clicked() && !on {
+                                let tip = if on { "It's showing now" } else { "Keep showing this one" };
+                                let keep = retro_btn(ui, if on { "SHOWING" } else { "KEEP IT" }, on).tip(tip);
+                                holding = keep.hovered() && !on;
+                                if keep.clicked() && !on {
                                     pick = Some(b.look);
                                 }
                                 let starred = self.vis_starred(b.look);
@@ -249,7 +269,7 @@ impl App {
                                 }
                             });
                             ui.add_space(6.0);
-                            crate::views::dim_line(ui, "POINT AT ONE TO TRY IT. CLICK TO SHOW IT.", 1.0, pal().dim);
+                            crate::views::dim_line(ui, "CLICK ONE TO TRY IT FOR A FEW SECONDS. DOUBLE-CLICK TO KEEP IT.", 1.0, pal().dim);
                             if !playing {
                                 crate::views::dim_line(ui, "PLAY A SONG TO SEE THEM MOVE.", 1.0, pal().dim);
                             }
@@ -287,7 +307,6 @@ impl App {
                             let cols = ((avail + gap) / (168.0 * k + gap)).floor().max(1.0) as usize;
                             let tw = ((avail - gap * (cols - 1) as f32) / cols as f32).floor();
                             let th = (tw * 9.0 / 16.0).round() + 20.0 * k;
-                            let mut over = None;
                             for line in items.chunks(cols) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = gap;
@@ -296,25 +315,23 @@ impl App {
                                         if ui.is_rect_visible(r) {
                                             let tex = self.vis_thumb(ui.ctx(), &mut b, i);
                                             let starred = self.vis_starred(i);
-                                            tile(ui.painter(), r, i, tex.as_ref(), resp.hovered(), i == self.vis_preset, starred);
+                                            let trying = b.trial.is_some_and(|(t, _)| t == i);
+                                            tile(ui.painter(), r, i, tex.as_ref(), trying, i == self.vis_preset, starred);
                                         }
                                         if b.fresh && i == self.vis_preset {
                                             resp.scroll_to_me(Some(Align::Center));
                                         }
-                                        if resp.hovered() {
-                                            over = Some(i);
-                                        }
                                         if resp.clicked() {
-                                            pick = Some(i);
+                                            try_one = Some(i);
                                         }
                                         if resp.double_clicked() {
                                             pick = Some(i);
                                             close = true;
                                         }
                                         let starred = self.vis_starred(i);
-                                        let resp = resp.tip("Click: show it. Double-click: show it and close. Right-click: star it");
+                                        let resp = resp.tip(names(i).0);
                                         resp.context_menu(|ui| {
-                                            if crate::menu_item(ui, "Show It") {
+                                            if crate::menu_item(ui, "Keep It") {
                                                 pick = Some(i);
                                                 ui.close_menu();
                                             }
@@ -327,20 +344,6 @@ impl App {
                                 });
                                 ui.add_space(gap);
                             }
-                            // (a moment's rest on a tile before the preview changes, so sweeping across doesn't
-                            // start every one on the way)
-                            match (over, b.over) {
-                                (Some(i), Some((j, since))) if i == j => {
-                                    if now - since > 0.12 {
-                                        b.look = i;
-                                    }
-                                }
-                                (Some(i), _) => b.over = Some((i, now)),
-                                (None, _) => b.over = None,
-                            }
-                            if b.over.is_some() {
-                                ui.ctx().request_repaint();
-                            }
                         });
                 });
             });
@@ -349,8 +352,25 @@ impl App {
         if let Some(i) = star {
             self.vis_star(i);
         }
+        // one clicked is tried for a few seconds (held while the pointer is on KEEP IT), then the one showing is back
+        if let Some(i) = try_one {
+            b.trial = Some((i, now));
+        }
+        if let Some((i, t)) = b.trial {
+            if holding {
+                b.trial = Some((i, now));
+            }
+            if now - b.trial.map_or(t, |x| x.1) > TRY_SECS {
+                b.trial = None;
+                b.look = self.vis_preset;
+            } else {
+                b.look = i;
+                ctx.request_repaint();
+            }
+        }
         if let Some(i) = pick {
             b.look = i;
+            b.trial = None;
             self.vis_pick(i);
         }
         if close {
@@ -418,7 +438,7 @@ fn side_row(ui: &mut egui::Ui, text: &str, n: usize, on: bool) -> egui::Response
 
 /// A tile in the grid: the preset's picture (Backline's own drawn), its name under it; the one showing ringed in
 /// the accent, a star on starred ones.
-fn tile(p: &egui::Painter, r: Rect, i: usize, tex: Option<&egui::TextureHandle>, hovered: bool, showing: bool, starred: bool) {
+fn tile(p: &egui::Painter, r: Rect, i: usize, tex: Option<&egui::TextureHandle>, trying: bool, showing: bool, starred: bool) {
     let img = Rect::from_min_size(r.min, Vec2::new(r.width(), (r.width() * 9.0 / 16.0).round()));
     p.rect_filled(img, 0.0, Color32::BLACK);
     match (tex, visuals::retro_of(i)) {
@@ -429,11 +449,11 @@ fn tile(p: &egui::Painter, r: Rect, i: usize, tex: Option<&egui::TextureHandle>,
         (None, Some(_)) => {}
     }
     let (name, _) = names(i);
-    let col = if hovered || showing { pal().ink } else { pal().ink2 };
+    let col = if trying || showing { pal().ink } else { pal().ink2 };
     crate::ptext_fit(p, Pos2::new(r.min.x + 2.0, img.max.y + (r.max.y - img.max.y) * 0.5), Align::Min, name, 1.6, r.width() - 4.0, col);
     if showing {
         p.rect_stroke(img.expand(1.0), 0.0, Stroke::new(2.0_f32, pal().accent));
-    } else if hovered {
+    } else if trying {
         p.rect_stroke(img, 0.0, Stroke::new(1.0_f32, pal().ink));
     } else {
         p.rect_stroke(img, 0.0, Stroke::new(1.0_f32, pal().edge));

@@ -20,6 +20,8 @@ Pages swaps the whole site in on each deploy, so the folder holds everything the
                runtime() below), with its license.
   tools/retro-<version>/retro.zip   the classic visualizers' library (retro/ in the repo), which the app downloads
                from here the first time one is picked (see retro() below), with its license.
+  tools/retro-<version>/thumbs-<set>.zip   the visualizer browser's pictures, made once (retro/thumbs-<set>.zip in
+               the repo, see retro/README.md), which the app downloads the first time the browser opens.
 """
 import re
 import hashlib
@@ -190,6 +192,10 @@ def runtime(site, out):
                 pass
     if "win-x64/onnxruntime.dll" not in got:
         sys.exit("the stem tool's runtime: neither NuGet nor the live site has it")
+    # the browser's pictures, made once (retro/README.md): every set in the repo
+    for name in sorted(os.listdir(os.path.join(here, "..", "retro"))):
+        if re.fullmatch(r"thumbs-\d+\.zip", name):
+            got[name] = open(os.path.join(here, "..", "retro", name), "rb").read()
     for name, data in got.items():
         dest = os.path.join(out, base, name)
         os.makedirs(os.path.dirname(dest), exist_ok=True)

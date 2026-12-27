@@ -23,3 +23,19 @@ node js/bundle.mjs <typescript package folder> <wmp-legacy-visualizers>/visualiz
 
 Then bump `VERSION` in `src/lib.rs` and in `backline/src/ui/retro.rs` (a new version is a new file on the site and on
 disk), and build: `cargo build --release` here.
+
+## The browser's pictures
+
+`thumbs-<n>.zip` holds a still of every preset (`<family key>-<number>.jpg`, 240x135), made once to a real song so
+nobody's computer has to make them. The site carries it beside `retro.zip`; Backline takes it the first time its
+visualizer browser opens, in over any pictures it made itself, and makes them only when it can't get it. To make a new
+set (after a new bundle, say), from `backline/`:
+
+```
+ffmpeg -i <a busy song> -f f32le -ac 2 -ar 44100 song.f32
+BACKLINE_HOME=<empty folder> BACKLINE_RETRO_DLL=<retro.dll> BACKLINE_THUMB_PCM=song.f32 \
+  BACKLINE_RETRO_THUMBS_URL=http://127.0.0.1:9/none cargo test --bin backline makes_every_picture -- --ignored
+```
+
+then zip the JPEGs in `<folder>/tools/retro-thumbs-<VERSION>/` as `thumbs-<n+1>.zip` here, remove the old zip, and
+bump `THUMB_SET` in `backline/src/ui/retro.rs`. Set 1 was made to Azealia Banks' "Wut U Do".

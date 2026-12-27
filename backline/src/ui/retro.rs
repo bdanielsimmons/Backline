@@ -188,10 +188,15 @@ fn wmp_delay(hist: &mut Vec<f64>, ms: f64) -> f64 {
 }
 
 // ------------------------------------------------------------------------------------------ the browser's pictures
-/// The visualizer browser's pictures: a still of each preset, made on this computer while the browser is open (an
-/// engine of their own, on a thread of their own, playing a made-up band so none comes out black), kept as small
-/// JPEGs in tools/retro-thumbs-<VERSION>/. The family looked at is made first.
+/// The visualizer browser's pictures: a still of each preset, kept as small JPEGs in tools/retro-thumbs-<VERSION>/.
+/// They come ready-made from Backline's site (`THUMB_SET`, made once to a real song: retro/README.md), in over any
+/// made here before. Only when that can't be had are they made on this computer while the browser is open (an engine
+/// of their own, on a thread of their own, playing a made-up band so none comes out black), the family looked at first.
 pub(crate) const THUMB: [u32; 2] = [240, 135];
+
+/// Which ready-made set the site has (tools/retro-<VERSION>/thumbs-<THUMB_SET>.zip): a new set, a new number, and
+/// every computer takes it once more.
+const THUMB_SET: u32 = 1;
 
 #[derive(Default)]
 struct Thumbs {
@@ -207,6 +212,10 @@ struct Thumbs {
     total: AtomicUsize,
     /// every one made (or passed over)
     done: AtomicBool,
+    /// the ready-made set asked for from the site (once a run)
+    fetched: AtomicBool,
+    /// counts up when the ready-made set came in, so the browser loads every picture again
+    swapped: AtomicU64,
 }
 
 fn thumbs() -> &'static Thumbs {
@@ -230,6 +239,11 @@ pub(crate) fn thumb_path(k: usize) -> Option<std::path::PathBuf> {
 /// Goes up each time a picture is made.
 pub(crate) fn thumbs_made() -> u64 {
     thumbs().made.load(Ordering::Relaxed)
+}
+
+/// Goes up when the ready-made pictures came in (over ones made here, maybe).
+pub(crate) fn thumbs_swapped() -> u64 {
+    thumbs().swapped.load(Ordering::Relaxed)
 }
 
 /// While pictures are being made: how many are there, of how many.
@@ -619,6 +633,29 @@ mod win {
     /// Makes the browser's pictures (see `want_thumbs`), one preset at a time, the family it shows first; stops when
     /// they're all there, or a few seconds after the browser closes.
     pub(super) fn thumbs_run(t: &'static super::Thumbs) {
+        let dir = super::thumb_dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        // the ready-made set from the site, once (over any made here before it was there); if it can't be had, they're
+        // made here as before
+        let mark = dir.join(format!("site-{}.txt", super::THUMB_SET));
+        if !mark.exists() && !t.fetched.swap(true, Ordering::Relaxed) {
+            match fetch_thumbs(&dir) {
+                Ok(n) => {
+                    let _ = std::fs::write(&mark, format!("{}\n", n));
+                    crate::api::log(&format!("retro pictures: {} ready-made from the site", n));
+                    t.swapped.fetch_add(1, Ordering::Relaxed);
+                    t.made.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(e) => crate::api::log(&format!("retro pictures: none from the site ({}), so they're made here", e)),
+            }
+        }
+        let missing = (0..list().len()).any(|k| !super::thumb_path(k).unwrap_or_default().exists());
+        if !missing {
+            t.done.store(true, Ordering::Relaxed);
+            return;
+        }
         if !dll_path().exists() {
             // (the browser's preview downloads it: asked again a while later)
             return;
@@ -627,10 +664,6 @@ mod win {
             Ok(l) if unsafe { (l.version)() } == VERSION => l,
             _ => return,
         };
-        let dir = super::thumb_dir();
-        if std::fs::create_dir_all(&dir).is_err() {
-            return;
-        }
         // one being made when Backline stopped is a strike against it; with two it's passed over from then on
         let making = dir.join("making.txt");
         let strikes = dir.join("strikes.txt");
@@ -690,6 +723,124 @@ mod win {
         }
     }
 
+    /// (a test's) what each preset costs: `frames` frames at `size` to the made-up band (or BACKLINE_THUMB_PCM's song),
+    /// the mean and the slowest frame in milliseconds, a line each (tab-separated) written to `out` as it goes;
+    /// BACKLINE_TIME_ONLY=<words> times only the presets whose family and name hold them. How many were timed.
+    #[cfg(test)]
+    pub(super) fn time_presets(out: &std::path::Path, size: [i32; 2], frames: usize) -> Result<usize, String> {
+        let lib = Lib::load(&dll_path())?;
+        let h = unsafe { (lib.new)() };
+        if h.is_null() {
+            return Err(lib.error(h));
+        }
+        let (pic, w, hh) = picture();
+        unsafe { (lib.picture)(h, pic.as_ptr(), w, hh) };
+        let only = std::env::var("BACKLINE_TIME_ONLY").ok().map(|o| o.to_lowercase());
+        let mut lines = vec!["kind\tpreset\tfamily\tname\tmean ms\tworst ms".to_string()];
+        let mut band = super::Band::default();
+        let mut pcm = vec![0f32; (super::Band::RATE / 30) as usize * 2];
+        for e in list() {
+            if only.as_ref().is_some_and(|o| !format!("{} {}", e.group, e.name).to_lowercase().contains(o.as_str())) {
+                continue;
+            }
+            let head = format!("{}\t{}\t{}\t{}", e.kind, e.preset, e.group, e.name);
+            if unsafe { (lib.open)(h, e.kind.as_ptr(), e.kind.len(), e.preset, size[0], size[1]) } == 0 {
+                lines.push(format!("{}\tdidn't start: {}", head, lib.error(h)));
+                continue;
+            }
+            unsafe { (lib.rate)(h, super::Band::RATE as i32) };
+            let mut ms = Vec::with_capacity(frames);
+            for k in 0..frames + 10 {
+                if !song_fill(&mut pcm) {
+                    band.fill(&mut pcm);
+                }
+                unsafe { (lib.push)(h, pcm.as_ptr(), pcm.len()) };
+                let t0 = Instant::now();
+                unsafe { (lib.render)(h, 2) };
+                // (the first few left out: some build their tables then)
+                if k >= 10 {
+                    ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+            let mean = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
+            let worst = ms.iter().cloned().fold(0.0, f64::max);
+            lines.push(format!("{}\t{:.2}\t{:.2}", head, mean, worst));
+            let _ = std::fs::write(out, lines.join("\n") + "\n");
+        }
+        unsafe { (lib.free)(h) };
+        Ok(lines.len() - 1)
+    }
+
+    /// (making the site's set) a real song in place of the made-up band: BACKLINE_THUMB_PCM names it as raw 32-bit
+    /// float samples, stereo, 44.1 kHz (ffmpeg -i <song> -f f32le -ac 2 -ar 44100 <file>). It plays on from preset to
+    /// preset, from 30 s in, round again before the last 20 s. False without one.
+    fn song_fill(out: &mut [f32]) -> bool {
+        static SONG: std::sync::OnceLock<Option<Vec<f32>>> = std::sync::OnceLock::new();
+        static AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let rate = super::Band::RATE as usize * 2;
+        let Some(song) = SONG
+            .get_or_init(|| {
+                let bytes = std::fs::read(std::env::var_os("BACKLINE_THUMB_PCM")?).ok()?;
+                let v: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+                (v.len() > rate * 60).then_some(v)
+            })
+            .as_ref()
+        else {
+            return false;
+        };
+        let (from, to) = (rate * 30, song.len() - rate * 20);
+        let mut at = AT.load(Ordering::Relaxed).max(from);
+        for s in out.iter_mut() {
+            if at >= to {
+                at = from;
+            }
+            *s = song[at];
+            at += 1;
+        }
+        AT.store(at, Ordering::Relaxed);
+        true
+    }
+
+    /// The ready-made pictures from the site (BACKLINE_RETRO_THUMBS_URL: from there instead) into `dir`, each written
+    /// beside its place first; only names of presets in the list are taken. How many came.
+    fn fetch_thumbs(dir: &std::path::Path) -> Result<usize, String> {
+        let url = std::env::var("BACKLINE_RETRO_THUMBS_URL")
+            .unwrap_or_else(|_| format!("{}/tools/retro-{}/thumbs-{}.zip", crate::update::SITE, VERSION, super::THUMB_SET));
+        let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+        let mut data = Vec::new();
+        client
+            .get(&url)
+            .send()
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .read_to_end(&mut data)
+            .map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
+        let known: std::collections::HashSet<String> = list().iter().map(|e| format!("{}.jpg", super::thumb_key(e))).collect();
+        let mut n = 0;
+        for i in 0..zip.len() {
+            let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
+            let Some(name) = std::path::Path::new(f.name()).file_name().map(|s| s.to_string_lossy().to_string()) else { continue };
+            if !known.contains(&name) {
+                continue;
+            }
+            let mut jpg = Vec::new();
+            if f.read_to_end(&mut jpg).is_err() || !jpg.starts_with(&[0xff, 0xd8]) {
+                continue;
+            }
+            let path = dir.join(&name);
+            let part = path.with_extension("part");
+            if std::fs::write(&part, &jpg).is_ok() && std::fs::rename(&part, &path).is_ok() {
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return Err("nothing in it".into());
+        }
+        Ok(n)
+    }
+
     /// Preset `e` playing the made-up band for three seconds at 30 frames a second: its last frame, at `THUMB`'s size.
     /// One still dark by then (some fade in over time, and these frames come faster than that) plays on at the real
     /// pace for up to five seconds more, the brightest frame kept.
@@ -705,7 +856,9 @@ mod win {
         let mut band = super::Band::default();
         let mut pcm = vec![0f32; (super::Band::RATE / 30) as usize * 2];
         let mut frame = || {
-            band.fill(&mut pcm);
+            if !song_fill(&mut pcm) {
+                band.fill(&mut pcm);
+            }
             unsafe { (lib.push)(h, pcm.as_ptr(), pcm.len()) };
             unsafe { (lib.render)(h, 2) }
         };
@@ -798,6 +951,24 @@ mod tests {
         let rms = (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32).sqrt();
         assert!(peak <= 1.0 && peak > 0.5, "peak {}", peak);
         assert!(rms > 0.1, "rms {}", rms);
+    }
+
+    /// What every preset costs a frame (BACKLINE_RETRO_DLL the library; BACKLINE_TIMES the file written, BACKLINE_TIME_SIZE
+    /// WxH, 960x540 if not set): the slow ones are what a slower computer can't keep up with.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn times_every_preset() {
+        let out = std::env::var("BACKLINE_TIMES").unwrap_or_else(|_| "retro_times.tsv".into());
+        let size = std::env::var("BACKLINE_TIME_SIZE")
+            .ok()
+            .and_then(|v| {
+                let (w, h) = v.split_once('x')?;
+                Some([w.parse().ok()?, h.parse().ok()?])
+            })
+            .unwrap_or([960, 540]);
+        let n = win::time_presets(std::path::Path::new(&out), size, 60).expect("timed");
+        eprintln!("{} timed, written to {}", n, out);
     }
 
     /// Makes every preset's picture (run with BACKLINE_HOME a scratch folder and BACKLINE_RETRO_DLL the library) and

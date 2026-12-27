@@ -345,20 +345,34 @@ pub(crate) fn bars(p: &egui::Painter, r: Rect, bands: &[f32], peaks: &[f32], gap
 
 /// `text` scrolling right to left in dot type across `r` (whole and still when it fits).
 pub(crate) fn marquee(ui: &egui::Ui, r: Rect, text: &str, size: f32, col: Color32) {
+    scroll_in(ui, r, text, size, col, "studio_dot");
+}
+
+/// The same in pixel type (a card's second line).
+pub(crate) fn marquee_px(ui: &egui::Ui, r: Rect, text: &str, size: f32, col: Color32) {
+    scroll_in(ui, r, text, size, col, "studio_px");
+}
+
+fn scroll_in(ui: &egui::Ui, r: Rect, text: &str, size: f32, col: Color32, face: &str) {
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     crate::test_hooks::clip_ok(p.clip_rect());
-    let w = dot_w(ui.ctx(), text, size);
+    let fid = egui::FontId::new(size * sc(), egui::FontFamily::Name(face.into()));
+    let width = |t: &str| ui.ctx().fonts(|f| f.layout_no_wrap(t.to_string(), fid.clone(), Color32::WHITE).size().x);
+    let put = |at: Pos2, anchor: egui::Align2, t: &str| {
+        p.text(at, anchor, t, fid.clone(), col);
+    };
+    let w = width(text);
     if w <= r.width() {
-        dot(&p, Pos2::new(r.min.x, r.center().y), egui::Align2::LEFT_CENTER, text, size, col);
+        put(Pos2::new(r.min.x, r.center().y), egui::Align2::LEFT_CENTER, text);
         return;
     }
-    let gap = dot_w(ui.ctx(), "   ***   ", size);
+    let gap = width("   ***   ");
     let t = ui.input(|i| i.time) as f32;
     let off = (t * 28.0) % (w + gap);
     for k in 0..2 {
         let x = r.min.x - off + k as f32 * (w + gap);
-        dot(&p, Pos2::new(x, r.center().y), egui::Align2::LEFT_CENTER, text, size, col);
-        dot(&p, Pos2::new(x + w + gap / 2.0, r.center().y), egui::Align2::CENTER_CENTER, "***", size, col);
+        put(Pos2::new(x, r.center().y), egui::Align2::LEFT_CENTER, text);
+        put(Pos2::new(x + w + gap / 2.0, r.center().y), egui::Align2::CENTER_CENTER, "***");
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
 }

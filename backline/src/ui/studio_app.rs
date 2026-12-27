@@ -1104,7 +1104,8 @@ impl App {
         let tx = cr.max.x + 14.0;
         let room = (card.max.x - tx - 10.0).max(20.0);
         marquee(&c, Rect::from_min_max(Pos2::new(tx, card.center().y - 26.0 * s), Pos2::new(tx + room, card.center().y - 2.0 * s)), &tr.title.to_uppercase(), 16.0, ink());
-        px(&p, Pos2::new(tx, card.center().y + 14.0 * s), egui::Align2::LEFT_CENTER, &tr.artist_album().to_uppercase(), 9.0, dim());
+        let line2 = Rect::from_min_max(Pos2::new(tx, card.center().y + 6.0 * s), Pos2::new(tx + room, card.center().y + 22.0 * s));
+        crate::studio::marquee_px(&c, line2, &tr.artist_album().to_uppercase(), 9.0, dim());
     }
 
     /// Practising in Now Playing: the cover, the song in dot type and the time in digits, then the practice layout every
