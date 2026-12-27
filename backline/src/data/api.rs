@@ -61,6 +61,38 @@ pub fn no_internet(e: &str) -> bool {
         .any(|w| e.contains(w))
 }
 
+/// Tidal turned a song away for being asked too often (its 429, "too many requests"): until when no song is asked of
+/// it at all, and how many times in a row (a minute the first time, twice as long each time after, up to a quarter
+/// of an hour; a song that comes clears it). The laptop once asked for one song thousands of times in a few minutes
+/// and Tidal shut it out for over half an hour (owner, 2026-12-27).
+static PLAY_COOL: Mutex<Option<(std::time::Instant, u32)>> = Mutex::new(None);
+
+/// The words a turned-away song's error starts with (see `too_often`).
+pub const TOO_OFTEN: &str = "429 too often";
+
+/// Whether an error is Tidal turning Backline away for asking too often, rather than not being there.
+pub fn too_often(e: &str) -> bool {
+    e.starts_with("429 ")
+}
+
+/// Seconds till songs are asked of Tidal again, when it turned one away lately.
+pub fn play_cooling() -> Option<u64> {
+    let c = PLAY_COOL.lock().unwrap_or_else(|e| e.into_inner());
+    c.and_then(|(until, _)| until.checked_duration_since(std::time::Instant::now())).map(|d| d.as_secs() + 1)
+}
+
+fn play_cool_more() {
+    let mut c = PLAY_COOL.lock().unwrap_or_else(|e| e.into_inner());
+    let n = c.map_or(1, |(_, n)| (n + 1).min(5));
+    let secs = (60u64 << (n - 1)).min(900);
+    *c = Some((std::time::Instant::now() + Duration::from_secs(secs), n));
+    log(&format!("tidal: songs turned away for being asked too often; none asked for {} s", secs));
+}
+
+fn play_cool_clear() {
+    *PLAY_COOL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// An error in plain words: no internet said as such (a network library's own words otherwise).
 pub fn plain(e: &str) -> String {
     if no_internet(e) {
@@ -1690,8 +1722,20 @@ impl Api {
     /// Direct audio URL for a track. Lossless first (if allowed), then 320k AAC, then low.
     /// Every failure reason is collected and logged so a "won't play" is diagnosable.
     pub fn stream_url(&self, id: i64, lossless: bool) -> Res<String> {
+        // (turned away lately: not asked again till it said to - asking anyway keeps it turning us away)
+        if let Some(s) = play_cooling() {
+            return Err(format!("{}: Tidal asked Backline to wait ({} s left)", TOO_OFTEN, s));
+        }
         let quals: &[&str] = if lossless { &["LOSSLESS", "HIGH", "LOW"] } else { &["HIGH", "LOW"] };
         let mut errs: Vec<String> = Vec::new();
+        // turned away, or no internet: the other qualities and the older endpoint would fare the same, so none asked
+        let stop = |e: &str| {
+            if too_often(e) {
+                play_cool_more();
+                return true;
+            }
+            no_internet(e)
+        };
 
         for q in quals {
             let r = self.get(
@@ -1707,6 +1751,7 @@ impl Api {
                             if let Ok(m) = serde_json::from_slice::<Value>(&bytes) {
                                 if let Some(u) = m["urls"][0].as_str() {
                                     log(&format!("track {} -> {} ({})", id, q, m["codecs"].as_str().unwrap_or("?")));
+                                    play_cool_clear();
                                     return Ok(u.to_string());
                                 }
                             }
@@ -1716,7 +1761,13 @@ impl Api {
                         errs.push(format!("{}: unsupported stream type {}", q, mime));
                     }
                 }
-                Err(e) => errs.push(format!("{}: {}", q, e)),
+                Err(e) => {
+                    if stop(&e) {
+                        log(&format!("track {} FAILED: {}", id, e));
+                        return Err(e);
+                    }
+                    errs.push(format!("{}: {}", q, e))
+                }
             }
         }
 
@@ -1730,11 +1781,18 @@ impl Api {
                 Ok(v) => {
                     if let Some(u) = v["urls"][0].as_str() {
                         log(&format!("track {} -> {} via urlpostpaywall", id, q));
+                        play_cool_clear();
                         return Ok(u.to_string());
                     }
                     errs.push(format!("{}: no url in reply", q));
                 }
-                Err(e) => errs.push(format!("url {}: {}", q, e)),
+                Err(e) => {
+                    if stop(&e) {
+                        log(&format!("track {} FAILED: {}", id, e));
+                        return Err(e);
+                    }
+                    errs.push(format!("url {}: {}", q, e))
+                }
             }
         }
 
@@ -1746,6 +1804,27 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
+
+    /// Turned away: the next ask waits a minute, twice as long each time in a row, and a song that comes clears it;
+    /// a 429 reads as asking too often, not as no internet.
+    #[test]
+    fn turned_away_waits_longer_each_time() {
+        assert!(too_often("429 /tracks/1/playbackinfopostpaywall: ") && too_often(TOO_OFTEN) && !too_often("404 /x"));
+        assert!(!no_internet("429 /tracks/1/playbackinfopostpaywall: "));
+        play_cool_clear();
+        assert_eq!(play_cooling(), None);
+        play_cool_more();
+        assert!(play_cooling().is_some_and(|s| (59..=61).contains(&s)), "{:?}", play_cooling());
+        play_cool_more();
+        assert!(play_cooling().is_some_and(|s| (119..=121).contains(&s)), "{:?}", play_cooling());
+        for _ in 0..6 {
+            play_cool_more();
+        }
+        assert!(play_cooling().is_some_and(|s| s <= 901), "{:?}", play_cooling());
+        play_cool_clear();
+        assert_eq!(play_cooling(), None);
+    }
+
     use super::*;
     use serde_json::json;
 

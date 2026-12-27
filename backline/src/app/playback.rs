@@ -46,10 +46,31 @@ pub(crate) fn shuffled_from(tracks: &[Track], first: usize) -> Vec<Track> {
 /// A list longer than this is asked about before all of it goes in the queue (an album or a playlist isn't).
 pub(crate) const QUEUE_ASK_OVER: usize = 100;
 
+/// A Tidal song just got (when someone else asked for it while it came, and it isn't stored: they take this), or
+/// just failed (anyone asking again within `FAILED_SECS` gets the same answer, not a new ask of Tidal).
+type Got = (i64, Instant, Result<Arc<Vec<u8>>, String>);
+static RECENT: Mutex<Vec<Got>> = Mutex::new(Vec::new());
+/// Songs asked for again while they came (their bytes are kept a moment for the ones waiting), and the last such ask
+/// put in the log (once a song per half minute).
+static WANTED_AGAIN: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+static SAID_AGAIN: Mutex<Option<(i64, Instant)>> = Mutex::new(None);
+const RECENT_SECS: u64 = 20;
+const FAILED_SECS: u64 = 10;
+
+/// A Tidal song got or failed just now, for the ones asking again (`RECENT`).
+fn recent(id: i64) -> Option<Result<Vec<u8>, String>> {
+    let mut r = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    r.retain(|(_, at, got)| at.elapsed().as_secs() < if got.is_ok() { RECENT_SECS } else { FAILED_SECS });
+    r.iter().find(|g| g.0 == id).map(|g| g.2.as_ref().map(|b| b.to_vec()).map_err(|e| e.clone()))
+}
+
 /// Audio bytes for a track: a file on this computer, from the local cache if it's stored,
 /// a YouTube clip (downloaded once with yt-dlp), or otherwise downloaded from Tidal
-/// (and then stored, unless caching is switched off).
+/// (and then stored, unless caching is switched off). A Tidal song is fetched once however many ask for it at a
+/// time: the others wait for it (and where they ask from goes in the log, to find what asked twice).
+#[track_caller]
 pub(crate) fn fetch_audio(api: &Api, id: i64, lossless: bool, keep: bool, src: Option<Src>) -> Result<Vec<u8>, String> {
+    let from = std::panic::Location::caller();
     // (how far along, for the loading line)
     let _load = sources::Loading::new(id);
     match src {
@@ -102,10 +123,47 @@ pub(crate) fn fetch_audio(api: &Api, id: i64, lossless: bool, keep: bool, src: O
         crate::api::log(&format!("track {}: playing from disk ({} bytes)", id, b.len()));
         return Ok(b);
     }
-    let b = api.stream_url(id, lossless).and_then(|u| {
+    // (asked for again while it comes: this waits for that one, and takes its copy or its answer)
+    if cache::is_fetching(id) {
+        let mut w = WANTED_AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+        if !w.contains(&id) {
+            w.push(id);
+        }
+        drop(w);
+        let mut said = SAID_AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+        if !said.is_some_and(|(i, at)| i == id && at.elapsed().as_secs() < 30) {
+            *said = Some((id, Instant::now()));
+            crate::api::log(&format!("track {}: asked for again while it comes (from {}:{})", id, from.file(), from.line()));
+        }
+    }
+    let _one = cache::fetching(id);
+    if let Some(b) = cache::get(id) {
+        return Ok(b);
+    }
+    if let Some(r) = recent(id) {
+        return r;
+    }
+    let r = api.stream_url(id, lossless).and_then(|u| {
         let (done, total) = sources::load_counters();
         api.fetch_counted(&u, &done, &total)
-    })?;
+    });
+    {
+        // (kept a moment for the ones waiting: its bytes only when someone is, and it won't be stored)
+        let again = {
+            let mut w = WANTED_AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+            let had = w.contains(&id);
+            w.retain(|x| *x != id);
+            had
+        };
+        let mut rc = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+        rc.retain(|g| g.0 != id);
+        match &r {
+            Err(e) => rc.push((id, Instant::now(), Err(e.clone()))),
+            Ok(b) if again && !keep => rc.push((id, Instant::now(), Ok(Arc::new(b.clone())))),
+            Ok(_) => {}
+        }
+    }
+    let b = r?;
     if keep {
         match cache::put(id, &b) {
             Some(p) => crate::api::log(&format!("track {}: saved to {}", id, p.display())),
@@ -377,6 +435,12 @@ impl App {
 
     /// The queue order changed: forget the old prefetch and fetch the new "next" track.
     pub(crate) fn refresh_prefetch(&mut self) {
+        // (the song after this one unchanged: the one fetched, or being fetched, ahead stays - fetching it again each
+        // time the queue is touched asked Tidal for one song over and over)
+        let next = self.cur.and_then(|c| self.queue.get(c + 1)).map(|t| t.id);
+        if next.is_some_and(|n| self.prefetching == n || self.prefetched.as_ref().is_some_and(|p| p.0 == n)) {
+            return;
+        }
         self.prefetched = None;
         self.prefetching = 0;
         if self.cur.is_some() && !self.stopped && !self.buffering {

@@ -209,6 +209,11 @@ pub fn fetching(id: i64) -> Fetching {
     Fetching(id)
 }
 
+/// Whether someone is downloading the song now (`fetching`).
+pub fn is_fetching(id: i64) -> bool {
+    FETCHING.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+}
+
 impl Drop for Fetching {
     fn drop(&mut self) {
         let mut f = FETCHING.lock().unwrap_or_else(|e| e.into_inner());

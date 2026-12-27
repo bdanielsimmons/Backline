@@ -444,10 +444,11 @@ impl App {
                             Some(k) => {
                                 let name = self.queue[k].title.to_uppercase();
                                 self.advance_to(k);
-                                self.set_err(format!(
-                                    "TIDAL CAN'T BE REACHED. PLAYING {} INSTEAD, WHICH IS ON THIS COMPUTER",
-                                    name
-                                ));
+                                let why = if crate::api::too_often(&e) { slow_down() } else { "TIDAL CAN'T BE REACHED".to_string() };
+                                self.set_err(format!("{}. PLAYING {} INSTEAD, WHICH IS ON THIS COMPUTER", why, name));
+                            }
+                            None if tidal && crate::api::too_often(&e) => {
+                                self.set_err(format!("{}. YOUR FILES AND SAVED SONGS STILL PLAY", slow_down()))
                             }
                             None if tidal && crate::api::no_internet(&e) => {
                                 if !self.net_down && !self.offline {
@@ -1519,5 +1520,13 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+/// Tidal turning songs away for being asked too often, in plain words, with about how long till it plays again.
+fn slow_down() -> String {
+    match crate::api::play_cooling() {
+        Some(s) if s > 90 => format!("TIDAL IS ASKING BACKLINE TO SLOW DOWN. TIDAL SONGS PLAY AGAIN IN ABOUT {} MINUTES", s.div_ceil(60)),
+        _ => "TIDAL IS ASKING BACKLINE TO SLOW DOWN. TIDAL SONGS PLAY AGAIN IN A MINUTE OR SO".to_string(),
     }
 }
