@@ -192,10 +192,6 @@ def runtime(site, out):
                 pass
     if "win-x64/onnxruntime.dll" not in got:
         sys.exit("the stem tool's runtime: neither NuGet nor the live site has it")
-    # the browser's pictures, made once (retro/README.md): every set in the repo
-    for name in sorted(os.listdir(os.path.join(here, "..", "retro"))):
-        if re.fullmatch(r"thumbs-\d+\.zip", name):
-            got[name] = open(os.path.join(here, "..", "retro", name), "rb").read()
     for name, data in got.items():
         dest = os.path.join(out, base, name)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -229,6 +225,11 @@ def retro(site, out, tools):
                 pass
         if "retro.zip" not in got:
             print("::warning::no visualizers' library this time, and none on the live site")
+    # the browser's pictures, made once (retro/README.md): every set in the repo, next to the library (the app asks
+    # for tools/retro-<version>/thumbs-<set>.zip)
+    for name in sorted(os.listdir(os.path.join(here, "..", "retro"))):
+        if re.fullmatch(r"thumbs-\d+\.zip", name):
+            got[name] = open(os.path.join(here, "..", "retro", name), "rb").read()
     for name, data in got.items():
         dest = os.path.join(out, base, name)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
