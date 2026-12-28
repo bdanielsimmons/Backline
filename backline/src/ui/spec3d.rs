@@ -3,9 +3,10 @@
 //! laptop: owner, 2026-12-27), so Backline draws the same scene itself: the same spectrum (Windows Media Player's own
 //! analyzer, `Wmp`), the same 1024 x 1024 height field marching forward a row a frame, the same grid (its leaning
 //! triangles and all), camera and colours, as the port's wm3dspectrum/index.ts describes them. Not pixel for pixel
-//! (the graphics card's own rasterizer and filtering), the same to the eye. Paused, the last seconds heard play
-//! again to it (`retro::Replay`), so it keeps going. And Backline's own designs on the same field, in Rose Garden's
-//! colours and points (the Rose Garden family: Orbit, Flyover, Tunnel, Bloom, Globe, Waterfall; owner, 2026-12-28).
+//! (the graphics card's own rasterizer and filtering), the same to the eye. Paused, it keeps marching, flat, a dim
+//! line every 16th row, waiting for sound (`resting`; owner, 2026-12-28). And Backline's own designs on the same
+//! field, in Rose Garden's colours and points (Rose Garden Orbit, Flyover, Tunnel, Bloom, Globe, Waterfall; owner,
+//! 2026-12-28), the newest rows where they show best and brightest, so the music shows moving.
 use crate::player::Viz;
 use eframe::egui;
 use eframe::egui_glow;
@@ -21,6 +22,9 @@ pub(crate) const OWN_FROM: i32 = 8;
 
 const N: usize = 1024;
 const NV: usize = N * N;
+
+/// Paused, every how many rows a line shows.
+const LINE_EVERY: u64 = 16;
 
 // ------------------------------------------------------------------------------------------------ the spectrum
 /// Windows Media Player's spectrum analyzer (the port's audio/wmp.ts): 2048-sample windows a thirtieth of a second
@@ -132,8 +136,8 @@ struct Field {
     /// rows added in all (a window behind by more than the field reloads it whole)
     seq: u64,
     wmp: Option<Wmp>,
-    /// the last seconds heard, played again while paused
-    replay: crate::retro::Replay,
+    /// the rows written while paused that show as lines (a bit a row)
+    rest: [u32; N / 32],
     seen_total: u64,
     heard_at: Instant,
     started: Instant,
@@ -148,7 +152,7 @@ fn field() -> &'static Mutex<Field> {
             head: 0,
             seq: 0,
             wmp: None,
-            replay: Default::default(),
+            rest: [0; N / 32],
             seen_total: 0,
             heard_at: Instant::now(),
             started: Instant::now(),
@@ -162,8 +166,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The sound since last time into the analyzer, and the rows due since then: one a frame at the classic visuals'
-/// Refresh Rate (as WMP drew one a frame). Paused, the last seconds heard go in again, so it keeps going; held when
-/// too little was heard for that.
+/// Refresh Rate (as WMP drew one a frame). Paused (nothing heard for a moment), the rows go on flat, a line every
+/// `LINE_EVERY` (`resting`), till there's sound again.
 fn tick(viz: &Mutex<Viz>, preset: i32) {
     let mut guard = lock(field());
     let f = &mut *guard;
@@ -179,8 +183,6 @@ fn tick(viz: &Mutex<Viz>, preset: i32) {
             if let Some(w) = f.wmp.as_mut() {
                 w.push(l, r);
             }
-            let pcm: Vec<f32> = l.iter().zip(r).flat_map(|(a, b)| [*a, *b]).collect();
-            f.replay.heard(v.rate, &pcm);
             f.heard_at = Instant::now();
         }
     }
@@ -189,35 +191,33 @@ fn tick(viz: &Mutex<Viz>, preset: i32) {
         n => n as f64,
     };
     let due = (f.started.elapsed().as_secs_f64() * fps) as u64;
-    if f.heard_at.elapsed().as_millis() > 300 {
-        // (paused: what was heard plays again; with too little heard, the picture holds and picks up from here)
-        let rate = f.wmp.as_ref().map_or(0, |w| w.rate);
-        let mut again = Vec::new();
-        if !f.replay.more(rate, &mut again) {
-            f.done = due;
-            return;
-        }
-        if let Some(w) = f.wmp.as_mut() {
-            let l: Vec<f32> = again.iter().step_by(2).copied().collect();
-            let r: Vec<f32> = again.iter().skip(1).step_by(2).copied().collect();
-            w.push(&l, &r);
-        }
-    }
+    let paused = f.heard_at.elapsed().as_millis() > 300;
     let add = due.saturating_sub(f.done).min(4);
     f.done = due;
     let smooth = (4..OWN_FROM).contains(&preset);
     for _ in 0..add {
         let (l, r) = match f.wmp.as_ref() {
-            Some(w) => (row_half(&w.freq[0], smooth), row_half(&w.freq[1], smooth)),
-            None => ([0; 512], [0; 512]),
+            Some(w) if !paused => (row_half(&w.freq[0], smooth), row_half(&w.freq[1], smooth)),
+            _ => ([0; 512], [0; 512]),
         };
         f.head = (f.head + 1) & (N - 1);
-        let o = ((N - 1 + f.head) & (N - 1)) * N;
-        let row = &mut f.rows[o..o + N];
+        let at = (N - 1 + f.head) & (N - 1);
+        let row = &mut f.rows[at * N..at * N + N];
         row.fill(0);
         row[4..508].copy_from_slice(&l[4..508]);
         row[516..1020].copy_from_slice(&r[4..508]);
+        resting(&mut f.rest, at, paused && (at as u64).is_multiple_of(LINE_EVERY));
         f.seq += 1;
+    }
+}
+
+/// Whether row `at` shows as a paused line (flat, dim), in the bits the shaders read.
+fn resting(rest: &mut [u32; N / 32], at: usize, line: bool) {
+    let bit = 1u32 << (at & 31);
+    if line {
+        rest[at >> 5] |= bit;
+    } else {
+        rest[at >> 5] &= !bit;
     }
 }
 
@@ -268,19 +268,22 @@ fn own_view(k: i32, t: f64) -> ([f32; 3], [f32; 3], f32) {
     let c = |w: f64| (w * t).cos() as f32;
     let turn = |w: f64| (w * t % std::f64::consts::TAU) as f32;
     match k {
-        // Orbit: round the classic field, rising and falling
+        // Orbit: swinging round the classic field's front (where the newest rows are), rising and falling
         0 => {
-            let a = 1.85 + 0.06 * t;
+            let a = 1.85 + 0.7 * (0.05 * t).sin();
             ([-(a.cos() as f32) * 470.0, 200.0 + 60.0 * s(0.045), a.sin() as f32 * 470.0], [0.0; 3], 0.0)
         }
-        // Flyover: low over one channel's half, the newest rows on the horizon rushing in
-        1 => ([-120.0 + 40.0 * s(0.05), 62.0, -330.0], [-120.0, 0.0, 120.0], 0.0),
+        // Flyover: low over the newest ridges, looking out along them as they go, drifting side to side
+        1 => {
+            let x = 70.0 * s(0.05);
+            ([x, 95.0, 430.0], [x * 0.5, 25.0, 0.0], 0.0)
+        }
         // Tunnel: inside, looking down it, the tube turning slowly
         2 => ([0.0, 0.0, 40.0], [0.0, 0.0, -200.0], turn(0.07)),
         // Bloom: above the rings, going round
         3 => ([c(0.035) * 430.0, 330.0, s(0.035) * 430.0], [0.0, 25.0, 0.0], 0.0),
-        // Globe: in front, a little above and below in turn, the globe turning
-        4 => ([0.0, 120.0 * s(0.03), 480.0], [0.0; 3], turn(0.05)),
+        // Globe: in front, a little above and below in turn
+        4 => ([0.0, 120.0 * s(0.03), 480.0], [0.0; 3], 0.0),
         // Waterfall: before the wall and below it, to one side and the other
         _ => ([220.0 * s(0.04), -90.0, 400.0], [0.0, -20.0, 0.0], 0.0),
     }
@@ -296,6 +299,7 @@ uniform mat4 m;
 uniform float head;
 uniform int city;
 uniform int strip;
+uniform int rest[32];
 out vec3 col;
 void main(){
     // (the strip's vertices k, k + 1023, k + 1, k + 1024, ... make the effect's triangles: see Spec3d::paint)
@@ -304,8 +308,14 @@ void main(){
     int j = n / 1024;
     float x = 0.5 * float(i) - 256.0;
     float z = 256.0 - 0.5 * float(j);
-    float h = texture(field, vec2(1.0 - x / 512.5, 0.5 + z / 512.5 + head)).r * (255.0 / 128.0);
-    if (city == 1) {
+    float v = 0.5 + z / 512.5 + head;
+    float h = texture(field, vec2(1.0 - x / 512.5, v)).r * (255.0 / 128.0);
+    int row = int(floor(v * 1024.0)) & 1023;
+    if (((rest[row >> 5] >> (row & 31)) & 1) == 1) {
+        // (paused: a flat dim line)
+        h = 0.0;
+        col = city == 1 ? vec3(0.0, 0.0, 0.42) : vec3(0.0, 0.2, 0.0);
+    } else if (city == 1) {
         float a = abs(h);
         col = a <= 0.001 ? vec3(0.0) : a <= 0.2 ? vec3(0.0, 0.0, 1.0) : a <= 0.5 ? vec3(0.0, 1.0, 0.0)
             : a <= 1.0 ? vec3(1.0, 0.0, 0.0) : vec3(1.0, 1.0, 0.0);
@@ -319,9 +329,10 @@ void main(){
 "#;
 
 /// Backline's own designs (`OWN_FROM` on), points in Rose Garden's colours: vertex n is the field's column n % 1024
-/// (the left channel's lows to highs, then the right's) at row age n / 1024 (0 the newest), laid out by `mode`. Points
-/// with nothing to show are left out (so the far side shows through), but Orbit and Flyover are the classic field's
-/// own, black ground and all.
+/// (the left channel's lows to highs, then the right's) at row age n / 1024 (0 the newest), laid out by `mode`. The
+/// newest rows brightest, the oldest dimmer, so what's playing now shows (owner, 2026-12-28: "hard to get an idea if
+/// the music's moving"). Points with nothing to show are left out (so the far side shows through), but Orbit is the
+/// classic field's own, black ground and all. Paused lines (`rest`) flat and dim.
 const VS_OWN: &str = r#"
 uniform sampler2D field;
 uniform mat4 m;
@@ -329,28 +340,72 @@ uniform float head;
 uniform int headi;
 uniform int mode;
 uniform float turn;
+uniform int rest[32];
 out vec3 col;
 const float PI = 3.14159265;
 vec3 rose(float h) {
     return h < 0.001 ? vec3(0.0) : h < 0.501 ? vec3(0.0, h, 0.0) : h < 0.751 ? vec3(1.0, h, 0.0) : vec3(h, 0.5 - h, 0.0);
 }
+// the level at f (0 the lows, 1 the highs) on one side of the row: the lows spread out (log spaced, as the ear hears
+// them), smoothed over `taps` columns round it and `rows` rows back (one frame's bins alone jump about)
+float level(int row, float side, float f, int taps, int rows) {
+    float c = 4.0 + (pow(126.0, f) - 1.0) * 4.0;
+    float wid = max(0.057 * pow(126.0, f), 1.0);
+    int off = side < 0.0 ? 0 : 512;
+    float s = 0.0;
+    for (int k = 0; k < taps; k++) {
+        int ci = off + int(clamp(c - wid + 2.0 * wid * (float(k) + 0.5) / float(taps), 4.0, 507.0));
+        for (int q = 0; q < rows; q++) {
+            s += texelFetch(field, ivec2(ci, (row - q) & 1023), 0).r;
+        }
+    }
+    return s / float(taps * rows) * (255.0 / 128.0);
+}
 void main(){
     int i = gl_VertexID & 1023;
     int j = gl_VertexID >> 10;
     float age = float(j) / 1024.0;
-    float h = texelFetch(field, ivec2(i, (headi + 1023 - j) & 1023), 0).r * (255.0 / 128.0);
+    int row = (headi + 1023 - j) & 1023;
+    float h = texelFetch(field, ivec2(i, row), 0).r * (255.0 / 128.0);
     // (rings and walls: the lows in the middle, the left channel one way and the right the other, the highs at the ends)
     float side = i < 512 ? -1.0 : 1.0;
     float f = float(i & 511) / 512.0;
+    bool own = mode >= 1;
+    if (!own) {
+        // (Orbit: the classic field as VS reads it)
+        float v = 0.5 + (256.0 - 0.5 * float(j)) / 512.5 + head;
+        h = texture(field, vec2(1.0 - (0.5 * float(i) - 256.0) / 512.5, v)).r * (255.0 / 128.0);
+        row = int(floor(v * 1024.0)) & 1023;
+    }
+    bool resting = ((rest[row >> 5] >> (row & 31)) & 1) == 1;
+    if (mode == 1 && (row & 7) != 0 && !resting) {
+        // (Flyover: only its ridges)
+        col = vec3(0.0);
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 1.0;
+        return;
+    }
+    if (resting) {
+        h = 0.0;
+    } else if (mode == 1) {
+        h = 1.25 * level(row, side, f, 8, 4);
+    } else if (mode == 2 || mode == 4) {
+        h = 1.15 * level(row, side, f, 4, 1);
+    }
     vec3 p;
     float fade = 1.0;
-    bool own = true;
-    if (mode == 2) {
-        // Tunnel: round the tube (the lows meet at the bottom, the highs at the top), the newest far ahead, coming on
+    if (mode == 1) {
+        // Flyover: every 8th row a ridge (the lows in the middle, the highs out to the sides), the newest under you,
+        // going away
+        p = vec3(side * 256.0 * f, 100.0 * h, 256.0 - 0.5 * float(j));
+        fade = 1.6;
+    } else if (mode == 2) {
+        // Tunnel: down the tube, the newest ring before you (lows at the bottom, highs at the top, the peaks reaching
+        // out), the older ones going away into the middle
         float a = -PI / 2.0 + side * PI * f + turn;
-        float r = 100.0 - 38.0 * h;
-        p = vec3(r * cos(a), r * sin(a), float(j) - 1024.0);
-        fade = smoothstep(0.0, 0.1, age);
+        float r = 55.0 + 60.0 * h;
+        p = vec3(r * cos(a), r * sin(a), -210.0 - 1.2 * float(j));
+        fade = 1.0 - smoothstep(0.75, 1.0, age);
     } else if (mode == 3) {
         // Bloom: the newest in the middle, in rings going out
         float a = side * PI * f + turn;
@@ -358,25 +413,24 @@ void main(){
         p = vec3(r * cos(a), 70.0 * h, r * sin(a));
         fade = 1.0 - smoothstep(0.82, 1.0, age);
     } else if (mode == 4) {
-        // Globe: the lows round the equator, the left channel to the north, the right to the south, the seconds round it
-        float lat = -side * (PI / 2.0) * f * 0.96;
-        float lon = 2.0 * PI * age + turn;
-        float r = 150.0 + 40.0 * h;
-        p = r * vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
-        fade = smoothstep(0.0, 0.04, age) * (1.0 - smoothstep(0.86, 1.0, age));
+        // Globe: each row a ring round it (lows at the bottom, highs at the top, the peaks reaching out), the newest
+        // facing you, the older ones turning away round the up-down line
+        float a = -PI / 2.0 + side * PI * f;
+        float turned = PI * 1.6 * age;
+        float r = 150.0 + 75.0 * h;
+        p = r * vec3(cos(turned) * cos(a), sin(a), sin(turned) * cos(a));
+        fade = 1.0 - smoothstep(0.5, 0.6, age);
     } else if (mode == 5) {
         // Waterfall: a wall before you, the newest at the top falling, the peaks reaching out
         p = vec3(side * 256.0 * f, 205.0 - float(j) * 0.4, 70.0 * h);
         fade = 1.0 - smoothstep(0.8, 1.0, age);
     } else {
-        // Orbit, Flyover: the classic field as VS lays it out, seen from elsewhere
-        float x = 0.5 * float(i) - 256.0;
-        float z = 256.0 - 0.5 * float(j);
-        h = texture(field, vec2(1.0 - x / 512.5, 0.5 + z / 512.5 + head)).r * (255.0 / 128.0);
-        p = vec3(x, 100.0 * h, z);
-        own = false;
+        p = vec3(0.5 * float(i) - 256.0, 100.0 * h, 256.0 - 0.5 * float(j));
     }
-    col = rose(h) * fade;
+    // (the newest rows lit up, the oldest dimmer)
+    float now = 1.0 - smoothstep(0.0, 0.015, age);
+    fade *= 1.0 - 0.4 * smoothstep(0.05, 0.7, age);
+    col = (resting ? vec3(0.0, 0.2, 0.0) : rose(h) * (1.0 + 0.9 * now)) * fade;
     vec4 c = m * vec4(p, 1.0);
     gl_Position = own && max(col.r, col.g) < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(c.x, c.y, 2.0 * c.z - c.w, c.w);
     gl_PointSize = 1.0;
@@ -460,8 +514,9 @@ impl Spec3d {
         true
     }
 
-    /// The field's new rows into this window's copy (all of it when far behind); where its newest row is.
-    unsafe fn sync(&mut self, gl: &glow::Context) -> usize {
+    /// The field's new rows into this window's copy (all of it when far behind); where its newest row is, and which
+    /// rows are paused lines.
+    unsafe fn sync(&mut self, gl: &glow::Context) -> (usize, [i32; N / 32]) {
         let f = lock(field());
         gl.bind_texture(glow::TEXTURE_2D, self.field);
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
@@ -477,7 +532,7 @@ impl Spec3d {
             }
         }
         self.seq = f.seq;
-        f.head
+        (f.head, f.rest.map(|b| b as i32))
     }
 
     /// The scene for `preset` (0..7 the classic ones, `OWN_FROM` on Backline's own) into the spot `info` gives; false
@@ -502,7 +557,7 @@ impl Spec3d {
             self.targets.insert(slot, Target { w, h, fbo, tex, depth });
         }
         let t0 = Instant::now();
-        let headi = self.sync(gl);
+        let (headi, rest) = self.sync(gl);
         let head = headi as f32 / N as f32;
         let t = &self.targets[&slot];
         // the scene: black, depth LESSEQUAL and written, back faces (Direct3D's counter-clockwise on its screen, so
@@ -542,6 +597,7 @@ impl Spec3d {
             gl.uniform_1_i32(u("strip").as_ref(), !points as i32);
         }
         gl.uniform_1_f32(u("head").as_ref(), head);
+        gl.uniform_1_i32_slice(u("rest[0]").as_ref(), &rest);
         gl.uniform_1_i32(u("field").as_ref(), 0);
         gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, self.field);
@@ -639,6 +695,21 @@ pub(crate) fn paint(p: &egui::Painter, rect: egui::Rect, slot: u8, preset: i32, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Paused lines are marked and unmarked row by row, each in its own bit.
+    #[test]
+    fn paused_lines_mark_their_rows() {
+        let mut rest = [0u32; N / 32];
+        for at in [0, 31, 32, 500, 1023] {
+            resting(&mut rest, at, true);
+            assert_eq!(rest[at >> 5] >> (at & 31) & 1, 1);
+        }
+        assert_eq!(rest.iter().map(|b| b.count_ones()).sum::<u32>(), 5);
+        resting(&mut rest, 31, false);
+        resting(&mut rest, 1023, false);
+        assert_eq!((rest[0], rest[31]), (1, 0));
+        assert_eq!(rest.iter().map(|b| b.count_ones()).sum::<u32>(), 3);
+    }
 
     /// A full-scale tone lands loud in its own bin (and the bins beside it), the rest quiet.
     #[test]

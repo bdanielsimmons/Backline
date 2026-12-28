@@ -118,6 +118,11 @@ impl App {
     pub(crate) fn restore_settings(&mut self, st: &serde_json::Value) {
         let app = self;
         app.restore_plain(st);
+        for n in app.vis_faves.iter_mut().chain(app.vis_recent.iter_mut()) {
+            if let Some(now) = visuals::renamed(n) {
+                *n = now;
+            }
+        }
         // always the best quality Tidal gives (it sends lossless when it will, else 320): no setting
         app.prefer_lossless = true;
         if let Some(v) = st["vis_preset"].as_str() {

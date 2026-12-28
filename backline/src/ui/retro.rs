@@ -21,10 +21,18 @@ pub(crate) struct Entry {
 }
 
 /// Backline's own designs on the 3D Spectrum Analyzer's field (owner, 2026-12-28: "I love rose garden and would like
-/// other variations"): drawn by ui/spec3d.rs alone, never by the classic engine; their family and names.
+/// other variations"): drawn by ui/spec3d.rs alone, never by the classic engine; in that family after its own eight
+/// (owner, 2026-12-28), and their names.
 pub(crate) const OWN_KIND: &str = "rosegarden";
-const OWN_FAMILY: &str = "Rose Garden";
-pub(crate) const OWN: [&str; 6] = ["Orbit", "Flyover", "Tunnel", "Bloom", "Globe", "Waterfall"];
+pub(crate) const OWN_FAMILY: &str = "3D Spectrum Analyzer";
+pub(crate) const OWN: [&str; 6] = [
+    "Rose Garden Orbit",
+    "Rose Garden Flyover",
+    "Rose Garden Tunnel",
+    "Rose Garden Bloom",
+    "Rose Garden Globe",
+    "Rose Garden Waterfall",
+];
 
 /// Every preset (the library's own list, made with it: retro/presets.txt, and Backline's own `OWN`), the families A to
 /// Z, each one's presets in WMP's order. Picture Viz (I, II and 3D: slideshows of the cover) left out (owner,
@@ -188,56 +196,31 @@ fn wmp_delay(hist: &mut Vec<f64>, ms: f64) -> f64 {
 }
 
 // ------------------------------------------------------------------------------------------ paused, still going
-/// The last seconds heard, played again to the visuals alone (never out loud) while the music is paused, over and over,
-/// so they keep going (owner, 2026-12-28): both channels interleaved, the newest last.
+/// Paused: silence for the visuals, as much as the time since last asked (a tenth of a second at most), so they keep
+/// going at nothing, waiting for more (owner, 2026-12-28: "stay at like a 0 level", not the last seconds again).
 #[derive(Default)]
-pub(crate) struct Replay {
-    ring: std::collections::VecDeque<f32>,
-    /// what's played again (the ring as the music stopped) and where it's at
-    held: Vec<f32>,
-    at: usize,
+pub(crate) struct Hush {
     /// sample frames owed since the last were handed over, and when that was
     owed: f64,
     fed: Option<Instant>,
 }
 
-impl Replay {
-    /// How much is kept.
-    const SECS: usize = 12;
-
-    /// Samples heard at `rate` (both channels, interleaved): kept, and any playing again stops.
-    pub(crate) fn heard(&mut self, rate: u32, pcm: &[f32]) {
-        self.ring.extend(pcm.iter().copied());
-        let over = self.ring.len().saturating_sub(rate as usize * 2 * Self::SECS) & !1;
-        self.ring.drain(..over);
-        self.held.clear();
-        self.fed = None;
+impl Hush {
+    /// Something heard: the silence starts over from the next pause.
+    pub(crate) fn heard(&mut self) {
+        (self.owed, self.fed) = (0.0, None);
     }
 
-    /// Nothing heard: the next of what's played again into `out` (as much as the time since last asked, a tenth of a
-    /// second at most); false when there's too little to play (under two seconds heard).
-    pub(crate) fn more(&mut self, rate: u32, out: &mut Vec<f32>) -> bool {
+    /// Nothing heard: the silence due at `rate` into `out` (both channels, interleaved).
+    pub(crate) fn more(&mut self, rate: u32, out: &mut Vec<f32>) {
         out.clear();
-        if self.held.is_empty() {
-            if rate == 0 || self.ring.len() < rate as usize * 2 * 2 {
-                return false;
-            }
-            self.held = self.ring.iter().copied().collect();
-            self.held.truncate(self.held.len() & !1);
-            (self.at, self.owed) = (0, 0.0);
-        }
         let now = Instant::now();
         let dt = self.fed.map_or(0.0, |t| now.duration_since(t).as_secs_f64()).min(0.1);
         self.fed = Some(now);
         self.owed += dt * rate as f64;
         let n = self.owed as usize;
         self.owed -= n as f64;
-        out.reserve(n * 2);
-        for _ in 0..n {
-            out.extend_from_slice(&self.held[self.at..self.at + 2]);
-            self.at = (self.at + 2) % self.held.len();
-        }
-        true
+        out.resize(n * 2, 0.0);
     }
 }
 
@@ -250,7 +233,7 @@ pub(crate) const THUMB: [u32; 2] = [240, 135];
 
 /// Which ready-made set the site has (tools/retro-<VERSION>/thumbs-<THUMB_SET>.zip): a new set, a new number, and
 /// every computer takes it once more.
-const THUMB_SET: u32 = 2;
+const THUMB_SET: u32 = 3;
 
 #[derive(Default)]
 struct Thumbs {
@@ -534,7 +517,7 @@ mod win {
         let mut seen_total = 0u64;
         let mut heard_at = Instant::now();
         let mut pcm: Vec<f32> = Vec::new();
-        let mut replay = super::Replay::default();
+        let mut hush = super::Hush::default();
         let mut again: Vec<f32> = Vec::new();
         let mut due = Instant::now();
         let mut hist: Vec<f64> = Vec::new();
@@ -619,7 +602,7 @@ mod win {
             }
             if !pcm.is_empty() {
                 heard_at = Instant::now();
-                replay.heard(rate, &pcm);
+                hush.heard();
                 unsafe { (lib.push)(h, pcm.as_ptr(), pcm.len()) };
             }
             let now = Instant::now();
@@ -627,15 +610,16 @@ mod win {
                 std::thread::sleep((due - now).min(Duration::from_millis(4)));
                 continue;
             }
-            // nothing heard for a moment: paused. The last seconds heard play again to it, so it keeps going (owner,
-            // 2026-12-28); with too little heard for that, WMP's paused (state 1), and the picture holds (Particle's
-            // spin goes on)
+            // nothing heard for a moment: paused. Silence goes in, so it keeps going at nothing (owner, 2026-12-28);
+            // with nothing played yet, WMP's paused (state 1), and the picture holds (Particle's spin goes on)
             let paused = heard_at.elapsed() > Duration::from_millis(300);
-            let replaying = paused && replay.more(rate, &mut again);
-            if replaying && !again.is_empty() {
-                unsafe { (lib.push)(h, again.as_ptr(), again.len()) };
+            if paused && rate > 0 {
+                hush.more(rate, &mut again);
+                if !again.is_empty() {
+                    unsafe { (lib.push)(h, again.as_ptr(), again.len()) };
+                }
             }
-            let held = paused && !replaying;
+            let held = paused && rate == 0;
             let fps = FPS.load(Ordering::Relaxed);
             if held && cur_kind != "particle" && lock(&sh.frame).seq > 0 {
                 due = now + Duration::from_millis(30);
@@ -961,8 +945,8 @@ mod win {
 mod tests {
     use super::*;
 
-    /// Picture Viz is gone from the list, and Backline's own Rose Garden designs are in it, a family of their own, in
-    /// order, the graphics card's to draw.
+    /// Picture Viz is gone from the list, and Backline's own Rose Garden designs are in it, in the 3D Spectrum
+    /// Analyzer's family after its own eight, in order, the graphics card's to draw.
     #[test]
     fn picture_viz_out_rose_garden_in() {
         let l = list();
@@ -976,41 +960,38 @@ mod tests {
             assert_eq!((e.group, e.name, e.preset), (OWN_FAMILY, OWN[n], n as i32));
             assert_eq!(crate::spec3d::takes(*k), Some(crate::spec3d::OWN_FROM + n as i32));
         }
-        // (the classic eight still the graphics card's, as before)
+        // (the classic eight still the graphics card's, as before, and first in the family)
         let rose = l.iter().position(|e| e.kind == crate::spec3d::KIND && e.name == "Rose Garden Points").unwrap();
         assert_eq!(crate::spec3d::takes(rose), Some(2));
+        let fam: Vec<&str> = l.iter().filter(|e| e.group == OWN_FAMILY).map(|e| e.kind).collect();
+        assert_eq!(fam.len(), 14);
+        assert!(fam[..8].iter().all(|k| *k == crate::spec3d::KIND));
+        // (picked or starred while they were a family of their own: found by their new name)
+        let bloom = crate::visuals::find("Retro: Rose Garden: Bloom");
+        assert_eq!(crate::visuals::save_name(bloom), "Retro: 3D Spectrum Analyzer: Rose Garden Bloom");
+        assert_eq!(crate::visuals::renamed("Retro: Rose Garden: Nope"), None);
     }
 
-    /// Paused, what was heard plays again at its own pace, round and round; hearing anything stops it. Too little
-    /// heard, nothing plays.
+    /// Paused, silence goes in at the music's own pace; hearing anything starts it over.
     #[test]
-    fn paused_plays_the_last_seconds_again() {
+    fn paused_goes_on_at_nothing() {
         let rate = 1000;
-        let mut r = Replay::default();
-        let mut out = Vec::new();
-        r.heard(rate, &[0.5; 2 * 1500]);
-        assert!(!r.more(rate, &mut out), "a second and a half is too little");
-        // three seconds: 0, 1, 2 ... as the left channel, so where it's at shows
-        let pcm: Vec<f32> = (0..3000).flat_map(|i| [i as f32, -(i as f32)]).collect();
-        let mut r = Replay::default();
-        r.heard(rate, &pcm);
-        assert!(r.more(rate, &mut out));
+        let mut q = Hush::default();
+        let mut out = vec![1.0];
+        q.more(rate, &mut out);
+        assert!(out.is_empty(), "nothing owed the first time");
         std::thread::sleep(Duration::from_millis(60));
-        assert!(r.more(rate, &mut out));
+        q.more(rate, &mut out);
         let n = out.len() / 2;
-        assert!((40..=110).contains(&n), "{} frames for 60 ms", n);
-        assert_eq!((out[0], out[1]), (0.0, 0.0));
-        assert_eq!((out[2], out[3]), (1.0, -1.0));
-        // (round again at the end)
-        r.at = r.held.len() - 2;
-        r.fed = Some(Instant::now() - Duration::from_millis(5));
-        assert!(r.more(rate, &mut out));
-        assert_eq!(out[0], 2999.0);
-        assert_eq!(out[2], 0.0);
-        // heard again: it stops, and keeps no more than its seconds
-        r.heard(rate, &vec![0.25; 2 * 20_000]);
-        assert!(r.held.is_empty());
-        assert_eq!(r.ring.len(), 2 * rate as usize * Replay::SECS);
+        assert!(out.len() % 2 == 0 && (40..=110).contains(&n), "{} frames for 60 ms", n);
+        assert!(out.iter().all(|s| *s == 0.0));
+        // (never more than a tenth of a second at once)
+        q.fed = Some(Instant::now() - Duration::from_secs(5));
+        q.more(rate, &mut out);
+        assert!(out.len() / 2 <= 101);
+        q.heard();
+        q.more(rate, &mut out);
+        assert!(out.is_empty());
     }
 
     /// The made-up band is loud enough to show and never past full scale.

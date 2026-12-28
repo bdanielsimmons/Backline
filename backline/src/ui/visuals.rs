@@ -48,8 +48,19 @@ pub(crate) fn retro_of(i: usize) -> Option<usize> {
 /// The menu's group for the classic ones, and how they're saved ("Retro: Family: Name").
 pub(crate) const RETRO: &str = "Retro";
 
+/// A name saved while the Rose Garden designs were a family of their own (v9.557: "Retro: Rose Garden: Bloom"), as it
+/// is now that they're in the 3D Spectrum Analyzer's.
+pub(crate) fn renamed(name: &str) -> Option<String> {
+    let n = name.strip_prefix("Retro: Rose Garden: ")?;
+    let now = format!("Rose Garden {}", n);
+    crate::retro::OWN.contains(&now.as_str()).then(|| format!("{}: {}: {}", RETRO, crate::retro::OWN_FAMILY, now))
+}
+
 /// A preset by name, as saved ("Group: Name", or an older plain name); one no longer kept is the Terrain.
 pub(crate) fn find(name: &str) -> usize {
+    if let Some(n) = renamed(name) {
+        return find(&n);
+    }
     if let Some((fam, n)) = name.strip_prefix("Retro: ").and_then(|r| r.split_once(": ")) {
         let l = crate::retro::list();
         return l.iter().position(|e| e.group == fam && e.name == n).map_or(0, |k| PRESETS.len() + k);

@@ -39,4 +39,5 @@ BACKLINE_HOME=<empty folder> BACKLINE_RETRO_DLL=<retro.dll> BACKLINE_THUMB_PCM=s
 
 then zip the JPEGs in `<folder>/tools/retro-thumbs-<VERSION>/` as `thumbs-<n+1>.zip` here, remove the old zip, and
 bump `THUMB_SET` in `backline/src/ui/retro.rs`. Set 1 was made to Azealia Banks' "Wut U Do". Set 2 is set 1 without Picture Viz, plus Backline's own Rose Garden designs (drawn by the graphics card, not this
-engine: taken from test copies at 640x360 with BACKLINE_SPEC_SHOT and scaled down).
+engine: taken from test copies at 640x360 with BACKLINE_SPEC_SHOT and scaled down). Set 3 is set 2 with those
+taken again after Flyover, Tunnel and Globe were redone.
