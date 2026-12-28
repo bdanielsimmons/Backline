@@ -295,6 +295,13 @@ impl App {
                 at.store(v as u8, Ordering::Relaxed);
             }
         }
+        // (saved before Dark Cream came in as Studio's second screen: Gray, Blue, Amber and your own are a place on)
+        if st["style_colors_v"].as_u64().unwrap_or(1) < 2 {
+            let s = crate::skin::STUDIO_SCREEN.load(Ordering::Relaxed);
+            if s >= 1 {
+                crate::skin::STUDIO_SCREEN.store(s + 1, Ordering::Relaxed);
+            }
+        }
         for (i, at) in [&crate::skin::STREAM_OWN, &crate::skin::HW_OWN[0], &crate::skin::HW_OWN[1], &crate::skin::STUDIO_OWN[0], &crate::skin::STUDIO_OWN[1]]
             .into_iter()
             .enumerate()
@@ -477,6 +484,7 @@ impl App {
             "studio_terr_rows2": self.studio_terr_rows,
             "cb_pop": self.cb_pop,
             "cb_pop_rect": self.cb_pop_rect,
+            "style_colors_v": 2,
             "style_colors": [
                 crate::skin::STREAM_ACC.load(Ordering::Relaxed),
                 crate::skin::HW_SCREEN.load(Ordering::Relaxed),

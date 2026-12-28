@@ -87,6 +87,7 @@ impl eframe::App for App {
         // when no one is at the screen
         test_shot(ctx);
         crate::test_hooks::practice_demo(self);
+        crate::test_hooks::pause_at(self);
         // (a long gap since the last frame, as after the computer sleeps, goes in the log: the laptop's graphics driver
         // has crashed a few minutes after waking)
         let wall = std::time::SystemTime::now();

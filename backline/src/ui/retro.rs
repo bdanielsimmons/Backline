@@ -20,8 +20,15 @@ pub(crate) struct Entry {
     pub name: &'static str,
 }
 
-/// Every preset (the library's own list, made with it: retro/presets.txt), the families A to Z, each one's presets in
-/// WMP's order. None off Windows.
+/// Backline's own designs on the 3D Spectrum Analyzer's field (owner, 2026-12-28: "I love rose garden and would like
+/// other variations"): drawn by ui/spec3d.rs alone, never by the classic engine; their family and names.
+pub(crate) const OWN_KIND: &str = "rosegarden";
+const OWN_FAMILY: &str = "Rose Garden";
+pub(crate) const OWN: [&str; 6] = ["Orbit", "Flyover", "Tunnel", "Bloom", "Globe", "Waterfall"];
+
+/// Every preset (the library's own list, made with it: retro/presets.txt, and Backline's own `OWN`), the families A to
+/// Z, each one's presets in WMP's order. Picture Viz (I, II and 3D: slideshows of the cover) left out (owner,
+/// 2026-12-28). None off Windows.
 pub(crate) fn list() -> &'static [Entry] {
     static L: OnceLock<Vec<Entry>> = OnceLock::new();
     L.get_or_init(|| {
@@ -34,7 +41,9 @@ pub(crate) fn list() -> &'static [Entry] {
                 let mut f = l.split('\t');
                 Some(Entry { kind: f.next()?, preset: f.next()?.parse().ok()?, group: f.next()?, name: f.next()? })
             })
+            .filter(|e| !e.kind.starts_with("pictureviz"))
             .collect();
+        l.extend(OWN.iter().enumerate().map(|(k, name)| Entry { kind: OWN_KIND, preset: k as i32, group: OWN_FAMILY, name }));
         l.sort_by_key(|e| e.group.to_lowercase());
         l
     })
@@ -71,8 +80,6 @@ struct Shared {
     frame: Mutex<Frame>,
     /// what to say over the picture ("DOWNLOADING VISUALS 40%"); empty while it draws
     status: Mutex<String>,
-    /// Picture Viz's photo: the playing song's cover
-    cover: Mutex<String>,
     running: AtomicBool,
     failed_at: Mutex<Option<Instant>>,
 }
@@ -91,13 +98,6 @@ pub(crate) fn status() -> String {
     lock(&shared().status).clone()
 }
 
-/// The song's cover (a web address), for Picture Viz.
-pub(crate) fn set_cover(url: &str) {
-    let mut c = lock(&shared().cover);
-    if *c != url {
-        *c = url.to_string();
-    }
-}
 
 /// The visuals thread, started the first time one of these is shown (and again a while after it gave up).
 pub(crate) fn start(viz: &Arc<Mutex<Viz>>) {
@@ -187,6 +187,60 @@ fn wmp_delay(hist: &mut Vec<f64>, ms: f64) -> f64 {
     ((avg / 0.6).max(100.0 / 3.0) - avg).clamp(10.0, 500.0).trunc()
 }
 
+// ------------------------------------------------------------------------------------------ paused, still going
+/// The last seconds heard, played again to the visuals alone (never out loud) while the music is paused, over and over,
+/// so they keep going (owner, 2026-12-28): both channels interleaved, the newest last.
+#[derive(Default)]
+pub(crate) struct Replay {
+    ring: std::collections::VecDeque<f32>,
+    /// what's played again (the ring as the music stopped) and where it's at
+    held: Vec<f32>,
+    at: usize,
+    /// sample frames owed since the last were handed over, and when that was
+    owed: f64,
+    fed: Option<Instant>,
+}
+
+impl Replay {
+    /// How much is kept.
+    const SECS: usize = 12;
+
+    /// Samples heard at `rate` (both channels, interleaved): kept, and any playing again stops.
+    pub(crate) fn heard(&mut self, rate: u32, pcm: &[f32]) {
+        self.ring.extend(pcm.iter().copied());
+        let over = self.ring.len().saturating_sub(rate as usize * 2 * Self::SECS) & !1;
+        self.ring.drain(..over);
+        self.held.clear();
+        self.fed = None;
+    }
+
+    /// Nothing heard: the next of what's played again into `out` (as much as the time since last asked, a tenth of a
+    /// second at most); false when there's too little to play (under two seconds heard).
+    pub(crate) fn more(&mut self, rate: u32, out: &mut Vec<f32>) -> bool {
+        out.clear();
+        if self.held.is_empty() {
+            if rate == 0 || self.ring.len() < rate as usize * 2 * 2 {
+                return false;
+            }
+            self.held = self.ring.iter().copied().collect();
+            self.held.truncate(self.held.len() & !1);
+            (self.at, self.owed) = (0, 0.0);
+        }
+        let now = Instant::now();
+        let dt = self.fed.map_or(0.0, |t| now.duration_since(t).as_secs_f64()).min(0.1);
+        self.fed = Some(now);
+        self.owed += dt * rate as f64;
+        let n = self.owed as usize;
+        self.owed -= n as f64;
+        out.reserve(n * 2);
+        for _ in 0..n {
+            out.extend_from_slice(&self.held[self.at..self.at + 2]);
+            self.at = (self.at + 2) % self.held.len();
+        }
+        true
+    }
+}
+
 // ------------------------------------------------------------------------------------------ the browser's pictures
 /// The visualizer browser's pictures: a still of each preset, kept as small JPEGs in tools/retro-thumbs-<VERSION>/.
 /// They come ready-made from Backline's site (`THUMB_SET`, made once to a real song: retro/README.md), in over any
@@ -196,7 +250,7 @@ pub(crate) const THUMB: [u32; 2] = [240, 135];
 
 /// Which ready-made set the site has (tools/retro-<VERSION>/thumbs-<THUMB_SET>.zip): a new set, a new number, and
 /// every computer takes it once more.
-const THUMB_SET: u32 = 1;
+const THUMB_SET: u32 = 2;
 
 #[derive(Default)]
 struct Thumbs {
@@ -352,7 +406,6 @@ mod win {
         render: unsafe extern "C" fn(H, i32) -> u32,
         pixels: unsafe extern "C" fn(H) -> *const u32,
         smooth: unsafe extern "C" fn(H) -> i32,
-        picture: unsafe extern "C" fn(H, *const u8, i32, i32) -> i32,
         error: unsafe extern "C" fn(H, *mut u8, usize) -> usize,
     }
 
@@ -379,7 +432,6 @@ mod win {
                     render: f!("retro_render"),
                     pixels: f!("retro_pixels"),
                     smooth: f!("retro_smooth"),
-                    picture: f!("retro_picture"),
                     error: f!("retro_error"),
                 })
             }
@@ -451,17 +503,6 @@ mod win {
         Ok(())
     }
 
-    /// Picture Viz's photo: the cover at `url`, as RGBA.
-    fn fetch_cover(url: &str) -> Option<(Vec<u8>, i32, i32)> {
-        if !url.starts_with("http") {
-            return None;
-        }
-        let bytes = reqwest::blocking::Client::builder().timeout(Duration::from_secs(8)).build().ok()?.get(url).send().ok()?.bytes().ok()?;
-        let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
-        let (w, h) = (img.width() as i32, img.height() as i32);
-        Some((img.into_raw(), w, h))
-    }
-
     pub(super) fn run(sh: &'static Shared, viz: &Mutex<Viz>) {
         let say = |s: String| *lock(&sh.status) = s;
         if !dll_path().exists() {
@@ -489,11 +530,12 @@ mod win {
         let mut cur: Option<usize> = None;
         let mut cur_kind = "";
         let mut cur_size = [0u32; 2];
-        let mut cur_cover = String::new();
         let mut rate = 0u32;
         let mut seen_total = 0u64;
         let mut heard_at = Instant::now();
         let mut pcm: Vec<f32> = Vec::new();
+        let mut replay = super::Replay::default();
+        let mut again: Vec<f32> = Vec::new();
         let mut due = Instant::now();
         let mut hist: Vec<f64> = Vec::new();
         let mut idle_since = Instant::now();
@@ -537,14 +579,6 @@ mod win {
                 }
                 say(String::new());
                 cur = None;
-                cur_cover.clear();
-            }
-            // the song's cover, for Picture Viz (fetched here, off the screen's thread)
-            let cover = lock(&sh.cover).clone();
-            if cover != cur_cover {
-                cur_cover = cover.clone();
-                let (rgba, w, hh) = fetch_cover(&cover).unwrap_or((Vec::new(), 0, 0));
-                unsafe { (lib.picture)(h, rgba.as_ptr(), w, hh) };
             }
             // another preset: the same family keeps its state (as WMP's), another starts afresh
             if cur != Some(entry) {
@@ -585,6 +619,7 @@ mod win {
             }
             if !pcm.is_empty() {
                 heard_at = Instant::now();
+                replay.heard(rate, &pcm);
                 unsafe { (lib.push)(h, pcm.as_ptr(), pcm.len()) };
             }
             let now = Instant::now();
@@ -592,15 +627,22 @@ mod win {
                 std::thread::sleep((due - now).min(Duration::from_millis(4)));
                 continue;
             }
-            // nothing heard for a moment: paused (WMP's state 1), and the picture holds (Particle's spin goes on)
+            // nothing heard for a moment: paused. The last seconds heard play again to it, so it keeps going (owner,
+            // 2026-12-28); with too little heard for that, WMP's paused (state 1), and the picture holds (Particle's
+            // spin goes on)
             let paused = heard_at.elapsed() > Duration::from_millis(300);
+            let replaying = paused && replay.more(rate, &mut again);
+            if replaying && !again.is_empty() {
+                unsafe { (lib.push)(h, again.as_ptr(), again.len()) };
+            }
+            let held = paused && !replaying;
             let fps = FPS.load(Ordering::Relaxed);
-            if paused && cur_kind != "particle" && lock(&sh.frame).seq > 0 {
+            if held && cur_kind != "particle" && lock(&sh.frame).seq > 0 {
                 due = now + Duration::from_millis(30);
                 continue;
             }
             let t0 = Instant::now();
-            let wh = unsafe { (lib.render)(h, if paused { 1 } else { 2 }) };
+            let wh = unsafe { (lib.render)(h, if held { 1 } else { 2 }) };
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             st_n += 1;
             st_ms += ms;
@@ -651,7 +693,9 @@ mod win {
                 Err(e) => crate::api::log(&format!("retro pictures: none from the site ({}), so they're made here", e)),
             }
         }
-        let missing = (0..list().len()).any(|k| !super::thumb_path(k).unwrap_or_default().exists());
+        // (Backline's own aren't the classic engine's to make: their pictures come with the set or not at all)
+        let engine = |k: &usize| list()[*k].kind != super::OWN_KIND;
+        let missing = (0..list().len()).filter(engine).any(|k| !super::thumb_path(k).unwrap_or_default().exists());
         if !missing {
             t.done.store(true, Ordering::Relaxed);
             return;
@@ -680,6 +724,7 @@ mod win {
         let struck = std::fs::read_to_string(&strikes).unwrap_or_default();
         let out = |k: usize| super::thumb_path(k).unwrap_or_default();
         let mut todo: Vec<usize> = (0..list().len())
+            .filter(engine)
             .filter(|&k| {
                 let key = super::thumb_key(&list()[k]);
                 struck.lines().filter(|l| *l == key).count() < 2 && !out(k).exists()
@@ -701,8 +746,6 @@ mod win {
                     crate::api::log(&format!("retro pictures: the engine didn't start: {}", lib.error(h)));
                     return;
                 }
-                let (pic, w, hh) = picture();
-                unsafe { (lib.picture)(h, pic.as_ptr(), w, hh) };
             }
             let key = super::thumb_key(e);
             let _ = std::fs::write(&making, &key);
@@ -733,8 +776,6 @@ mod win {
         if h.is_null() {
             return Err(lib.error(h));
         }
-        let (pic, w, hh) = picture();
-        unsafe { (lib.picture)(h, pic.as_ptr(), w, hh) };
         let only = std::env::var("BACKLINE_TIME_ONLY").ok().map(|o| o.to_lowercase());
         let mut lines = vec!["kind\tpreset\tfamily\tname\tmean ms\tworst ms".to_string()];
         let mut band = super::Band::default();
@@ -914,32 +955,63 @@ mod win {
         drop(w);
         ok && std::fs::rename(&part, path).is_ok()
     }
-
-    /// Picture Viz's photo in the pictures: a made-up cover (rings on a blend of colours, stripes behind), so what
-    /// each one does to it shows.
-    fn picture() -> (Vec<u8>, i32, i32) {
-        const N: usize = 256;
-        let mut v = Vec::with_capacity(N * N * 4);
-        for y in 0..N {
-            for x in 0..N {
-                let (fx, fy) = (x as f32 / N as f32, y as f32 / N as f32);
-                let d = ((fx - 0.5).powi(2) + (fy - 0.5).powi(2)).sqrt();
-                let mut c = [40.0 + 200.0 * fx, 60.0 + 120.0 * fy, 200.0 - 150.0 * fx * fy];
-                if d < 0.42 && (d * 18.0) as i32 % 2 == 0 {
-                    c = [250.0 - 90.0 * d, 200.0 - 200.0 * d, 70.0 + 120.0 * fy];
-                } else if d >= 0.42 && ((fx + fy) * 8.0) as i32 % 2 == 0 {
-                    c = [c[0] * 0.45, c[1] * 0.45, c[2] * 0.6];
-                }
-                v.extend_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, 255]);
-            }
-        }
-        (v, N as i32, N as i32)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Picture Viz is gone from the list, and Backline's own Rose Garden designs are in it, a family of their own, in
+    /// order, the graphics card's to draw.
+    #[test]
+    fn picture_viz_out_rose_garden_in() {
+        let l = list();
+        if !cfg!(windows) {
+            return;
+        }
+        assert!(l.iter().all(|e| !e.kind.starts_with("pictureviz") && !e.group.starts_with("Picture Viz")));
+        let own: Vec<(usize, &Entry)> = l.iter().enumerate().filter(|(_, e)| e.kind == OWN_KIND).collect();
+        assert_eq!(own.len(), OWN.len());
+        for (n, (k, e)) in own.iter().enumerate() {
+            assert_eq!((e.group, e.name, e.preset), (OWN_FAMILY, OWN[n], n as i32));
+            assert_eq!(crate::spec3d::takes(*k), Some(crate::spec3d::OWN_FROM + n as i32));
+        }
+        // (the classic eight still the graphics card's, as before)
+        let rose = l.iter().position(|e| e.kind == crate::spec3d::KIND && e.name == "Rose Garden Points").unwrap();
+        assert_eq!(crate::spec3d::takes(rose), Some(2));
+    }
+
+    /// Paused, what was heard plays again at its own pace, round and round; hearing anything stops it. Too little
+    /// heard, nothing plays.
+    #[test]
+    fn paused_plays_the_last_seconds_again() {
+        let rate = 1000;
+        let mut r = Replay::default();
+        let mut out = Vec::new();
+        r.heard(rate, &[0.5; 2 * 1500]);
+        assert!(!r.more(rate, &mut out), "a second and a half is too little");
+        // three seconds: 0, 1, 2 ... as the left channel, so where it's at shows
+        let pcm: Vec<f32> = (0..3000).flat_map(|i| [i as f32, -(i as f32)]).collect();
+        let mut r = Replay::default();
+        r.heard(rate, &pcm);
+        assert!(r.more(rate, &mut out));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(r.more(rate, &mut out));
+        let n = out.len() / 2;
+        assert!((40..=110).contains(&n), "{} frames for 60 ms", n);
+        assert_eq!((out[0], out[1]), (0.0, 0.0));
+        assert_eq!((out[2], out[3]), (1.0, -1.0));
+        // (round again at the end)
+        r.at = r.held.len() - 2;
+        r.fed = Some(Instant::now() - Duration::from_millis(5));
+        assert!(r.more(rate, &mut out));
+        assert_eq!(out[0], 2999.0);
+        assert_eq!(out[2], 0.0);
+        // heard again: it stops, and keeps no more than its seconds
+        r.heard(rate, &vec![0.25; 2 * 20_000]);
+        assert!(r.held.is_empty());
+        assert_eq!(r.ring.len(), 2 * rate as usize * Replay::SECS);
+    }
 
     /// The made-up band is loud enough to show and never past full scale.
     #[test]

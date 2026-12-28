@@ -172,8 +172,11 @@ pub(crate) const HW_TYPES: [&str; 2] = ["Scanline", "Terminal"];
 /// are printed in the screen's ink (1) or in their own colours (0; a click on the cover in Now Playing switches).
 pub(crate) static STUDIO_SCREEN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub(crate) static STUDIO_COVER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-pub(crate) const STUDIO_SCREENS: [(&str, Color32, Color32, Color32, Color32); 4] = [
+/// (Dark Cream: Cream turned round for the night, its ink a soft cream on dark olive glass, dimmer than Cream's glass so it
+/// doesn't glare; owner, 2026-12-28)
+pub(crate) const STUDIO_SCREENS: [(&str, Color32, Color32, Color32, Color32); 5] = [
     ("Cream", c(213, 211, 173), c(199, 197, 158), c(28, 32, 16), c(213, 211, 173)),
+    ("Dark Cream", c(27, 29, 20), c(38, 40, 29), c(186, 183, 148), c(170, 168, 136)),
     ("Gray", c(185, 189, 177), c(170, 174, 161), c(27, 31, 26), c(201, 204, 194)),
     ("Blue", c(42, 86, 184), c(35, 74, 163), c(234, 241, 255), c(169, 192, 242)),
     ("Amber", c(37, 24, 10), c(48, 32, 16), c(255, 181, 71), c(255, 181, 71)),

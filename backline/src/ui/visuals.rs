@@ -240,6 +240,12 @@ pub(crate) fn paint_preset(
             if crate::spec3d::paint(p, r, slot, n, viz, gl) {
                 return;
             }
+            // (Backline's own: no classic engine to fall back on)
+            if n >= crate::spec3d::OWN_FROM {
+                p.rect_filled(r, 0.0, egui::Color32::BLACK);
+                crate::ptext(p, r.center(), egui::Align::Center, "THIS NEEDS NEWER GRAPHICS", 1.4, egui::Color32::from_white_alpha(200));
+                return;
+            }
         }
         crate::retro::paint(p, r, k);
         return;
@@ -886,14 +892,13 @@ impl App {
         }
     }
 
-    /// A classic preset about to be shown: its thread started, and the song's cover handed over (for Picture Viz).
+    /// A classic preset about to be shown: its thread started (not for Backline's own Rose Garden designs: the
+    /// graphics card draws those, with no library to download).
     pub(crate) fn retro_feed(&mut self, preset: usize) {
-        if retro_of(preset).is_none() {
+        if retro_of(preset).is_none_or(|k| crate::retro::list()[k].kind == crate::retro::OWN_KIND) {
             return;
         }
         crate::retro::start(&self.player.viz);
-        let url = self.cur_track().map(|t| crate::api::cover_url(&t.cover, 640)).unwrap_or_default();
-        crate::retro::set_cover(&url);
     }
 
     /// The classic visualizers in the menu, by family, and how many frames a second they draw.

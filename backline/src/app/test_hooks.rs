@@ -861,6 +861,18 @@ Second line: comp lighter here.", m.1.note);
     }
 }
 
+/// BACKLINE_PAUSE_AT=<seconds>: the song paused once it has played that far (to see the visuals go on while paused).
+pub(crate) fn pause_at(app: &mut App) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let Some(at) = std::env::var("BACKLINE_PAUSE_AT").ok().and_then(|s| s.parse::<f32>().ok()) else { return };
+    if DONE.load(Ordering::Relaxed) || app.cur.is_none() || app.pos() < at {
+        return;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    crate::api::log("test: paused");
+    app.apply(crate::actions::Action::PauseBtn);
+}
+
 /// BACKLINE_PRAC_DEMO=1: once the song is playing, a loop set around where it is, three saved loops (two overlapping)
 /// and two named bookmarks, and the waveform zoomed to 24 s: for pictures of the practice waveform.
 pub(crate) fn practice_demo(app: &mut App) {

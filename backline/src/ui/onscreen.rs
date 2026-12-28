@@ -34,8 +34,11 @@ pub(crate) fn check(ctx: &egui::Context, frame: &eframe::Frame) {
         }
         l.1
     };
-    // (recording a demo films the window itself, seen or not)
-    let seen = (!minimized && !behind) || crate::tour::demo_kind().is_some();
+    // (recording a demo films the window itself, seen or not; so does a test copy taking pictures while the screen is
+    // locked: BACKLINE_SEEN=1, or BACKLINE_SPEC_SHOT)
+    static PICTURING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let picturing = *PICTURING.get_or_init(|| std::env::var_os("BACKLINE_SEEN").is_some() || std::env::var_os("BACKLINE_SPEC_SHOT").is_some());
+    let seen = (!minimized && !behind) || crate::tour::demo_kind().is_some() || picturing;
     // (said in a test copy's log; yours would fill with every switch between windows)
     if SEEN.swap(seen, Ordering::Relaxed) != seen && crate::hidden_test_copy() {
         crate::api::log(if seen { "window in sight again" } else { "window out of sight: visuals and redraws paused" });

@@ -3,7 +3,9 @@
 //! laptop: owner, 2026-12-27), so Backline draws the same scene itself: the same spectrum (Windows Media Player's own
 //! analyzer, `Wmp`), the same 1024 x 1024 height field marching forward a row a frame, the same grid (its leaning
 //! triangles and all), camera and colours, as the port's wm3dspectrum/index.ts describes them. Not pixel for pixel
-//! (the graphics card's own rasterizer and filtering), the same to the eye.
+//! (the graphics card's own rasterizer and filtering), the same to the eye. Paused, the last seconds heard play
+//! again to it (`retro::Replay`), so it keeps going. And Backline's own designs on the same field, in Rose Garden's
+//! colours and points (the Rose Garden family: Orbit, Flyover, Tunnel, Bloom, Globe, Waterfall; owner, 2026-12-28).
 use crate::player::Viz;
 use eframe::egui;
 use eframe::egui_glow;
@@ -13,6 +15,9 @@ use std::time::Instant;
 
 /// The classic list's kind these take over.
 pub(crate) const KIND: &str = "wm3dspectrum";
+
+/// The first of Backline's own (`retro::OWN`, in order): numbers after the classic eight.
+pub(crate) const OWN_FROM: i32 = 8;
 
 const N: usize = 1024;
 const NV: usize = N * N;
@@ -127,6 +132,8 @@ struct Field {
     /// rows added in all (a window behind by more than the field reloads it whole)
     seq: u64,
     wmp: Option<Wmp>,
+    /// the last seconds heard, played again while paused
+    replay: crate::retro::Replay,
     seen_total: u64,
     heard_at: Instant,
     started: Instant,
@@ -136,7 +143,17 @@ struct Field {
 fn field() -> &'static Mutex<Field> {
     static F: OnceLock<Mutex<Field>> = OnceLock::new();
     F.get_or_init(|| {
-        Mutex::new(Field { rows: vec![0; NV], head: 0, seq: 0, wmp: None, seen_total: 0, heard_at: Instant::now(), started: Instant::now(), done: 0 })
+        Mutex::new(Field {
+            rows: vec![0; NV],
+            head: 0,
+            seq: 0,
+            wmp: None,
+            replay: Default::default(),
+            seen_total: 0,
+            heard_at: Instant::now(),
+            started: Instant::now(),
+            done: 0,
+        })
     })
 }
 
@@ -145,9 +162,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The sound since last time into the analyzer, and the rows due since then: one a frame at the classic visuals'
-/// Refresh Rate (as WMP drew one a frame), held while nothing is heard (paused).
+/// Refresh Rate (as WMP drew one a frame). Paused, the last seconds heard go in again, so it keeps going; held when
+/// too little was heard for that.
 fn tick(viz: &Mutex<Viz>, preset: i32) {
-    let mut f = lock(field());
+    let mut guard = lock(field());
+    let f = &mut *guard;
     {
         let v = lock(viz);
         if v.rate > 0 && f.wmp.as_ref().is_none_or(|w| w.rate != v.rate) {
@@ -160,6 +179,8 @@ fn tick(viz: &Mutex<Viz>, preset: i32) {
             if let Some(w) = f.wmp.as_mut() {
                 w.push(l, r);
             }
+            let pcm: Vec<f32> = l.iter().zip(r).flat_map(|(a, b)| [*a, *b]).collect();
+            f.replay.heard(v.rate, &pcm);
             f.heard_at = Instant::now();
         }
     }
@@ -169,13 +190,22 @@ fn tick(viz: &Mutex<Viz>, preset: i32) {
     };
     let due = (f.started.elapsed().as_secs_f64() * fps) as u64;
     if f.heard_at.elapsed().as_millis() > 300 {
-        // (paused: the picture holds, and picks up from here)
-        f.done = due;
-        return;
+        // (paused: what was heard plays again; with too little heard, the picture holds and picks up from here)
+        let rate = f.wmp.as_ref().map_or(0, |w| w.rate);
+        let mut again = Vec::new();
+        if !f.replay.more(rate, &mut again) {
+            f.done = due;
+            return;
+        }
+        if let Some(w) = f.wmp.as_mut() {
+            let l: Vec<f32> = again.iter().step_by(2).copied().collect();
+            let r: Vec<f32> = again.iter().skip(1).step_by(2).copied().collect();
+            w.push(&l, &r);
+        }
     }
     let add = due.saturating_sub(f.done).min(4);
     f.done = due;
-    let smooth = preset >= 4;
+    let smooth = (4..OWN_FROM).contains(&preset);
     for _ in 0..add {
         let (l, r) = match f.wmp.as_ref() {
             Some(w) => (row_half(&w.freq[0], smooth), row_half(&w.freq[1], smooth)),
@@ -209,8 +239,12 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
 /// Direct3D's view * projection (row vectors, rows of 4) for a w / h picture: D3DXMatrixLookAtLH from
 /// (-cos 1.85 * 530, 250, sin 1.85 * 530) to the middle, y up, and D3DXMatrixPerspectiveFovLH(pi / 4, w / h, 0.1, 5000).
 fn wvp(aspect: f32) -> [f32; 16] {
-    let eye = [-(1.85f32).cos() * 530.0, 250.0, (1.85f32).sin() * 530.0];
-    let z = unit(sub([0.0; 3], eye));
+    look(aspect, [-(1.85f32).cos() * 530.0, 250.0, (1.85f32).sin() * 530.0], [0.0; 3])
+}
+
+/// The same from `eye` to `at` (y up).
+fn look(aspect: f32, eye: [f32; 3], at: [f32; 3]) -> [f32; 16] {
+    let z = unit(sub(at, eye));
     let x = unit(cross([0.0, 1.0, 0.0], z));
     let y = cross(z, x);
     let view = [x[0], y[0], z[0], 0.0, x[1], y[1], z[1], 0.0, x[2], y[2], z[2], 0.0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1.0];
@@ -225,6 +259,31 @@ fn wvp(aspect: f32) -> [f32; 16] {
         }
     }
     m
+}
+
+/// Backline's own design `k` (`retro::OWN`'s order) at `t` seconds: where the camera is, where it looks, and how far
+/// the shape has turned (radians).
+fn own_view(k: i32, t: f64) -> ([f32; 3], [f32; 3], f32) {
+    let s = |w: f64| (w * t).sin() as f32;
+    let c = |w: f64| (w * t).cos() as f32;
+    let turn = |w: f64| (w * t % std::f64::consts::TAU) as f32;
+    match k {
+        // Orbit: round the classic field, rising and falling
+        0 => {
+            let a = 1.85 + 0.06 * t;
+            ([-(a.cos() as f32) * 470.0, 200.0 + 60.0 * s(0.045), a.sin() as f32 * 470.0], [0.0; 3], 0.0)
+        }
+        // Flyover: low over one channel's half, the newest rows on the horizon rushing in
+        1 => ([-120.0 + 40.0 * s(0.05), 62.0, -330.0], [-120.0, 0.0, 120.0], 0.0),
+        // Tunnel: inside, looking down it, the tube turning slowly
+        2 => ([0.0, 0.0, 40.0], [0.0, 0.0, -200.0], turn(0.07)),
+        // Bloom: above the rings, going round
+        3 => ([c(0.035) * 430.0, 330.0, s(0.035) * 430.0], [0.0, 25.0, 0.0], 0.0),
+        // Globe: in front, a little above and below in turn, the globe turning
+        4 => ([0.0, 120.0 * s(0.03), 480.0], [0.0; 3], turn(0.05)),
+        // Waterfall: before the wall and below it, to one side and the other
+        _ => ([220.0 * s(0.04), -90.0, 400.0], [0.0, -20.0, 0.0], 0.0),
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ the drawing
@@ -259,6 +318,71 @@ void main(){
 }
 "#;
 
+/// Backline's own designs (`OWN_FROM` on), points in Rose Garden's colours: vertex n is the field's column n % 1024
+/// (the left channel's lows to highs, then the right's) at row age n / 1024 (0 the newest), laid out by `mode`. Points
+/// with nothing to show are left out (so the far side shows through), but Orbit and Flyover are the classic field's
+/// own, black ground and all.
+const VS_OWN: &str = r#"
+uniform sampler2D field;
+uniform mat4 m;
+uniform float head;
+uniform int headi;
+uniform int mode;
+uniform float turn;
+out vec3 col;
+const float PI = 3.14159265;
+vec3 rose(float h) {
+    return h < 0.001 ? vec3(0.0) : h < 0.501 ? vec3(0.0, h, 0.0) : h < 0.751 ? vec3(1.0, h, 0.0) : vec3(h, 0.5 - h, 0.0);
+}
+void main(){
+    int i = gl_VertexID & 1023;
+    int j = gl_VertexID >> 10;
+    float age = float(j) / 1024.0;
+    float h = texelFetch(field, ivec2(i, (headi + 1023 - j) & 1023), 0).r * (255.0 / 128.0);
+    // (rings and walls: the lows in the middle, the left channel one way and the right the other, the highs at the ends)
+    float side = i < 512 ? -1.0 : 1.0;
+    float f = float(i & 511) / 512.0;
+    vec3 p;
+    float fade = 1.0;
+    bool own = true;
+    if (mode == 2) {
+        // Tunnel: round the tube (the lows meet at the bottom, the highs at the top), the newest far ahead, coming on
+        float a = -PI / 2.0 + side * PI * f + turn;
+        float r = 100.0 - 38.0 * h;
+        p = vec3(r * cos(a), r * sin(a), float(j) - 1024.0);
+        fade = smoothstep(0.0, 0.1, age);
+    } else if (mode == 3) {
+        // Bloom: the newest in the middle, in rings going out
+        float a = side * PI * f + turn;
+        float r = 10.0 + float(j) * 0.26;
+        p = vec3(r * cos(a), 70.0 * h, r * sin(a));
+        fade = 1.0 - smoothstep(0.82, 1.0, age);
+    } else if (mode == 4) {
+        // Globe: the lows round the equator, the left channel to the north, the right to the south, the seconds round it
+        float lat = -side * (PI / 2.0) * f * 0.96;
+        float lon = 2.0 * PI * age + turn;
+        float r = 150.0 + 40.0 * h;
+        p = r * vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+        fade = smoothstep(0.0, 0.04, age) * (1.0 - smoothstep(0.86, 1.0, age));
+    } else if (mode == 5) {
+        // Waterfall: a wall before you, the newest at the top falling, the peaks reaching out
+        p = vec3(side * 256.0 * f, 205.0 - float(j) * 0.4, 70.0 * h);
+        fade = 1.0 - smoothstep(0.8, 1.0, age);
+    } else {
+        // Orbit, Flyover: the classic field as VS lays it out, seen from elsewhere
+        float x = 0.5 * float(i) - 256.0;
+        float z = 256.0 - 0.5 * float(j);
+        h = texture(field, vec2(1.0 - x / 512.5, 0.5 + z / 512.5 + head)).r * (255.0 / 128.0);
+        p = vec3(x, 100.0 * h, z);
+        own = false;
+    }
+    col = rose(h) * fade;
+    vec4 c = m * vec4(p, 1.0);
+    gl_Position = own && max(col.r, col.g) < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(c.x, c.y, 2.0 * c.z - c.w, c.w);
+    gl_PointSize = 1.0;
+}
+"#;
+
 const FS: &str = r#"
 in vec3 col;
 void main(){ o = vec4(clamp(col, 0.0, 1.0), 1.0); }
@@ -289,6 +413,7 @@ struct Target {
 pub(crate) struct Spec3d {
     failed: bool,
     prog: Option<glow::Program>,
+    own: Option<glow::Program>,
     copy: Option<glow::Program>,
     vao: Option<glow::VertexArray>,
     field: Option<glow::Texture>,
@@ -309,8 +434,9 @@ impl Spec3d {
         }
         let head = egui_glow::ShaderVersion::get(gl).version_declaration().to_string();
         self.prog = crate::terrain::program(gl, &head, VS, FS);
+        self.own = crate::terrain::program(gl, &head, VS_OWN, FS);
         self.copy = crate::terrain::program(gl, &head, QUAD_VS, COPY_FS);
-        if self.prog.is_none() || self.copy.is_none() {
+        if self.prog.is_none() || self.own.is_none() || self.copy.is_none() {
             self.failed = true;
             return false;
         }
@@ -334,8 +460,8 @@ impl Spec3d {
         true
     }
 
-    /// The field's new rows into this window's copy (all of it when far behind).
-    unsafe fn sync(&mut self, gl: &glow::Context) -> f32 {
+    /// The field's new rows into this window's copy (all of it when far behind); where its newest row is.
+    unsafe fn sync(&mut self, gl: &glow::Context) -> usize {
         let f = lock(field());
         gl.bind_texture(glow::TEXTURE_2D, self.field);
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
@@ -351,10 +477,11 @@ impl Spec3d {
             }
         }
         self.seq = f.seq;
-        f.head as f32 / N as f32
+        f.head
     }
 
-    /// The scene for `preset` (0..7) into the spot `info` gives; false when the graphics can't.
+    /// The scene for `preset` (0..7 the classic ones, `OWN_FROM` on Backline's own) into the spot `info` gives; false
+    /// when the graphics can't.
     pub(crate) unsafe fn paint(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, slot: u8, preset: i32) -> bool {
         if !self.init(gl) {
             return false;
@@ -375,7 +502,8 @@ impl Spec3d {
             self.targets.insert(slot, Target { w, h, fbo, tex, depth });
         }
         let t0 = Instant::now();
-        let head = self.sync(gl);
+        let headi = self.sync(gl);
+        let head = headi as f32 / N as f32;
         let t = &self.targets[&slot];
         // the scene: black, depth LESSEQUAL and written, back faces (Direct3D's counter-clockwise on its screen, so
         // clockwise on OpenGL's) left out
@@ -389,20 +517,31 @@ impl Spec3d {
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
         gl.enable(glow::DEPTH_TEST);
         gl.depth_func(glow::LEQUAL);
-        let points = preset & 2 != 0;
+        let own = preset >= OWN_FROM;
+        let points = own || preset & 2 != 0;
         if !points {
             // (the strip turns each triangle the other way round: see below)
             gl.enable(glow::CULL_FACE);
             gl.front_face(glow::CW);
             gl.cull_face(glow::BACK);
         }
-        let prog = self.prog.unwrap();
+        let prog = if own { self.own.unwrap() } else { self.prog.unwrap() };
         gl.use_program(Some(prog));
         let u = |n: &str| gl.get_uniform_location(prog, n);
-        gl.uniform_matrix_4_f32_slice(u("m").as_ref(), false, &wvp(t.w as f32 / t.h as f32));
+        let aspect = t.w as f32 / t.h as f32;
+        if own {
+            static T0: OnceLock<Instant> = OnceLock::new();
+            let (eye, at, turn) = own_view(preset - OWN_FROM, T0.get_or_init(Instant::now).elapsed().as_secs_f64());
+            gl.uniform_matrix_4_f32_slice(u("m").as_ref(), false, &look(aspect, eye, at));
+            gl.uniform_1_i32(u("headi").as_ref(), headi as i32);
+            gl.uniform_1_i32(u("mode").as_ref(), preset - OWN_FROM);
+            gl.uniform_1_f32(u("turn").as_ref(), turn);
+        } else {
+            gl.uniform_matrix_4_f32_slice(u("m").as_ref(), false, &wvp(aspect));
+            gl.uniform_1_i32(u("city").as_ref(), preset & 1);
+            gl.uniform_1_i32(u("strip").as_ref(), !points as i32);
+        }
         gl.uniform_1_f32(u("head").as_ref(), head);
-        gl.uniform_1_i32(u("city").as_ref(), preset & 1);
-        gl.uniform_1_i32(u("strip").as_ref(), !points as i32);
         gl.uniform_1_i32(u("field").as_ref(), 0);
         gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, self.field);
@@ -419,6 +558,20 @@ impl Spec3d {
         }
         gl.disable(glow::CULL_FACE);
         gl.disable(glow::DEPTH_TEST);
+        // (test switch BACKLINE_SPEC_SHOT=<file.png>: the scene as drawn, once, BACKLINE_SHOT_AT seconds in; read from
+        // its own picture, so it works while the screen is locked, as BACKLINE_SHOT doesn't)
+        static SHOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        static SHOT_T0: OnceLock<Instant> = OnceLock::new();
+        if let Some(path) = std::env::var_os("BACKLINE_SPEC_SHOT") {
+            let at: f64 = std::env::var("BACKLINE_SHOT_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(8.0);
+            if SHOT_T0.get_or_init(Instant::now).elapsed().as_secs_f64() > at && !SHOT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let mut px = vec![0u8; (t.w * t.h * 4) as usize];
+                gl.read_pixels(0, 0, t.w, t.h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(&mut px));
+                if let Some(img) = image::RgbaImage::from_raw(t.w as u32, t.h as u32, px) {
+                    let _ = image::imageops::flip_vertical(&img).save(path);
+                }
+            }
+        }
         if std::env::var_os("BACKLINE_RETRO_STATS").is_some() {
             gl.finish();
             let st = self.stats.get_or_insert((Instant::now(), 0, 0.0));
@@ -426,7 +579,8 @@ impl Spec3d {
             st.2 += t0.elapsed().as_secs_f64() * 1000.0;
             if st.0.elapsed().as_secs() >= 5 {
                 let s = st.0.elapsed().as_secs_f64();
-                crate::api::log(&format!("3D spectrum stats: {}x{}: {:.1} frames/s, {:.2} ms each", w, h, st.1 as f64 / s, st.2 / st.1 as f64));
+                let rows = lock(field()).seq;
+                crate::api::log(&format!("3D spectrum stats: {}x{}: {:.1} frames/s, {:.2} ms each, {} rows", w, h, st.1 as f64 / s, st.2 / st.1 as f64, rows));
                 *st = (Instant::now(), 0, 0.0);
             }
         }
@@ -449,16 +603,20 @@ impl Spec3d {
     }
 }
 
-/// Whether classic preset `entry` is one drawn here.
+/// Whether classic preset `entry` is one drawn here, and as which (the classic eight, then Backline's own).
 pub(crate) fn takes(entry: usize) -> Option<i32> {
+    let e = crate::retro::list().get(entry)?;
+    if e.kind == crate::retro::OWN_KIND {
+        return Some(OWN_FROM + e.preset);
+    }
     // (test switch BACKLINE_SPEC_CLASSIC: the classic engine's, to set beside this)
     if std::env::var_os("BACKLINE_SPEC_CLASSIC").is_some() {
         return None;
     }
-    crate::retro::list().get(entry).filter(|e| e.kind == KIND).map(|e| e.preset)
+    (e.kind == KIND).then_some(e.preset)
 }
 
-/// Classic preset `preset` (of the eight) into `rect`: the sound since last time taken in, then drawn by this
+/// Preset `preset` (the classic eight, or Backline's own) into `rect`: the sound since last time taken in, then drawn by this
 /// window's graphics. False when they can't (the classic engine draws it then).
 pub(crate) fn paint(p: &egui::Painter, rect: egui::Rect, slot: u8, preset: i32, viz: &Mutex<Viz>, state: &Arc<Mutex<super::visuals::Gl>>) -> bool {
     if state.lock().is_ok_and(|g| g.spec_failed) {
