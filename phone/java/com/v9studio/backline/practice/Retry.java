@@ -24,12 +24,18 @@ public class Retry extends JobService {
 
     /** A try once there's a connection (one at a time: a second share while one waits changes nothing). */
     static void schedule(Context c) {
+        schedule(c, 0);
+    }
+
+    /** The same, not before `after` ms (a share's own try may still be going: this one finds nothing waiting then). */
+    static void schedule(Context c, long after) {
         try {
             JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null || js.getPendingJob(ID) != null) return;
             JobInfo job = new JobInfo.Builder(ID, new ComponentName(c, Retry.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setBackoffCriteria(15 * 60 * 1000L, JobInfo.BACKOFF_POLICY_LINEAR)
+                    .setMinimumLatency(after)
                     .build();
             js.schedule(job);
         } catch (Throwable t) {
