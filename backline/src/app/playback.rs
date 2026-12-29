@@ -358,6 +358,7 @@ impl App {
         if let Some((id, bytes)) = self.prefetched.take() {
             if id == t.id {
                 let n = bytes.len();
+                self.measure_unknown(id, &bytes);
                 self.start_wave(id, &bytes);
                 self.start_meta(id, &bytes);
                 self.start_beats(id, &bytes);

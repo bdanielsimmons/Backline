@@ -88,12 +88,17 @@ fn media_duration(mss: MediaSourceStream, hint: &Hint) -> f32 {
         (t.id, t.codec_params.clone())
     };
     let rate = params.sample_rate.unwrap_or(44100) as f64;
-    if let Some(n) = params.n_frames {
-        if let Some(tb) = params.time_base {
+    let secs = |n: u64| match params.time_base {
+        Some(tb) => {
             let t = tb.calc_time(n);
-            return (t.seconds as f64 + t.frac) as f32;
+            (t.seconds as f64 + t.frac) as f32
         }
-        return (n as f64 / rate) as f32;
+        None => (n as f64 / rate) as f32,
+    };
+    // (a header that says 0 isn't believed: a sound in pieces, as Instagram's comes when yt-dlp has no ffmpeg to put
+    // it back together, says 0 up front and its length is in the pieces)
+    if let Some(n) = params.n_frames.filter(|&n| n > 0) {
+        return secs(n);
     }
     let mut frames: u64 = 0;
     while let Ok(pkt) = format.next_packet() {
@@ -101,7 +106,7 @@ fn media_duration(mss: MediaSourceStream, hint: &Hint) -> f32 {
             frames += pkt.dur;
         }
     }
-    (frames as f64 / rate) as f32
+    secs(frames)
 }
 
 pub fn ext_for_file(path: &Path) -> Ext {
@@ -2391,6 +2396,13 @@ mod tests {
         assert!(s.starts_with("sc") && s[2..].chars().all(|c| c.is_ascii_digit()), "{}", s);
         assert_eq!(last_line(b"line one\nERROR: it broke\n\n  "), "it broke");
         assert_eq!(last_line(b""), "unknown error");
+    }
+
+    #[test]
+    fn sound_in_pieces_has_its_length() {
+        // (a 3 s tone kept as Instagram's sound is without ffmpeg: in pieces, its header saying 0)
+        let secs = bytes_duration(include_bytes!("testdata/frag.m4a").to_vec());
+        assert!((secs - 3.0).abs() < 0.1, "{}", secs);
     }
 
     #[test]

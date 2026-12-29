@@ -405,12 +405,7 @@ impl App {
                     if g == self.play_gen {
                         let n = bytes.len();
                         crate::api::log(&format!("downloaded {} bytes for track {}", n, id));
-                        // a song whose length isn't known yet (a Dropbox file played before it's saved): read from
-                        // its sound, so the time shows and it can be scrubbed
-                        if self.cur_track().is_some_and(|t| t.id == id && t.duration <= 0.0) {
-                            let b = bytes.clone();
-                            self.bg(move |_| Msg::ClipLen(id, crate::sources::bytes_duration(b)));
-                        }
+                        self.measure_unknown(id, &bytes);
                         self.start_wave(id, &bytes);
                         self.start_meta(id, &bytes);
                         self.start_beats(id, &bytes);

@@ -104,6 +104,15 @@ impl App {
         self.store_dirty = true;
     }
 
+    /// A song starting whose length isn't known yet (a Dropbox file played before it's saved, a clip that came
+    /// without one): read from its sound, so the time shows, it can be scrubbed and looped.
+    pub(crate) fn measure_unknown(&self, id: i64, bytes: &[u8]) {
+        if self.cur_track().is_some_and(|t| t.id == id && t.duration <= 0.0) {
+            let b = bytes.to_vec();
+            self.bg(move |_| Msg::ClipLen(id, crate::sources::bytes_duration(b)));
+        }
+    }
+
     /// Once, at start: the songs saved without a length (a tune's recording added before its clip was measured, say):
     /// given their clip's, or measured from their sound when it's here.
     pub(crate) fn measure_lengths(&mut self) {

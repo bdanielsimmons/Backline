@@ -232,7 +232,8 @@ impl SymSource {
             })?;
             (sound[k].id, sound[k].codec_params.clone())
         };
-        let dur = params.time_base.zip(params.n_frames).map(|(tb, n)| {
+        // (a header saying 0 means not known: a sound in pieces, see `sources::media_duration`)
+        let dur = params.time_base.zip(params.n_frames.filter(|&n| n > 0)).map(|(tb, n)| {
             let t = tb.calc_time(n);
             Duration::from_secs_f64(t.seconds as f64 + t.frac)
         });
