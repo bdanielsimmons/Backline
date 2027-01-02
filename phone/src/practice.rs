@@ -1,6 +1,7 @@
-//! PRACTICE: the desktop's practice panel on a phone. The waveform (tap to jump; drag to make a loop, drag A or B
-//! to move it, drag inside the loop to slide it), then its tabs: LOOP (A and B, the loop's keys, the speed, saved
-//! loops), TRAINER (count-off, tempo, speed trainer), PITCH (semitones and cents, the ear mode) and BOOKMARKS.
+//! PRACTICE: the desktop's practice panel on a phone. Along the top the METRONOME's and the TUNER's keys (tune.rs;
+//! they work with no song), then the waveform (tap to jump; drag to make a loop, drag A or B to move it, drag inside
+//! the loop to slide it), then its tabs: LOOP (A and B, the loop's keys, the speed, saved loops), TRAINER (count-off,
+//! tempo, speed trainer), PITCH (semitones and cents, the ear mode) and BOOKMARKS.
 
 use crate::*;
 
@@ -10,9 +11,22 @@ const TABS_SHORT: [&str; 5] = ["LOOP", "TRAINER", "PITCH", "MARKS", "RECORD"];
 
 impl App {
     pub(crate) fn practice_ui(&mut self, ui: &mut egui::Ui) {
+        self.tn.seen = ui.ctx().cumulative_pass_nr();
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        // the metronome and the tuner (as the desktop's pills), then either one's panel in place of the rest
+        self.tool_row(ui);
+        ui.add_space(8.0);
+        if self.mt_open {
+            self.metro_ui(ui);
+            return;
+        }
+        if self.tn_open {
+            self.tuner_ui(ui);
+            return;
+        }
         if self.cur.is_none() {
             ui.add_space(8.0);
-            dim_centered(ui, "Pick a song on the Songs tab first");
+            dim_centered(ui, "Pick a song to loop and slow it down");
             ui.add_space(8.0);
             centered_row(ui, "to_songs", |ui| {
                 if retro_btn_w(ui, "SONGS", 90.0, false).clicked() {
@@ -21,17 +35,11 @@ impl App {
             });
             return;
         }
-        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
         // (the waveform takes the room the tools leave: the Loop tab's rows want about 330 points)
         let wave_h = (ui.available_height() - 400.0).clamp(120.0, 240.0);
         self.waveform(ui, wave_h);
         self.zoom_keys(ui);
         ui.add_space(8.0);
-        // the metronome (opened from the deck's METRO key) in place of the practice tools
-        if self.mt_open {
-            self.metro_ui(ui);
-            return;
-        }
         // (the tabs a little smaller than the rest, to keep to one row)
         let mtab = self.mtab as usize;
         // (smaller still when the room is less, as with a bigger TEXT SIZE)

@@ -7,7 +7,7 @@ use crate::*;
 const LINES: [(&str, &str, &str); 5] = [
     ("search", "SONGS", "Find a song on YouTube: type its name and tap GO. Music already on your phone: MY FILES."),
     ("play", "PLAYING", "The song playing, big, with big keys. The strip at the top of the other screens opens it too."),
-    ("wave", "PRACTICE", "Loop the hard part, slow it down, change its pitch, count yourself in."),
+    ("wave", "PRACTICE", "Loop the hard part, slow it down, change its pitch, count yourself in. A metronome and a tuner too."),
     ("headphones", "MY TRACKS", "Songs you've hearted or saved, your playlists, your loops, your phone's music."),
     ("gear", "SETTINGS", "Bigger text, and your playlists from Backline on your computer."),
 ];

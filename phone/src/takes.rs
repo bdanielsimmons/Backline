@@ -119,7 +119,7 @@ pub(crate) fn mic_allowed() -> bool {
 }
 
 /// Android's question: may Backline use the mic?
-fn ask_mic() {
+pub(crate) fn ask_mic() {
     #[cfg(target_os = "ios")]
     crate::ios::ask_mic();
     #[cfg(target_os = "android")]
@@ -166,6 +166,8 @@ impl App {
         self.rec_waiting = false;
         self.take_playing = None;
         self.player.send(Cmd::StopOnce);
+        // (the tuner lets go of the mic first: there's one)
+        self.tuner_listen(false);
         self.rec_buf = Some(record::start(None));
         self.rec_t0 = Some(Instant::now());
         self.rec_ask = None;

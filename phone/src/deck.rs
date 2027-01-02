@@ -288,6 +288,7 @@ impl App {
                     2 => self.metro_toggle(),
                     _ => {
                         self.mt_open = true;
+                        self.tn_open = false;
                         self.show(1);
                     }
                 }

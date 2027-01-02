@@ -14,6 +14,10 @@ mod beats;
 mod decode;
 #[path = "../../backline/src/audio/metro.rs"]
 mod metro;
+#[path = "../../backline/src/audio/pitch.rs"]
+mod pitch;
+#[path = "../../backline/src/audio/tuner.rs"]
+mod tuner;
 #[path = "../../backline/src/audio/player.rs"]
 mod player;
 #[path = "../../backline/src/audio/record.rs"]
@@ -50,6 +54,7 @@ mod ios;
 mod lists;
 mod loops;
 mod metronome;
+mod tune;
 mod mine;
 mod pickup;
 mod practice;
@@ -224,11 +229,14 @@ pub(crate) struct Settings {
     pub welcomed: bool,
     /// the practice waveform following the song (FOLLOW)
     pub wv_follow: bool,
+    /// the tuner: your A (Hz), and the instrument (tune.rs INSTS)
+    pub my_a: f32,
+    pub tn_inst: u8,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0, text_size: 0, welcomed: false, wv_follow: true }
+        Settings { volume: 0.8, view: 0, mtab: 0, count_in: 0, trainer_n: 4, trainer_step: 5, last: String::new(), keep: true, screen: 0, mine_tab: 0, last_song: Song::default(), folder: String::new(), mt: metro::Metro::default(), mt_bpm: 100, mt_vol: 0.8, shuffle: false, repeat: 0, text_size: 0, welcomed: false, wv_follow: true, my_a: 440.0, tn_inst: 0 }
     }
 }
 
@@ -391,6 +399,11 @@ pub(crate) struct App {
     pub mt_add: f32,
     pub mt_step_at: Instant,
     pub mt_open: bool,
+    /// the tuner (tune.rs): as it runs, its panel open, your A, the instrument
+    pub tn: tune::Tuner,
+    pub tn_open: bool,
+    pub my_a: f32,
+    pub tn_inst: u8,
     pub mt_group: usize,
     pub mt_vol: f32,
     pub mt_sig: u64,
@@ -565,6 +578,10 @@ impl App {
             mt_add: 0.0,
             mt_step_at: Instant::now(),
             mt_open: false,
+            tn: tune::Tuner::default(),
+            tn_open: false,
+            my_a: if (380.0..=500.0).contains(&st.my_a) { st.my_a } else { 440.0 },
+            tn_inst: st.tn_inst.min(tune::INSTS.len() as u8 - 1),
             mt_group: 0,
             mt_vol: st.mt_vol.clamp(0.0, 1.0),
             mt_sig: 0,
@@ -637,6 +654,8 @@ impl App {
                 text_size: self.text_size,
                 welcomed: self.welcomed,
                 wv_follow: self.wv_follow,
+                my_a: self.my_a,
+                tn_inst: self.tn_inst,
             },
         );
     }
@@ -1464,6 +1483,8 @@ impl eframe::App for App {
             self.update_back();
         }
         self.focused = focused;
+        // (the tuner's mic, while it listens)
+        self.tuner_tick(ctx);
         if self.clip_check > 0 {
             self.clip_check -= 1;
             if self.clip_check == 0 {
@@ -1682,6 +1703,7 @@ impl App {
                 }
             }
             1 if self.mt_open => self.mt_open = false,
+            1 if self.tn_open => self.tn_open = false,
             0 if self.songs_edit => {
                 self.songs_edit = false;
                 self.del_ask = None;
@@ -1933,10 +1955,12 @@ pub fn run_pc() {
     if std::env::var_os("PHONE_SHOT").is_some() {
         player::MUTED.store(true, Ordering::Relaxed);
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([414.0, 900.0]).with_title("Backline phone"),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([414.0, 900.0]).with_title("Backline phone");
+    // (a picture taken off every screen and without taking the focus: PHONE_POS=x,y)
+    if let Some((x, y)) = std::env::var("PHONE_POS").ok().and_then(|v| v.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)))) {
+        viewport = viewport.with_position([x, y]).with_active(false);
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     let _ = eframe::run_native("Backline phone", options, Box::new(|cc| Ok(Box::new(App::new(cc)))));
 }
 
@@ -1979,6 +2003,14 @@ impl App {
             self.view = 1;
             self.mt_open = true;
             self.mt.on = v == "on";
+        }
+        // (the tuner's panel open; a number: the note it hears, as MIDI, say 64.2)
+        if let Some(v) = env("PHONE_TUNER") {
+            self.view = 1;
+            self.tn_open = true;
+            if let Ok(m) = v.parse::<f32>() {
+                self.tuner_demo(m);
+            }
         }
         if let Some(t) = env("PHONE_TAB").and_then(|t| t.parse().ok()) {
             self.mtab = t;
