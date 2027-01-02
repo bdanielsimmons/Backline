@@ -18,6 +18,7 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 ## What's new
 
 <!-- whats-new -->
+- A tuner and a metronome in the phone app
 - Rose Garden family (six new point designs), visualizers that keep going when paused, and Dark Cream for Studio
 - Shared playlists: New Code, to keep sharing with only the people you choose
 - Shared playlists: groups, who added each song, and the one who shared it decides who removes songs
@@ -27,7 +28,6 @@ Unofficial: it talks to the same endpoints the Tidal apps and the open-source `t
 - A tuner in the practice window: it hears you on the mic and plays any string's note to tune to
 - Right-click the 3D Terrain: Wider Land, Walls, a Horizon with hills and a sun, and Night
 - Right-click Studio's terrain: Visualizer Settings, with a live preview: Wider Land, Walls, a Horizon with hills and a sun, and Night
-- Dropbox in Files: browse your Dropbox, play songs and videos, download them to Files
 <!-- /whats-new -->
 
 Every release lists its full changes on the [Releases page](../../releases).
